@@ -196,6 +196,10 @@ a{color:var(--accent)}a:hover{color:var(--accent)}
 .nf{display:inline-block;width:56px;box-sizing:border-box;border:1px solid var(--separator);border-radius:6px;background:var(--card);padding:3px 6px;font-size:12px;color:var(--label);text-align:right;line-height:16px}
 body{margin:0;padding:24px;background:#e9e9ee}
 .ab{width:max-content;height:auto;overflow:visible;border-radius:8px}
+/* M14 (0.11): the Settings window, its sheets and the popover's sheets are drawn on the ground the real window shows,
+   #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); group boxes stay --card. Dark is not verified. */
+:root{--window-ground:#EFEFEF}
+.win,.titlebar,.side,.pane,.sheet{background:var(--window-ground)}
 </style>
 </head>
 <body>

@@ -253,6 +253,10 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .iconbtn.dis{opacity:.4}
 .dmode .dseg.on{background:var(--fill);border-color:var(--separator);color:var(--label)}
 .dbtn.open{background:var(--fill);color:var(--label)}
+/* M14 (0.11): the Settings window, its sheets and the popover's sheets are drawn on the ground the real window shows,
+   #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); group boxes stay --card. Dark is not verified. */
+:root{--window-ground:#EFEFEF}
+.win,.titlebar,.side,.pane,.sheet{background:var(--window-ground)}
 </style>
 </head>
 <body>

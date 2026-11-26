@@ -244,6 +244,10 @@ body{margin:0;padding:24px;background:#e9e9ee}
 /* M14: Delete in the confirmation sheet is the destructive default button */
 :root{--destructive:#FF383C}
 .btn.dest{background:var(--destructive);border-color:var(--destructive);color:#FFFFFF}
+/* M14 (0.11): the Settings window, its sheets and the popover's sheets are drawn on the ground the real window shows,
+   #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); group boxes stay --card. Dark is not verified. */
+:root{--window-ground:#EFEFEF}
+.win,.titlebar,.side,.pane,.sheet{background:var(--window-ground)}
 </style>
 </head>
 <body>

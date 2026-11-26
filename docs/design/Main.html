@@ -554,6 +554,11 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .glist2 .gr .h{color:var(--tertiary);margin-right:4px}
 .gstage{position:relative}
 .gstage .gover{position:absolute;z-index:7}
+/* M14: the Settings window, sheets (also the popover's sheets) and the Grouping window are drawn on the ground the real window shows,
+   #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); lists and group boxes stay --card. Dark is not verified: it keeps --window. */
+:root{--window-ground:#EFEFEF}
+.dk{--window-ground:var(--window)}
+.win,.titlebar,.side,.pane,.sheet,.gsheet,.gwin .gbody,.gsplit{background:var(--window-ground)}
 </style>
 </head>
 <body>

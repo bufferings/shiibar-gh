@@ -219,6 +219,10 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .gsk .gx{border:none;background:transparent;padding:0;display:flex;flex:0 0 12px;width:12px;height:12px;color:var(--secondary)}
 .gsk .gx svg{width:12px;height:12px}
 .hint2{font-size:11px;color:var(--secondary);margin:2px 0 -6px}
+/* M14 (0.11): the Settings window, its sheets and the popover's sheets are drawn on the ground the real window shows,
+   #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); group boxes stay --card. Dark is not verified. */
+:root{--window-ground:#EFEFEF}
+.win,.titlebar,.side,.pane,.sheet{background:var(--window-ground)}
 </style>
 </head>
 <body>
