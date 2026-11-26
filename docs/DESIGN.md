@@ -149,11 +149,11 @@ Filter が隠しているカードは、検索に一致しないカードと同�
 
 | 値 | グループ | 順番の初期値 |
 | --- | --- | --- |
+| `None` | グループを区別しない（見出しを表示しない） | — |
 | `Owner` | owner ごとに 1 つ | 登録の順で、Public は最後 |
 | `Repository` | owner/repo ごとに 1 つ | 名前の順。あとから現れたリポジトリは末尾に追加する |
 | `Status` | `Merged`、`Closed`、`Open`、`Draft` | この順 |
 | `Involvement` | `Review requested`、`Authored by me`、`Assigned to me`、`Others`。複数に該当する PR は、この順で先に該当した 1 つに属する。ただし自分が作成した PR は、チーム宛ての依頼があっても `Authored by me` に属する。`Others` はどれにも該当しない PR | この順 |
-| `None` | グループを区別しない（見出しを表示しない） | — |
 
 **グルーピングの設定**。All タブの Filter の行の右端の Group のボタンを押すと、Grouping のウインドウを開く。Group by、Then by、並び（Sort by）、グループの順番は、このウインドウだけで指定する（0.10 の Filter の行の `Grouping…` のボタン、ポップオーバーの中のグルーピングのシートはない）。
 
@@ -162,7 +162,7 @@ Filter が隠しているカードは、検索に一致しないカードと同�
 - 開いた画面に対してモーダルである。開いている間は、その画面（一覧、検索欄、見出しのボタン、タブの行、Filter の行）を操作できず、その画面へのキーとクリックは何もしない。アプリ全体のモーダルではないので、ほかのアカウントのアイコン、グローバルショートカット、設定画面、ほかのアカウントのウインドウは操作できる（アプリ全体のモーダルのダイアログの規則は「表示の形」）。
 - 閉じ方：`Done`（既定のボタン。⏎）、Esc、タイトルバーの閉じるボタンで閉じる。値は選んだ時点で反映済みなので、どの方法で閉じても同じである（取り消す操作はない）。開いた画面が閉じたとき（ポップオーバーを閉じた、ほかのアカウントのアイコンでポップオーバーが替わった、常時表示ウインドウを閉じた、`Open in window` または `Open in popover` で表示の形を切り替えた）は、Grouping のウインドウも閉じる。ポップオーバーの形で、アイコンまたはグローバルショートカットを押したときは、0.10 のシートと同じく、ポップオーバーと一緒に閉じる。ウインドウの形で、前面のウインドウに Grouping のウインドウを表示している間は、アイコンとグローバルショートカットはウインドウを閉じず、何もしない（シートを表示している間と同じ。「表示の形」）。
 - 開いたときは Group のタブを表示する（最後に表示したタブを記憶しない）。
-- Group のタブ：左から `Group by`、`Then by`、`Sort by` の 3 つの列を、決める順に並べる。列の間には薄い › を表示する。各列は、見出しと、値をすべて表示した 1 つを選ぶ一覧で、今の値の行に ✓ を付ける。行を押すと、その値を選ぶ。`Group by` と `Then by` の値は、上から `Owner`、`Repository`、`Status`、`Involvement`、`None` である（`None` はどの一覧でも最後）。`Then by` の列は 5 つの値をすべて表示し、今の `Group by` と同じ値の行は灰色（tertiaryLabelColor）で、選択できない。`Group by` が `None` の間は、`Then by` の列全体を灰色にし、`None` に ✓ を付け、選択できない。`Group by` で今の `Then by` と同じ値を選ぶと、`Then by` は `None` になる。`Sort by` の値は `Recent activity` と `Recently added` である（下の「並び」）。
+- Group のタブ：左から `Group by`、`Then by`、`Sort by` の 3 つの列を、決める順に並べる。列の間には薄い › を表示する。各列は、見出しと、値をすべて表示した 1 つを選ぶ一覧で、今の値の行に ✓ を付ける。行を押すと、その値を選ぶ。`Group by` と `Then by` の値は、上から `None`、`Owner`、`Repository`、`Status`、`Involvement` である（`None` はどちらの一覧でも最初。`None` は既定の値で、グループを作らないことを表すため）。`Then by` の列は 5 つの値をすべて表示し、今の `Group by` と同じ値の行は灰色（tertiaryLabelColor）で、選択できない。`Group by` が `None` の間は、`Then by` の列全体を灰色にし、`None` に ✓ を付け、選択できない。`Group by` で今の `Then by` と同じ値を選ぶと、`Then by` は `None` になる。`Sort by` の値は `Recent activity` と `Recently added` である（下の「並び」）。
 - Order のタブ：左の一覧で `Owner`、`Repository`、`Status`、`Involvement` から 1 つを選び、右の一覧にその値のグループを順番に表示する。右の一覧の行をドラッグしてグループの順番を変更する。4 つの順番は、今の `Group by` と `Then by` に関係なく、いつでも変更できる。開いたときの左の一覧の選択は、今の `Group by` の値（`None` なら `Owner`）である。順番は、アカウントごとに、値ごとに記憶する。`Owner` の一覧は enabled の owner（初期の順は登録の順で、Public は最後）、`Repository` の一覧はこれまでにカードがあったリポジトリ（初期の順は名前の順で、あとから現れたリポジトリは末尾）、`Status` は `Merged`、`Closed`、`Open`、`Draft`、`Involvement` は `Review requested`、`Authored by me`、`Assigned to me`、`Others` である（初期の順は上の表のとおり）。削除した owner は一覧から除く。
 - キー：ウインドウの中のコントロールは、設定画面と同じく、macOS の標準のキーのフォーカスを受け取る。一覧の ↑↓ は選択を移し、Group のタブでは移した値を選んだことになる（選べない行は飛ばす）。⌘W は閉じるボタンと同じである。
 
