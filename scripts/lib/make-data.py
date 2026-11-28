@@ -53,7 +53,13 @@ changes requested), a card approved and asked again, My review rows of both
 verdicts, and the second account without an avatar. Assigned rows: unread
 ones by someone else, read ones the account made itself, one without an
 actor, one on a muted card (gray) and one that brought a dismissed card
-back.
+back. Auto-merge enabled rows (by someone else, by the account itself and
+read, without an actor, one on a muted card), Auto-merge disabled rows (the
+four `reason` values seen on GitHub and one without a reason) and a
+Conflicts resolved row on an own PR. The Dismissed list holds open, draft,
+merged and closed cards and muted ones (by user and by repository). A card
+without rows (`No activity`), and one opened and updated so long ago by an
+author with a long login that its line 4 has to shorten the login.
 
 screenshots: a small, tidy data set for the README's pictures (see
 screenshot_data.py).
@@ -243,6 +249,8 @@ def edge_case_labels(n):
 ASSIGNED_ALSO = (89, 173)
 # The edge-cases PRs dismissed alone in their repositories.
 DISMISSED_ALONE = (164, 167, 170, 173)
+# Dismissed besides: a closed PR (23) and a PR of the muted repository (17).
+DISMISSED_ALSO = (17, 23)
 
 
 def edge_cases(daemon, colors, start, token=None):
@@ -354,7 +362,8 @@ def edge_cases(daemon, colors, start, token=None):
         # n + 24 share one) and a few alone. Only PRs nobody asked you to
         # review: n % 3 is 0 or 2. PR 173, alone too, comes back through its
         # Assigned row (see below), so three stay alone.
-        if not requested and author != ME and (n % 24 in (9, 11, 14) and n <= 120 or n in DISMISSED_ALONE):
+        if not requested and author != ME and (n % 24 in (9, 11, 14) and n <= 120 or n in DISMISSED_ALONE
+                                               or n in DISMISSED_ALSO):
             dismissed.append(key)
 
     # A dismissed card whose branches and author do not fit its third line.
@@ -431,6 +440,87 @@ def edge_cases(daemon, colors, start, token=None):
             "actor_avatar_url": colors.get(who) if who else None,
         })
     daemon.ok({"cmd": "dev_ingest", "account": ME, "ingest": {"prs": [], "events": rows}})
+    edge_case_rows_of_0_11(daemon, colors, start, by_number)
+
+
+def edge_case_rows_of_0_11(daemon, colors, start, by_number):
+    """The rows and cards 0.11 adds to edge-cases: Auto-merge enabled and
+    Auto-merge disabled rows, a Conflicts resolved row, a card without rows
+    and a card whose line 4 is too long for its author's login."""
+    def new_pr(n, author, **fields):
+        repo = REPOS[n % len(REPOS)]
+        updated = start + 3500 + n
+        pr = {
+            "id": f"PR_{n}", "owner": OWNER, "repo": repo, "number": n,
+            "url": f"https://github.example/{OWNER}/{repo}/pull/{n}",
+            "title": f"Change {n}: {fields.pop('title')}",
+            "author": author, "author_avatar_url": colors.get(author),
+            "base": "main", "head": f"topic/change-{n}", "state": "open", "is_draft": False,
+            "review": "review_required", "checks": "passed", "base_status": "up_to_date",
+            "mergeable": False, "failed_check": None, "changes_requested_by": None,
+            "updated_at": updated, "created_at": updated - 86_400 * 2, "is_private": False,
+            "requested_me": False, "assignees": [], "labels": [],
+            "links": {
+                "review": f"https://github.example/{OWNER}/{repo}/pull/{n}/files",
+                "checks": f"https://github.example/{OWNER}/{repo}/pull/{n}/checks",
+                "base": f"https://github.example/{OWNER}/{repo}/pull/{n}",
+            },
+        }
+        pr.update(fields)
+        return pr
+
+    def row(pr, k, kind, who, text=None):
+        return {
+            "id": f"E_{pr['number']}_{kind}_{k}", "pr_id": pr["id"], "kind": kind,
+            "occurred_at": start + 3600 + pr["number"] + k * 10, "url": pr["url"],
+            "actor": who, "text": text, "comment_id": None,
+            "actor_avatar_url": colors.get(who) if who else None,
+        }
+
+    def ingest(prs, events=()):
+        daemon.ok({"cmd": "dev_ingest", "account": ME, "ingest": {"prs": prs, "events": list(events)}})
+
+    # Conflicts resolved: an own PR in conflict with its base, then not.
+    own = new_pr(201, ME, title="rebase the cache layer on main", base_status="conflicts")
+    ingest([own])
+    ingest([dict(own, base_status="up_to_date", updated_at=own["updated_at"] + 60)])
+
+    # Auto-merge enabled and disabled, on someone else's PRs and the
+    # account's own; the disabled rows carry the reasons seen on GitHub.
+    theirs = new_pr(202, USERS[1], title="bump the parser to the next minor")
+    mine = new_pr(203, ME, title="split the fetch into smaller requests")
+    closed = new_pr(204, USERS[2], title="retire the old export command")
+    draft = new_pr(205, USERS[3], title="move the settings to the new table")
+    bare = new_pr(206, USERS[4], title="tidy the sandbox scripts")
+    ingest([theirs, mine, closed, draft, bare], [
+        row(theirs, 0, "auto_merge_enabled", USERS[5]),
+        row(theirs, 1, "auto_merge_disabled", USERS[5], "Manually disabled by user"),
+        row(mine, 0, "auto_merge_enabled", ME),
+        row(mine, 1, "auto_merge_disabled", LONG_USER,
+            "Head branch was pushed to by a user without write access"),
+        row(draft, 0, "auto_merge_enabled", USERS[6]),
+        row(bare, 0, "auto_merge_enabled", None),
+        row(bare, 1, "auto_merge_disabled", None),
+    ])
+    # Closed, and made a draft: each with the disabling it caused.
+    ingest([dict(closed, state="closed"), dict(draft, is_draft=True)], [
+        row(closed, 0, "closed", "example-renovate"),
+        row(closed, 1, "auto_merge_disabled", "example-renovate", "Pull request was closed"),
+        row(draft, 1, "converted_to_draft", USERS[3]),
+        row(draft, 2, "auto_merge_disabled", USERS[3], "Pull request was converted to draft"),
+    ])
+    # On a muted card (the muted user's PR 89): gray.
+    muted = by_number[89]
+    ingest([], [row(muted, 0, "auto_merge_enabled", USERS[8])])
+
+    # A card without rows: `No activity`.
+    quiet = new_pr(207, USERS[9], title="document the release steps")
+    ingest([quiet])
+    # Opened and updated long ago by an author with a long login: line 4
+    # shortens the login first.
+    old = new_pr(208, LONG_USER, title="keep the old cache format readable",
+                 created_at=start - 86_400 * 999, updated_at=start - 86_400 * 400)
+    ingest([old])
 
 
 def sandbox_ready(daemon, logins, now):

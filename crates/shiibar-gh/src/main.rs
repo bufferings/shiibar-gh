@@ -7,8 +7,8 @@ use shiibar_gh_proto::{
     AccountResponse, AccountsResponse, AckResponse, ActivityResponse, At, Card, ConfigResponse,
     DismissedFilter, EventKind, EventsResponse, InfoResponse, ListResponse, MuteKind,
     MutesResponse, MyReview, OpenResponse, OwnerLookupResponse, PlaceTab, PrFilter, PrMute,
-    RefreshResponse, Request, Row, Section, StatusResponse, Tab, TestResult, TokenTestResponse,
-    Warning,
+    RefreshResponse, RemovedResponse, Request, Row, Section, StatusResponse, Tab, TestResult,
+    TokenTestResponse, Warning,
 };
 use std::collections::BTreeMap;
 use std::io::{BufRead, IsTerminal};
@@ -20,7 +20,7 @@ const ERROR: u8 = 1;
 const NOT_FOUND: u8 = 2;
 
 /// `(command words, arguments, what it does)`.
-const COMMANDS: [(&str, &str, &str); 33] = [
+const COMMANDS: [(&str, &str, &str); 34] = [
     (
         "list",
         "[--account <a>] [--tab all|review|mine] [--owner <o>] [--authored|--assigned|--review-requested] [--search <text>] [--dismissed] [--json]",
@@ -75,6 +75,15 @@ const COMMANDS: [(&str, &str, &str); 33] = [
         "restore",
         "<pr> --account <a> [--json]",
         "Bring a dismissed PR back to its place",
+    ),
+    (
+        "dismissed remove",
+        "<pr>... --account <a> [--json]",
+        "Remove PRs from the Dismissed list now, without waiting for the days\n      \
+         left (no confirmation). All of them or none: when any of them is not in\n      \
+         the Dismissed list, nothing is removed. A removed PR still comes back\n      \
+         on a mention, reply, review request, assignment or reopen. Prints each\n      \
+         removed PR; --json prints {\"removed\":[...]}",
     ),
     (
         "mute",
@@ -347,6 +356,9 @@ enum Output {
     Nothing,
     /// A card answer (`place`, `dismiss`, `restore`): its PR and place.
     Placed,
+    /// `dismissed remove`: the PRs taken out, one a line, or with `--json`
+    /// (true) `{"removed":[...]}`.
+    Removed(bool),
     Mutes,
     /// `read <row>... --account <a>`: every row has to be the account's.
     ReadAs(String),
@@ -555,6 +567,24 @@ fn owner_command(sub: &str, rest: &[String]) -> Result<Command, UsageError> {
             }
         },
         other => return Err(UsageError(format!("unknown command: owner {other}"))),
+    })
+}
+
+fn dismissed_command(sub: &str, rest: &[String]) -> Result<Command, UsageError> {
+    Ok(match sub {
+        "remove" => {
+            let p = parse(rest, &["--account", "--json"])?;
+            if p.positional.is_empty() {
+                return Err(UsageError("expected <pr>...".into()));
+            }
+            let request = Request::DismissedRemove {
+                account: p.account()?,
+                prs: p.positional.clone(),
+            };
+            // DESIGN.md, "CLI": `--json` prints only the removed PRs.
+            Command::new(request, Output::Removed(p.json()), false)
+        }
+        other => return Err(UsageError(format!("unknown command: dismissed {other}"))),
     })
 }
 
@@ -976,6 +1006,16 @@ fn execute(socket: &Path, command: Command) -> Result<(), ClientError> {
             };
             println!("{}{place}{dismissed}", card.pr);
         }
+        Output::Removed(json) => {
+            let response: RemovedResponse = request(socket, &command.request)?;
+            if json {
+                println!("{}", serde_json::json!({"removed": response.removed}));
+            } else {
+                for pr in &response.removed {
+                    println!("{pr}");
+                }
+            }
+        }
         Output::Mutes => {
             let response: MutesResponse = request(socket, &command.request)?;
             for name in &response.mutes.repos {
@@ -1145,7 +1185,10 @@ fn run(args: &[String]) -> u8 {
         print!("{}", usage(""));
         return OK;
     }
-    let grouped = matches!(first, "config" | "account" | "token" | "owner");
+    let grouped = matches!(
+        first,
+        "config" | "account" | "token" | "owner" | "dismissed"
+    );
     let sub = rest.first().map(String::as_str);
     let help_name = match (grouped, sub) {
         (true, Some(sub)) if sub != "--help" => format!("{first} {sub}"),
@@ -1178,7 +1221,8 @@ fn run(args: &[String]) -> u8 {
         ("config", Some(sub)) => config_command(sub, &rest[1..]),
         ("token", Some(sub)) => token_command(sub, &rest[1..]),
         ("owner", Some(sub)) => owner_command(sub, &rest[1..]),
-        ("config" | "account" | "token" | "owner", None) => {
+        ("dismissed", Some(sub)) => dismissed_command(sub, &rest[1..]),
+        ("config" | "account" | "token" | "owner" | "dismissed", None) => {
             Err(UsageError(format!("{first} needs a subcommand")))
         }
         _ => command(first, rest),

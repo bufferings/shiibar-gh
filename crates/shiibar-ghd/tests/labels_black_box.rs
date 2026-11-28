@@ -408,6 +408,18 @@ fn the_events_fetch_reads_ready_for_review_and_converted_to_draft() {
         "... on AssignedEvent { id createdAt actor { __typename login avatarUrl(size: 32) } \
          assignee { __typename ... on User { login } } }"
     ));
+    for item_type in [
+        "AUTO_MERGE_ENABLED_EVENT",
+        "AUTO_SQUASH_ENABLED_EVENT",
+        "AUTO_REBASE_ENABLED_EVENT",
+        "AUTO_MERGE_DISABLED_EVENT",
+    ] {
+        assert!(events.query().contains(item_type), "{item_type}");
+    }
+    assert!(events.query().contains(
+        "... on AutoMergeDisabledEvent { id createdAt actor { __typename login avatarUrl(size: 32) } \
+         reason }"
+    ));
     let rows = card(&daemon, "org/app#1")["rows"].clone();
     let ready = rows
         .as_array()

@@ -147,7 +147,7 @@ fn run_with_input(state_dir: &Path, args: &[&str], input: &str) -> Run {
 #[test]
 fn every_command_has_help_with_exit_0_and_needs_no_daemon() {
     let dir = tempfile::tempdir().unwrap();
-    let commands: [&[&str]; 29] = [
+    let commands: [&[&str]; 30] = [
         &["--help"],
         &["help"],
         &["list", "--help"],
@@ -158,6 +158,7 @@ fn every_command_has_help_with_exit_0_and_needs_no_daemon() {
         &["place", "--help"],
         &["dismiss", "--help"],
         &["restore", "--help"],
+        &["dismissed", "remove", "--help"],
         &["mute", "--help"],
         &["unmute", "--help"],
         &["mutes", "--help"],
@@ -217,6 +218,7 @@ fn every_command_has_help_with_exit_0_and_needs_no_daemon() {
         "place <pr> review|mine inbox|doing|waiting [--top|--bottom|--before <pr>] --account <a>",
         "<pr> review|mine done --account <a>",
         "mute pr|repo|user <name> --account <a>",
+        "dismissed remove <pr>... --account <a> [--json]",
         "auto_dismiss_after_days",
         "dismissed_keep_days",
         "confirm_dismiss",
@@ -250,7 +252,7 @@ fn every_command_has_help_with_exit_0_and_needs_no_daemon() {
 #[test]
 fn usage_errors_exit_1() {
     let dir = tempfile::tempdir().unwrap();
-    let cases: [&[&str]; 60] = [
+    let cases: [&[&str]; 63] = [
         &[],
         &["nope"],
         // 0.1 commands are gone.
@@ -326,6 +328,10 @@ fn usage_errors_exit_1() {
         &["status", "a/b#1"],
         &["dismiss", "a/b#1"],
         &["restore", "a/b#1"],
+        &["dismissed"],
+        &["dismissed", "remove", "a/b#1"],
+        // `dismissed remove` takes at least one PR.
+        &["dismissed", "remove", "--account", "me"],
         &["place", "a/b#1", "mine", "inbox"],
         &["mute", "user", "x"],
         &["mutes"],
@@ -605,12 +611,16 @@ fn account_and_owner_commands_work_from_the_command_line() {
         events.contains("merged_closed list=on notify=off"),
         "{events}"
     );
-    // DESIGN.md, "Row kinds and states": the two kinds open the Any pull
-    // request group, before the merge queue.
+    // DESIGN.md, "Row kinds and states": Conflicts resolved follows
+    // Conflicts; the two draft kinds open the Any pull request group, and
+    // the two auto-merge kinds follow Converted to draft, before the merge
+    // queue.
     assert!(
         events.contains(
-            "mergeable list=on notify=on\nready_for_review list=on notify=on\n\
-             converted_to_draft list=on notify=off\nmerge_queue_added list=on notify=off\n"
+            "conflicts list=on notify=on\nconflicts_resolved list=on notify=off\n\
+             mergeable list=on notify=on\nready_for_review list=on notify=on\n\
+             converted_to_draft list=on notify=off\nauto_merge_enabled list=on notify=off\n\
+             auto_merge_disabled list=on notify=off\nmerge_queue_added list=on notify=off\n"
         ),
         "{events}"
     );
@@ -1047,6 +1057,82 @@ mod with_events {
         );
         let status = json_of(daemon.cli(&["status", "org/app#1", "--account", "me", "--json"]));
         assert_eq!(status["card"]["checks"], "failed");
+    }
+
+    /// DESIGN.md, "CLI (AI integration)" and "CLI exit codes": `dismissed
+    /// remove` sends every PR in one request, prints each removed PR once
+    /// (or `{"removed":[...]}`), and removes nothing with exit 2 when one is
+    /// not in the Dismissed list, known or not.
+    #[test]
+    fn dismissed_remove_takes_prs_out_of_the_dismissed_list() {
+        let daemon = seeded();
+        for pr in ["org/app#1", "org/app#2", "org/app#3"] {
+            assert_eq!(daemon.cli(&["dismiss", pr, "--account", "me"]).code, 0);
+        }
+        let dismissed = |daemon: &Daemon| -> usize {
+            json_of(daemon.cli(&["list", "--dismissed", "--json"]))["cards"]
+                .as_array()
+                .unwrap()
+                .len()
+        };
+        let removed = daemon.cli(&[
+            "dismissed",
+            "remove",
+            "org/app#1",
+            "org/app#2",
+            "org/app#1",
+            "--account",
+            "me",
+        ]);
+        assert_eq!(removed.code, 0, "{}", removed.stderr);
+        assert_eq!(removed.stdout, "org/app#1\norg/app#2\n");
+        assert_eq!(dismissed(&daemon), 1);
+
+        assert_eq!(
+            daemon
+                .cli(&["restore", "org/app#3", "--account", "me"])
+                .code,
+            0
+        );
+        let not_listed = daemon.cli(&["dismissed", "remove", "org/app#3", "--account", "me"]);
+        assert_eq!(not_listed.code, 2, "{}", not_listed.stderr);
+        assert!(
+            not_listed
+                .stderr
+                .contains("org/app#3 is not in the Dismissed list"),
+            "{}",
+            not_listed.stderr
+        );
+        let unknown = daemon.cli(&["dismissed", "remove", "org/app#99", "--account", "me"]);
+        assert_eq!(unknown.code, 2, "{}", unknown.stderr);
+        assert!(
+            unknown
+                .stderr
+                .contains("org/app#99 is not in the Dismissed list"),
+            "{}",
+            unknown.stderr
+        );
+
+        assert_eq!(
+            daemon
+                .cli(&["dismiss", "org/app#3", "--account", "me"])
+                .code,
+            0
+        );
+        let json = daemon.cli(&[
+            "dismissed",
+            "remove",
+            "org/app#3",
+            "--account",
+            "me",
+            "--json",
+        ]);
+        assert_eq!(json.code, 0, "{}", json.stderr);
+        assert_eq!(
+            serde_json::from_str::<Value>(&json.stdout).unwrap(),
+            json!({"removed":["org/app#3"]})
+        );
+        assert_eq!(dismissed(&daemon), 0);
     }
 
     /// DESIGN.md, "CLI (AI integration)": the text of `list` ends with the

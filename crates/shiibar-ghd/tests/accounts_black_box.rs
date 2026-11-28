@@ -341,7 +341,33 @@ fn owner_settings_send_account_changed() {
     );
     assert_eq!(events["my_review"], json!({"list":true,"notify":false}));
     assert_eq!(events["assigned"], json!({"list":true,"notify":true}));
-    assert_eq!(events.as_object().unwrap().len(), 23);
+    for kind in [
+        "conflicts_resolved",
+        "auto_merge_enabled",
+        "auto_merge_disabled",
+    ] {
+        assert_eq!(events[kind], json!({"list":true,"notify":false}), "{kind}");
+    }
+    assert_eq!(events.as_object().unwrap().len(), 26);
+    // The three kinds of 0.11 take a change and are copied like the others.
+    let events = daemon.ok(
+        json!({"cmd":"owner_events_set","account":"me","owner":"org",
+        "event":"auto_merge_disabled","column":"notify","on":true}),
+    )["events"]
+        .clone();
+    assert_eq!(
+        events["auto_merge_disabled"],
+        json!({"list":true,"notify":true})
+    );
+    let events = daemon.ok(
+        json!({"cmd":"owner_events_set","account":"me","owner":"org",
+        "event":"conflicts_resolved","column":"list","on":false}),
+    )["events"]
+        .clone();
+    assert_eq!(
+        events["conflicts_resolved"],
+        json!({"list":false,"notify":false})
+    );
     let copied = daemon.ok(json!({"cmd":"owner_events_copy","account":"me",
         "from_owner":"org","to_owner":"public"}))["events"]
         .clone();

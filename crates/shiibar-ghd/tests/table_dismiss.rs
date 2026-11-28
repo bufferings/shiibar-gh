@@ -1,6 +1,6 @@
 //! Rule table: Dismiss, Restore, the automatic Dismiss, the end of the
-//! Dismissed list, the return triggers and the Dismiss record. DESIGN.md,
-//! sections "Dismiss", "Dismiss record", "Dismissed list", "Card states" and
+//! Dismissed list, the return triggers and the Remove record. DESIGN.md,
+//! sections "Dismiss", "Remove record", "Dismissed list", "Card states" and
 //! "API usage" (the items below the table).
 
 mod support;
@@ -574,7 +574,7 @@ fn rows_made_before_the_return_stay_out() {
 
 // ------------------------------------------------- records and discovery
 
-/// A PR with a Dismiss record: open, left the Dismissed list.
+/// A PR with a Remove record: open, left the Dismissed list.
 fn recorded(h: &mut H) {
     h.prs(vec![other("PR_1")]);
     h.dismiss(&key("PR_1")).unwrap();
@@ -782,7 +782,7 @@ fn events_of_the_dismissed_period_stay_out_after_a_return_through_a_record_or_a_
     // (name, how the PR comes back)
     type Back = fn(&mut H) -> IngestPr;
     let cases: [(&str, Back); 2] = [
-        ("a Dismiss record", |h| {
+        ("a Remove record", |h| {
             recorded(h);
             IngestPr {
                 updated_at: T0 + 8 * DAY + 10,

@@ -2,7 +2,7 @@
 //! position, the Dismissed list and its clocks, and the Mute lists.
 //! DESIGN.md, "Review", "Mine", "Dismiss", "Mute" and "Card states".
 
-use super::{DAY_SECS, Engine, PlaceArgs, Result, invalid, not_found, same_pr, view_of};
+use super::{CmdError, DAY_SECS, Engine, PlaceArgs, Result, invalid, not_found, same_pr, view_of};
 use crate::clock::Now;
 use crate::model::*;
 use shiibar_gh_proto as proto;
@@ -451,9 +451,17 @@ impl Engine {
         }
     }
 
-    /// The card leaves the Dismissed list: its PR, rows and place go. An
-    /// open PR leaves a Dismiss record (DESIGN.md, "Dismiss record").
+    /// The card leaves the Dismissed list by the m days (the automatic
+    /// Remove).
     fn expire(&mut self, key: &str) {
+        self.take_out(key);
+    }
+
+    /// A card leaves the Dismissed list, by the automatic Remove or by
+    /// `dismissed_remove`: its PR, rows and place go, and an open PR leaves
+    /// a Remove record (DESIGN.md, "Remove record"). A closed PR leaves
+    /// nothing.
+    fn take_out(&mut self, key: &str) {
         let Some(pr) = self.data.prs.get(key) else {
             return;
         };
@@ -471,6 +479,56 @@ impl Engine {
             self.data.records.insert(key.to_string(), record);
             self.dirty.records.insert(key.to_string());
         }
+    }
+
+    /// `dismissed_remove`. DESIGN.md, "Wire format": every PR is checked
+    /// before any is taken out, so a request either takes them all or
+    /// changes nothing. A PR that is not in the Dismissed list (unknown,
+    /// with only its Remove record left, not dismissed, of a disabled owner
+    /// or no longer readable) is `not_found`; a malformed name and an empty
+    /// list are `invalid`. It runs while the popover is open too. The
+    /// answer names each PR once.
+    pub fn dismissed_remove(&mut self, account: &str, names: &[String]) -> Result<Vec<String>> {
+        if names.is_empty() {
+            return Err(invalid("dismissed_remove needs at least one pull request"));
+        }
+        let id = self.account_id(account)?;
+        let mut keys: Vec<String> = Vec::new();
+        // The PRs in order; the first problem answers.
+        for name in names {
+            let name = name.trim();
+            if !valid_pr_name(name) {
+                return Err(invalid(format!(
+                    "a pull request is owner/repo#number, not {name}"
+                )));
+            }
+            let not_listed =
+                |shown: &str| CmdError::NotFound(format!("{shown} is not in the Dismissed list"));
+            match self
+                .data
+                .prs
+                .values()
+                .find(|pr| pr.account == id && same_pr(pr, name))
+            {
+                // Dismissed and shown: not of a disabled owner, still
+                // readable.
+                Some(pr) if pr.dismissed_at.is_some() && self.shown_owner(pr).is_some() => {
+                    if !keys.contains(&pr.key) {
+                        keys.push(pr.key.clone());
+                    }
+                }
+                Some(pr) => return Err(not_listed(&pr.display_key())),
+                None => return Err(not_listed(name)),
+            }
+        }
+        let mut removed = Vec::new();
+        for key in keys {
+            if let Some(pr) = self.data.prs.get(&key) {
+                removed.push(pr.display_key());
+            }
+            self.take_out(&key);
+        }
+        Ok(removed)
     }
 
     // ----------------------------------------------------------------- Mute
@@ -622,7 +680,7 @@ impl Engine {
         Ok(self.wire_mutes(&id))
     }
 
-    /// The Mute lists and Dismiss records an owner removal takes with it.
+    /// The Mute lists and Remove records an owner removal takes with it.
     pub(super) fn forget_records_of_owner(&mut self, owner: &str) {
         let keys: Vec<String> = self
             .data
@@ -665,7 +723,7 @@ impl Engine {
             .map(|p| wire_section(p.section))
     }
 
-    /// The keys of the Dismiss records of an account.
+    /// The keys of the Remove records of an account.
     pub fn records_of(&self, account: &str) -> BTreeSet<String> {
         self.data
             .records

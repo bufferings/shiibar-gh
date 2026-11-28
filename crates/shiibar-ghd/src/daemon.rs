@@ -307,6 +307,10 @@ impl Daemon {
                 ok: true,
                 card: self.engine.restore_pr(&account, &pr)?,
             }),
+            Request::DismissedRemove { account, prs } => line(&proto::RemovedResponse {
+                ok: true,
+                removed: self.engine.dismissed_remove(&account, &prs)?,
+            }),
             Request::Mute {
                 account,
                 kind,

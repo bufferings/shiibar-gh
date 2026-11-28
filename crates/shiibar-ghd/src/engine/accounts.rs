@@ -305,7 +305,7 @@ impl Engine {
         self.fresh.retain(|id| self.data.rows.contains_key(id));
     }
 
-    /// Remove an owner and its PRs, rows, places, Dismiss records and
+    /// Remove an owner and its PRs, rows, places, Remove records and
     /// settings.
     pub fn owner_remove(&mut self, id: &str) {
         let prs: Vec<String> = self

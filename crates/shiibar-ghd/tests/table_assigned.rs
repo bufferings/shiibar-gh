@@ -296,7 +296,7 @@ fn a_muted_card_comes_back_through_an_assignment_with_a_gray_row() {
 
 #[test]
 fn an_open_pr_with_only_a_dismiss_record_comes_back_through_an_assignment() {
-    // DESIGN.md, "Dismiss record": past m days the card leaves the
+    // DESIGN.md, "Remove record": past m days the card leaves the
     // Dismissed list and only a record stays; an Assigned row, a return
     // trigger, shows it again, unread and notified.
     let mut h = H::new();

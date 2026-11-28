@@ -1017,7 +1017,7 @@ impl Engine {
         // owner's watch started: the review requests still open become rows.
         let mut first_fetch = BTreeSet::new();
         // PRs that show only through a return trigger: closed ones the core
-        // did not know, those with a Dismiss record, and open ones only a
+        // did not know, those with a Remove record, and open ones only a
         // team mention search found.
         let mut quiet: BTreeSet<String> = BTreeSet::new();
         let mut prs = ingest.prs;
@@ -1049,7 +1049,7 @@ impl Engine {
                 }
                 None => {
                     // DESIGN.md, "API usage": a closed PR, a PR with a
-                    // Dismiss record, and an open PR found only by a team
+                    // Remove record, and an open PR found only by a team
                     // mention search show only through a return trigger.
                     let candidate = self.data.records.contains_key(&key)
                         || incoming.state != proto::PrState::Open
@@ -1188,7 +1188,7 @@ impl Engine {
     }
 
     /// DESIGN.md, "API usage": a closed PR the core does not know, a PR with
-    /// only a Dismiss record, or an open PR found only by a team mention
+    /// only a Remove record, or an open PR found only by a team mention
     /// search, is taken only when one of its events makes a return trigger
     /// row (List on, inside the event window).
     fn would_return(
@@ -1349,6 +1349,14 @@ impl Engine {
             if prev.base_status != BaseStatus::Conflicts && pr.base_status == BaseStatus::Conflicts
             {
                 made.push((RowKind::Conflicts, None, pr.link_base.clone()));
+            }
+            // Base leaving `conflicts`; a Mergeable row of the same fetch
+            // stands for it, as for Checks passed.
+            if prev.base_status == BaseStatus::Conflicts
+                && pr.base_status != BaseStatus::Conflicts
+                && !mergeable
+            {
+                made.push((RowKind::ConflictsResolved, None, pr.link_base.clone()));
             }
             if prev.review != Review::ChangesRequested && pr.review == Review::ChangesRequested {
                 made.push((
@@ -1562,7 +1570,7 @@ impl Engine {
     }
 
     /// DESIGN.md, "API usage": a search hit of a dismissed card or of a
-    /// Dismiss record. Without a return, the kept `updatedAt` moves on to the
+    /// Remove record. Without a return, the kept `updatedAt` moves on to the
     /// hit's, and a record of a closed PR goes.
     fn apply_hit(&mut self, account: &str, hit: &proto::SearchHit) {
         let key = join_key(account, &hit.id);

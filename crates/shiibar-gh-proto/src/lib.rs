@@ -125,9 +125,12 @@ pub enum EventKind {
     ChecksFailed,
     ChecksPassed,
     Conflicts,
+    ConflictsResolved,
     Mergeable,
     ReadyForReview,
     ConvertedToDraft,
+    AutoMergeEnabled,
+    AutoMergeDisabled,
     MergeQueueAdded,
     MergeQueueRemoved,
     MergedClosed,
@@ -135,7 +138,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 23] = [
+    pub const ALL: [EventKind; 26] = [
         EventKind::ReviewRequested,
         EventKind::TeamReviewRequested,
         EventKind::Assigned,
@@ -152,9 +155,12 @@ impl EventKind {
         EventKind::ChecksFailed,
         EventKind::ChecksPassed,
         EventKind::Conflicts,
+        EventKind::ConflictsResolved,
         EventKind::Mergeable,
         EventKind::ReadyForReview,
         EventKind::ConvertedToDraft,
+        EventKind::AutoMergeEnabled,
+        EventKind::AutoMergeDisabled,
         EventKind::MergeQueueAdded,
         EventKind::MergeQueueRemoved,
         EventKind::MergedClosed,
@@ -182,6 +188,8 @@ pub enum IngestKind {
     Approved,
     ReadyForReview,
     ConvertedToDraft,
+    AutoMergeEnabled,
+    AutoMergeDisabled,
     MergeQueueAdded,
     MergeQueueRemoved,
     Merged,
@@ -210,9 +218,12 @@ pub enum RowKind {
     ChecksFailed,
     ChecksPassed,
     Conflicts,
+    ConflictsResolved,
     Mergeable,
     ReadyForReview,
     ConvertedToDraft,
+    AutoMergeEnabled,
+    AutoMergeDisabled,
     MergeQueueAdded,
     MergeQueueRemoved,
     Merged,
@@ -499,7 +510,7 @@ pub struct SearchHit {
     pub open: bool,
     /// The run fetched the events this PR needed (none when its `updatedAt`
     /// did not move) without an error. Only then does the core move the
-    /// `updatedAt` it keeps for a dismissed PR or a Dismiss record on.
+    /// `updatedAt` it keeps for a dismissed PR or a Remove record on.
     #[serde(default)]
     pub events_fetched: bool,
 }
@@ -668,6 +679,12 @@ pub enum Request {
     Restore {
         account: String,
         pr: String,
+    },
+    /// DESIGN.md, "Dismissed list", Remove from Dismissed: takes the PRs
+    /// out of the Dismissed list, all of them or none.
+    DismissedRemove {
+        account: String,
+        prs: Vec<String>,
     },
     Mute {
         account: String,
@@ -1150,6 +1167,13 @@ pub struct EventsResponse {
     pub events: BTreeMap<String, EventCell>,
 }
 
+/// `dismissed_remove`: the PRs taken out of the Dismissed list, each once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedResponse {
+    pub ok: bool,
+    pub removed: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MutesResponse {
     pub ok: bool,
@@ -1343,15 +1367,68 @@ mod tests {
                 "checks_failed",
                 "checks_passed",
                 "conflicts",
+                "conflicts_resolved",
                 "mergeable",
                 "ready_for_review",
                 "converted_to_draft",
+                "auto_merge_enabled",
+                "auto_merge_disabled",
                 "merge_queue_added",
                 "merge_queue_removed",
                 "merged_closed",
                 "reopened"
             ]
         );
+    }
+
+    #[test]
+    fn dismissed_remove_takes_a_list_of_prs_and_answers_the_removed_ones() {
+        let request: Request = serde_json::from_str(
+            r#"{"cmd":"dismissed_remove","account":"me","prs":["o/r#1","o/r#2"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            request,
+            Request::DismissedRemove {
+                account: "me".into(),
+                prs: vec!["o/r#1".into(), "o/r#2".into()],
+            }
+        );
+        assert!(
+            serde_json::from_str::<Request>(
+                r#"{"cmd":"dismissed_remove","account":"me","prs":"o/r#1"}"#
+            )
+            .is_err()
+        );
+        assert_eq!(
+            serde_json::to_value(RemovedResponse {
+                ok: true,
+                removed: vec!["o/r#1".into()],
+            })
+            .unwrap(),
+            serde_json::json!({"ok":true,"removed":["o/r#1"]})
+        );
+        assert!(serde_json::from_str::<ErrorCode>(r#""not_dismissed""#).is_err());
+    }
+
+    #[test]
+    fn the_row_kinds_of_0_11_are_wire_values() {
+        for (kind, text) in [
+            (RowKind::ConflictsResolved, "conflicts_resolved"),
+            (RowKind::AutoMergeEnabled, "auto_merge_enabled"),
+            (RowKind::AutoMergeDisabled, "auto_merge_disabled"),
+        ] {
+            assert_eq!(Lenient::Known(kind).as_text(), text);
+        }
+        for (kind, text) in [
+            (IngestKind::AutoMergeEnabled, "auto_merge_enabled"),
+            (IngestKind::AutoMergeDisabled, "auto_merge_disabled"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), text);
+        }
+        // An older client keeps a kind it does not know (`Lenient`).
+        let later: Lenient<RowKind> = serde_json::from_str("\"later_kind\"").unwrap();
+        assert_eq!(later, Lenient::Unknown("later_kind".into()));
     }
 
     #[test]

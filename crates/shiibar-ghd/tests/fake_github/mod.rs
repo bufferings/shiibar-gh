@@ -769,6 +769,22 @@ pub fn assigned_event(id: &str, at: i64, actor: Value, assignee: Value) -> Value
            "assignee":assignee})
 }
 
+/// One of the three auto-merge enablings in a timeline
+/// (`AutoMergeEnabledEvent`, `AutoSquashEnabledEvent`,
+/// `AutoRebaseEnabledEvent`), with the fields the `Events` request reads:
+/// `actor` (an `Actor`, or null). The types have no URL (DESIGN.md, "Row
+/// kind decisions").
+pub fn auto_merge_enabled_event(typename: &str, id: &str, at: i64, actor: Value) -> Value {
+    json!({"__typename":typename,"id":id,"createdAt":iso(at),"actor":actor})
+}
+
+/// An AUTO_MERGE_DISABLED_EVENT in a timeline, with `actor` and `reason`
+/// (a `String`, or null).
+pub fn auto_merge_disabled_event(id: &str, at: i64, actor: Value, reason: Value) -> Value {
+    json!({"__typename":"AutoMergeDisabledEvent","id":id,"createdAt":iso(at),"actor":actor,
+           "reason":reason})
+}
+
 /// A `User` as an `Actor` or an `Assignee`, with its avatar.
 pub fn user_node(login: &str) -> Value {
     json!({"__typename":"User","login":login,

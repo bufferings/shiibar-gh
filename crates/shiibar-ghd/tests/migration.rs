@@ -1,14 +1,16 @@
-//! The move of a 0.9 database (schema version 10) to version 11, of a 0.7
-//! database (version 9) through 10 to 11, of a 0.6 database (version 8)
-//! through 9 and 10 to 11, of a 0.5 database (version 7) through 8, 9 and
-//! 10 to 11 and of a 0.4 database (version 6) through 7, 8, 9 and 10 to 11,
-//! keeping everything, and of a 0.3 database (version 5) and a 0.2 database
-//! (version 4) to version 11, keeping only the accounts.
-//! docs/tasks/M7.md, docs/tasks/M9.md, docs/tasks/M10.md, docs/tasks/M11.md
-//! and docs/tasks/M13.md, "Database and migration" and "How to test";
-//! DESIGN.md, "Updating from 0.9", "Updating from 0.7", "Updating from 0.6",
-//! "Updating from 0.5", "Updating from 0.4" and "Updating from 0.3 and 0.2".
-//! The schemas come from tags v0.9.1 (`data/schema_v09.sql`), v0.7.0
+//! The move of a 0.10 database (schema version 11) to version 12, of a 0.9
+//! database (version 10) through 11 to 12, of a 0.7 database (version 9)
+//! through 10 and 11 to 12, of a 0.6 database (version 8) through 9, 10 and
+//! 11 to 12, of a 0.5 database (version 7) through 8, 9, 10 and 11 to 12 and
+//! of a 0.4 database (version 6) through 7, 8, 9, 10 and 11 to 12, keeping
+//! everything, and of a 0.3 database (version 5) and a 0.2 database
+//! (version 4) to version 12, keeping only the accounts.
+//! docs/tasks/M7.md, docs/tasks/M9.md, docs/tasks/M10.md, docs/tasks/M11.md,
+//! docs/tasks/M13.md and docs/tasks/M14.md, "Database and migration" and
+//! "How to test"; DESIGN.md, "Updating from 0.10", "Updating from 0.9",
+//! "Updating from 0.7", "Updating from 0.6", "Updating from 0.5", "Updating
+//! from 0.4" and "Updating from 0.3 and 0.2". The schemas come from tags
+//! v0.10.3 (`data/schema_v0_10.sql`), v0.9.1 (`data/schema_v09.sql`), v0.7.0
 //! (`data/schema_v07.sql`), v0.6.0 (`data/schema_v06.sql`), v0.5.0
 //! (`data/schema_v05.sql`), v0.4.0 (`data/schema_v04.sql`), v0.3.0
 //! (`data/schema_v03.sql`) and v0.2.0 (`data/schema_v02.sql`); the rows
@@ -303,6 +305,7 @@ fn old_database(dir: &Path, version: i64, extra: &str) -> PathBuf {
     let db = dir.join("state.db");
     let conn = Connection::open(&db).unwrap();
     let (schema, seed) = match version {
+        11 => (include_str!("data/schema_v0_10.sql"), SEED_V10),
         10 => (include_str!("data/schema_v09.sql"), SEED_V10),
         9 => (include_str!("data/schema_v07.sql"), SEED_V9),
         8 => (include_str!("data/schema_v06.sql"), SEED_V8),
@@ -325,6 +328,10 @@ fn old_database(dir: &Path, version: i64, extra: &str) -> PathBuf {
     }
     if version == 10 {
         conn.execute_batch(&cards_v10()).unwrap();
+    }
+    if version == 11 {
+        conn.execute_batch(&cards_v10()).unwrap();
+        conn.execute_batch(EXTRA_V11).unwrap();
     }
     conn.execute_batch(extra).unwrap();
     drop(conn);
@@ -358,20 +365,30 @@ fn count(db: &Path, table: &str) -> i64 {
 }
 
 /// The event kinds the moves add to the table of every owner: three by the
-/// move to version 10 (My review, Ready for review, Converted to draft) and
-/// one by the move to version 11 (Assigned).
+/// move to version 10 (My review, Ready for review, Converted to draft), one
+/// by the move to version 11 (Assigned) and three by the move to version 12
+/// (Conflicts resolved, Auto-merge enabled, Auto-merge disabled).
 const KINDS_OF_V10: i64 = 3;
 const KINDS_OF_V11: i64 = 1;
+const KINDS_OF_V12: i64 = 3;
+/// The kinds of version 12, as saved.
+const NEW_KINDS_OF_V12: [&str; 3] = [
+    "conflicts_resolved",
+    "auto_merge_enabled",
+    "auto_merge_disabled",
+];
 
-/// The counts of [`TABLES`] before a move from `from` to version 11, with
+/// The counts of [`TABLES`] before a move from `from` to version 12, with
 /// the event kinds the steps add to the table of every owner.
 fn with_new_cells(db: &Path, from: i64, before: &[i64]) -> Vec<i64> {
     let owners = count(db, "owners");
-    let kinds = if from < 10 {
-        KINDS_OF_V10 + KINDS_OF_V11
-    } else {
-        KINDS_OF_V11
-    };
+    let mut kinds = KINDS_OF_V12;
+    if from < 11 {
+        kinds += KINDS_OF_V11;
+    }
+    if from < 10 {
+        kinds += KINDS_OF_V10;
+    }
     TABLES
         .iter()
         .zip(before)
@@ -395,7 +412,7 @@ fn open(db: &Path) -> (Store, Data) {
 /// What every move leaves: the accounts and nothing else.
 fn only_the_accounts_are_left(db: &Path, data: &Data) {
     assert_eq!(version(db), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(SCHEMA_VERSION, 12);
     let mut names = tables(db);
     names.sort();
     assert_eq!(
@@ -450,7 +467,7 @@ fn only_the_accounts_are_left(db: &Path, data: &Data) {
 }
 
 #[test]
-fn a_0_3_database_moves_to_version_11_keeping_only_the_accounts() {
+fn a_0_3_database_moves_to_version_12_keeping_only_the_accounts() {
     let dir = tempfile::tempdir().unwrap();
     let db = old_database(dir.path(), 5, "");
     let (store, data) = open(&db);
@@ -474,7 +491,7 @@ fn a_0_3_database_moves_to_version_11_keeping_only_the_accounts() {
 }
 
 #[test]
-fn a_0_2_database_moves_to_version_11_keeping_only_the_accounts() {
+fn a_0_2_database_moves_to_version_12_keeping_only_the_accounts() {
     let dir = tempfile::tempdir().unwrap();
     let db = old_database(dir.path(), 4, "");
     let (store, data) = open(&db);
@@ -488,7 +505,7 @@ fn a_0_2_database_moves_to_version_11_keeping_only_the_accounts() {
 }
 
 #[test]
-fn a_moved_database_saves_and_opens_again_as_version_11() {
+fn a_moved_database_saves_and_opens_again_as_version_12() {
     let dir = tempfile::tempdir().unwrap();
     let db = old_database(dir.path(), 5, "");
     let (mut store, data) = open(&db);
@@ -628,7 +645,7 @@ fn the_daemon_starts_on_a_0_3_state_directory() {
 // ------------------------------------------------------------- from 0.4
 
 #[test]
-fn a_0_4_database_moves_to_version_11_keeping_everything() {
+fn a_0_4_database_moves_to_version_12_keeping_everything() {
     let dir = tempfile::tempdir().unwrap();
     let db = old_database(dir.path(), 6, "");
     let counts: Vec<i64> = [
@@ -669,7 +686,7 @@ fn a_0_4_database_moves_to_version_11_keeping_everything() {
     assert_eq!(
         after,
         with_new_cells(&db, 6, &counts),
-        "every row stays; each owner's table gains the three kinds of version 10 and the one of version 11"
+        "every row stays; each owner's table gains the three kinds of version 10, the one of version 11 and the three of version 12"
     );
 
     let account = &data.accounts["1001"];
@@ -947,7 +964,7 @@ const TABLES: [&str; 11] = [
 ];
 
 #[test]
-fn a_0_5_database_moves_to_version_11_keeping_everything() {
+fn a_0_5_database_moves_to_version_12_keeping_everything() {
     let dir = tempfile::tempdir().unwrap();
     let db = old_database(dir.path(), 7, "");
     let counts: Vec<i64> = TABLES.iter().map(|t| count(&db, t)).collect();
@@ -958,7 +975,7 @@ fn a_0_5_database_moves_to_version_11_keeping_everything() {
     assert_eq!(
         after,
         with_new_cells(&db, 7, &counts),
-        "every row stays; each owner's table gains the three kinds of version 10 and the one of version 11"
+        "every row stays; each owner's table gains the three kinds of version 10, the one of version 11 and the three of version 12"
     );
 
     // Mine's single list is Mine's Inbox with the same ranks; the cards in
@@ -1221,7 +1238,7 @@ fn the_daemon_starts_on_a_0_5_state_directory() {
 /// One of everything 0.6 saves (DESIGN.md, "Updating from 0.6"): Mine's and
 /// Review's four sections, a dismissed card, a muted card, Mute lists, an
 /// event table, settings, rows of every kind (unread and read, the actor
-/// kinds without a text), a deleted row, a Dismiss record and a Reaction
+/// kinds without a text), a deleted row, a Remove record and a Reaction
 /// baseline.
 const SEED_V8: &str = r#"
 INSERT INTO meta (key, value) VALUES ('seq', '5'), ('restore_accounts', 'false');
@@ -1344,7 +1361,7 @@ fn columns(db: &Path, table: &str) -> Vec<String> {
 }
 
 #[test]
-fn a_0_6_database_moves_to_version_11_keeping_everything() {
+fn a_0_6_database_moves_to_version_12_keeping_everything() {
     let dir = tempfile::tempdir().unwrap();
     let db = old_database(dir.path(), 8, "");
     let counts: Vec<i64> = TABLES.iter().map(|t| count(&db, t)).collect();
@@ -1375,7 +1392,7 @@ fn a_0_6_database_moves_to_version_11_keeping_everything() {
     assert_eq!(
         after,
         with_new_cells(&db, 8, &counts),
-        "every row stays; each owner's table gains the three kinds of version 10 and the one of version 11"
+        "every row stays; each owner's table gains the three kinds of version 10, the one of version 11 and the three of version 12"
     );
     assert!(columns(&db, "prs").contains(&"timeline_updated_at".to_string()));
     assert!(columns(&db, "pr_rows").contains(&"actor_avatar_url".to_string()));
@@ -1698,7 +1715,7 @@ fn saved_cells(db: &Path, owner: &str) -> std::collections::BTreeMap<String, (bo
 }
 
 #[test]
-fn a_0_7_database_moves_to_version_11_keeping_everything() {
+fn a_0_7_database_moves_to_version_12_keeping_everything() {
     let dir = tempfile::tempdir().unwrap();
     let db = old_database(dir.path(), 9, "");
     let counts: Vec<i64> = TABLES.iter().map(|t| count(&db, t)).collect();
@@ -1734,7 +1751,7 @@ fn a_0_7_database_moves_to_version_11_keeping_everything() {
     assert_eq!(
         after,
         with_new_cells(&db, 9, &counts),
-        "every row stays; each owner's table gains the three kinds of version 10 and the one of version 11"
+        "every row stays; each owner's table gains the three kinds of version 10, the one of version 11 and the three of version 12"
     );
     assert!(columns(&db, "prs").contains(&"labels".to_string()));
     assert!(columns(&db, "prs").contains(&"labels_more".to_string()));
@@ -1744,19 +1761,23 @@ fn a_0_7_database_moves_to_version_11_keeping_everything() {
     assert!(data.prs.values().all(|p| p.my_review.is_none()));
     assert!(data.accounts.values().all(|a| a.avatar_url.is_none()));
 
-    // The three kinds of version 10 and Assigned of version 11 join every
-    // owner's table at their defaults; the other values stay.
+    // The three kinds of version 10, Assigned of version 11 and the three
+    // kinds of version 12 join every owner's table at their defaults; the
+    // other values stay.
     let org = saved_cells(&db, "o2");
     assert_eq!(org["assigned"], (true, true));
+    for kind in NEW_KINDS_OF_V12 {
+        assert_eq!(org[kind], (true, false), "{kind}");
+    }
     assert_eq!(org["ready_for_review"], (true, true));
     assert_eq!(org["converted_to_draft"], (true, false));
     assert_eq!(org["comment"], (true, false));
     assert_eq!(org["checks_passed"], (false, false));
     assert_eq!(org["merged_closed"], (true, true));
     assert_eq!(org["my_review"], (true, false));
-    assert_eq!(org.len(), 7, "the kinds 0.7 never saved stay unsaved");
+    assert_eq!(org.len(), 10, "the kinds 0.7 never saved stay unsaved");
     let public = saved_cells(&db, "o6");
-    assert_eq!(public.len(), 4);
+    assert_eq!(public.len(), 7);
     assert_eq!(public["assigned"], (true, true));
     assert_eq!(public["my_review"], (true, false));
     assert_eq!(public["ready_for_review"], (true, true));
@@ -2156,7 +2177,7 @@ fn the_first_fetch_after_the_move_makes_my_review_rows_inside_its_range() {
 /// with every kind of the event table saved, one of them with values other
 /// than the defaults; Mine's and Review's sections, a card in Done, a
 /// dismissed card, a muted card, Mute lists, settings, rows read and unread
-/// (the kinds of version 10 included), a deleted row, a Dismiss record, a
+/// (the kinds of version 10 included), a deleted row, a Remove record, a
 /// Reaction baseline, labels and the account's verdicts and avatar.
 const SEED_V10: &str = r#"
 INSERT INTO meta (key, value) VALUES ('seq', '6'), ('restore_accounts', 'false');
@@ -2251,8 +2272,23 @@ fn dump(db: &Path, table: &str) -> Vec<String> {
     rows
 }
 
+/// What the move to version 12 keeps: every table keeps its definition, and
+/// every value of every table but the event tables stays as saved.
+fn kept_through_version_12(db: &Path, columns_before: &[Vec<String>], before: &[Vec<String>]) {
+    let columns_after: Vec<Vec<String>> = TABLES.iter().map(|t| columns(db, t)).collect();
+    for ((table, columns), old) in TABLES.iter().zip(&columns_after).zip(columns_before) {
+        assert_eq!(columns, old, "{table}");
+    }
+    for (table, rows) in TABLES.iter().zip(before) {
+        if *table == "owner_events" {
+            continue;
+        }
+        assert_eq!(&dump(db, table), rows, "{table}");
+    }
+}
+
 #[test]
-fn a_0_9_database_moves_to_version_11_keeping_everything() {
+fn a_0_9_database_moves_to_version_12_keeping_everything() {
     let dir = tempfile::tempdir().unwrap();
     let db = old_database(dir.path(), 10, "");
     let counts: Vec<i64> = TABLES.iter().map(|t| count(&db, t)).collect();
@@ -2262,29 +2298,24 @@ fn a_0_9_database_moves_to_version_11_keeping_everything() {
     let (store, data) = open(&db);
     drop(store);
     assert_eq!(version(&db), SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(SCHEMA_VERSION, 12);
     let after: Vec<i64> = TABLES.iter().map(|t| count(&db, t)).collect();
     assert_eq!(
         after,
         with_new_cells(&db, 10, &counts),
-        "every row stays; each owner's table gains Assigned"
+        "every row stays; each owner's table gains Assigned and the three kinds of version 12"
     );
-    // The tables keep their definitions.
-    let columns_after: Vec<Vec<String>> = TABLES.iter().map(|t| columns(&db, t)).collect();
-    assert_eq!(columns_after, columns_before);
-    // Every value of every table but the event tables stays as 0.9 saved
-    // it.
-    for (table, rows) in TABLES.iter().zip(&before) {
-        if *table != "owner_events" {
-            assert_eq!(&dump(&db, table), rows, "{table}");
-        }
-    }
-    // Assigned joins both tables at its default; every other kind keeps its
-    // value, the ones other than the defaults included.
+    kept_through_version_12(&db, &columns_before, &before);
+    // Assigned and the three kinds of version 12 join both tables at their
+    // defaults; every other kind keeps its value, the ones other than the
+    // defaults included.
     for (owner, cells) in ["o2", "o6"].iter().zip(cells_before) {
         let mut want = cells.clone();
         assert!(!want.contains_key("assigned"), "{owner}");
         want.insert("assigned".to_string(), (true, true));
+        for kind in NEW_KINDS_OF_V12 {
+            want.insert(kind.to_string(), (true, false));
+        }
         assert_eq!(saved_cells(&db, owner), want, "{owner}");
     }
     let org = &data.owners["o2"].events;
@@ -2433,8 +2464,9 @@ fn a_failed_move_from_0_9_rolls_back_and_leaves_version_10_unreadable() {
 }
 
 /// The daemon on a 0.9 state directory, with a test Keychain file and no
-/// GitHub: the cards list as before, and the event tables carry Assigned at
-/// its default next to the values 0.9 saved.
+/// GitHub: the cards list as before, and the event tables carry Assigned and
+/// the three kinds of version 12 at their defaults next to the values 0.9
+/// saved.
 #[cfg(feature = "dev-ingest")]
 #[test]
 fn the_daemon_starts_on_a_0_9_state_directory() {
@@ -2480,8 +2512,11 @@ fn the_daemon_starts_on_a_0_9_state_directory() {
     let response = daemon.ok(json!({"cmd":"owner_events_get","account":"me","owner":"org"}));
     let events = response["events"].as_object().unwrap().clone();
     let kinds: Vec<&str> = events.keys().map(String::as_str).collect();
-    assert_eq!(kinds.len(), 23, "{kinds:?}");
+    assert_eq!(kinds.len(), 26, "{kinds:?}");
     assert_eq!(events["assigned"], json!({"list":true,"notify":true}));
+    for kind in NEW_KINDS_OF_V12 {
+        assert_eq!(events[kind], json!({"list":true,"notify":false}), "{kind}");
+    }
     assert_eq!(
         events["team_review_requested"],
         json!({"list":false,"notify":false})
@@ -2491,5 +2526,278 @@ fn the_daemon_starts_on_a_0_9_state_directory() {
         json!({"list":true,"notify":false})
     );
     assert_eq!(events["reopened"], json!({"list":false,"notify":false}));
+    daemon.stop();
+}
+
+/// What 0.10 saves beyond [`SEED_V10`] (DESIGN.md, "Updating from 0.10"):
+/// Assigned in both event tables, the one at a value other than its default;
+/// an Assigned row; and the account's open PR_4 in conflict with its base,
+/// its last Base value `conflicts`.
+const EXTRA_V11: &str = r#"
+INSERT INTO owner_events (owner, event, list, notify) VALUES
+    ('o2', 'assigned', 1, 0), ('o6', 'assigned', 1, 1);
+INSERT INTO pr_rows (id, account, pr, kind, text, counts, actor, url, occurred_at, comment_id,
+    unread, listed, made_at, notify, actor_avatar_url) VALUES
+    ('1001:R_9', '1001', '1001:PR_7', 'assigned', NULL, NULL, 'bob', 'u9', 1799999109, NULL, 1,
+     1, 1799999110, 'delivered', 'https://avatars.example/bob');
+UPDATE prs SET base_status = 'conflicts', prev_review = 'none', prev_checks = 'none',
+    prev_base_status = 'conflicts', prev_mergeable = 0 WHERE key = '1001:PR_4';
+"#;
+
+#[test]
+fn a_0_10_database_moves_to_version_12_keeping_everything() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = old_database(dir.path(), 11, "");
+    assert_eq!(version(&db), 11);
+    let counts: Vec<i64> = TABLES.iter().map(|t| count(&db, t)).collect();
+    let before: Vec<Vec<String>> = TABLES.iter().map(|t| dump(&db, t)).collect();
+    let cells_before = [saved_cells(&db, "o2"), saved_cells(&db, "o6")];
+    let columns_before: Vec<Vec<String>> = TABLES.iter().map(|t| columns(&db, t)).collect();
+    let (store, data) = open(&db);
+    drop(store);
+    assert_eq!(version(&db), SCHEMA_VERSION);
+    assert_eq!(SCHEMA_VERSION, 12);
+    let after: Vec<i64> = TABLES.iter().map(|t| count(&db, t)).collect();
+    assert_eq!(
+        after,
+        with_new_cells(&db, 11, &counts),
+        "every row stays; each owner's table gains the three kinds of version 12"
+    );
+    kept_through_version_12(&db, &columns_before, &before);
+    // The three kinds join both tables at their defaults, List on and
+    // Notify off; every other kind keeps its value, Assigned and the ones
+    // other than the defaults included.
+    for (owner, cells) in ["o2", "o6"].iter().zip(cells_before) {
+        let mut want = cells.clone();
+        assert_eq!(want.len(), 23, "{owner}: every kind of 0.10");
+        for kind in NEW_KINDS_OF_V12 {
+            assert!(!want.contains_key(kind), "{owner}: {kind}");
+            want.insert(kind.to_string(), (true, false));
+        }
+        assert_eq!(saved_cells(&db, owner), want, "{owner}");
+    }
+    let org = &data.owners["o2"].events;
+    for kind in [
+        EventKind::ConflictsResolved,
+        EventKind::AutoMergeEnabled,
+        EventKind::AutoMergeDisabled,
+    ] {
+        assert_eq!(
+            org.cell(kind),
+            Cell {
+                list: true,
+                notify: false
+            },
+            "{kind:?}"
+        );
+    }
+    assert!(!org.cell(EventKind::Assigned).notify);
+    assert!(!org.cell(EventKind::TeamReviewRequested).list);
+    assert!(data.owners["o6"].events.cell(EventKind::Assigned).notify);
+
+    // What the engine reads: the last Base value, placements, Dismiss, Mute,
+    // rows read and unread, the Remove record, labels.
+    let pr4 = &data.prs["1001:PR_4"];
+    assert_eq!(pr4.base_status, BaseStatus::Conflicts);
+    assert_eq!(pr4.prev.unwrap().base_status, BaseStatus::Conflicts);
+    let p = pr4.place.unwrap();
+    assert_eq!((p.tab, p.section), (PlacedTab::Mine, Section::Waiting));
+    assert!(data.prs["1001:PR_3"].dismissed_at.is_some());
+    assert_eq!(data.rows.len(), 9);
+    assert!(data.rows["1001:R_9"].unread);
+    assert_eq!(data.rows["1001:R_9"].kind, RowKind::Assigned);
+    assert!(!data.rows["1001:R_2"].unread);
+    assert!(data.deleted_rows.contains_key("1001:R_0"));
+    assert_eq!(data.records["1001:PR_R"].updated_at, 1_799_990_000);
+    assert_eq!(
+        data.accounts["1001"].mutes.prs,
+        vec!["org/app#2".to_string()]
+    );
+    assert_eq!(data.prs["1001:PR_7"].labels_more, 2);
+    assert_eq!(data.config.text_size, 15);
+}
+
+#[test]
+fn a_moved_0_10_database_saves_and_opens_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = old_database(dir.path(), 11, "");
+    let (mut store, data) = open(&db);
+    let mut engine = shiibar_ghd::engine::Engine::restore(data);
+    let now = shiibar_ghd::clock::Now::fixed(1_800_000_000, "Asia/Tokyo").unwrap();
+    engine.set_clock(&now);
+    engine
+        .owner_events_set(
+            "o2",
+            shiibar_gh_proto::EventKind::AutoMergeDisabled,
+            shiibar_gh_proto::EventColumn::Notify,
+            true,
+            &now,
+        )
+        .unwrap();
+    // A merged PR taken out by `dismissed_remove` leaves nothing.
+    engine.dismiss("me", "org/app#5", &now).unwrap();
+    engine
+        .dismissed_remove("me", &["org/app#5".to_string()])
+        .unwrap();
+    store.save(engine.data(), engine.dirty()).unwrap();
+    drop(store);
+    let (_, again) = open(&db);
+    assert_eq!(&again, engine.data(), "nothing lost");
+    assert!(!again.prs.contains_key("1001:PR_5"));
+    assert!(!again.records.contains_key("1001:PR_5"));
+    assert_eq!(
+        again.owners["o2"].events.cell(EventKind::AutoMergeDisabled),
+        Cell {
+            list: true,
+            notify: true
+        }
+    );
+    assert_eq!(version(&db), SCHEMA_VERSION);
+}
+
+#[test]
+fn a_failed_move_from_0_10_rolls_back_and_leaves_version_11_unreadable() {
+    // The new kinds cannot be written to the event tables, or the moved
+    // state cannot be read (a section no build knows in Review):
+    // either way the move fails inside its transaction and nothing changes.
+    for extra in [
+        "CREATE TRIGGER no_insert BEFORE INSERT ON owner_events
+         BEGIN SELECT RAISE(ABORT, 'no'); END;",
+        "UPDATE prs SET place_section = 'main' WHERE key = '1001:PR_7';",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = old_database(dir.path(), 11, extra);
+        let before: Vec<Vec<String>> = TABLES.iter().map(|t| dump(&db, t)).collect();
+        for start in 1..=2 {
+            assert!(
+                matches!(Store::open(&db).unwrap(), OpenOutcome::Unreadable),
+                "{extra}: start {start}"
+            );
+            assert_eq!(version(&db), 11, "{extra}: start {start}: old version");
+            let now: Vec<Vec<String>> = TABLES.iter().map(|t| dump(&db, t)).collect();
+            assert_eq!(now, before, "{extra}: start {start}: rolled back");
+            for kind in NEW_KINDS_OF_V12 {
+                assert!(
+                    !saved_cells(&db, "o2").contains_key(kind),
+                    "{extra}: start {start}: {kind}"
+                );
+            }
+        }
+    }
+}
+
+/// DESIGN.md, "Updating from 0.10": the last Base value stays, so a PR in
+/// conflict before the update makes a Conflicts resolved row when the first
+/// status fetch after it finds the conflict gone.
+#[test]
+fn a_conflict_from_before_the_move_makes_conflicts_resolved_once_gone() {
+    use shiibar_gh_proto as proto;
+    let dir = tempfile::tempdir().unwrap();
+    let db = old_database(dir.path(), 11, "");
+    let (_, data) = open(&db);
+    let mut engine = shiibar_ghd::engine::Engine::restore(data);
+    let now = shiibar_ghd::clock::Now::fixed(1_800_000_000, "Asia/Tokyo").unwrap();
+    engine.set_clock(&now);
+    let pr = proto::IngestPr {
+        id: "PR_4".into(),
+        owner: "org".into(),
+        repo: "app".into(),
+        number: 4,
+        url: "https://github.example/PR_4".into(),
+        title: "Title 4".into(),
+        author: "me".into(),
+        author_avatar_url: None,
+        base: "main".into(),
+        head: "topic".into(),
+        head_oid: None,
+        state: proto::PrState::Open,
+        is_draft: false,
+        review: proto::Review::None,
+        checks: proto::Checks::None,
+        base_status: proto::BaseStatus::UpToDate,
+        mergeable: false,
+        failed_check: None,
+        changes_requested_by: None,
+        updated_at: 1_799_999_000,
+        timeline_updated_at: None,
+        created_at: 1_798_000_000,
+        my_review_at: None,
+        is_private: false,
+        requested_me: false,
+        requested_team: false,
+        assignees: vec![],
+        labels: None,
+        labels_more: None,
+        my_review: None,
+        links: proto::Links {
+            review: "r".into(),
+            checks: "c".into(),
+            base: "https://github.example/PR_4/b".into(),
+        },
+    };
+    let ingest = proto::Ingest {
+        prs: vec![pr],
+        ..proto::Ingest::default()
+    };
+    engine.ingest("1001", ingest, &now).unwrap();
+    let rows: Vec<&RowRec> = engine
+        .data()
+        .rows
+        .values()
+        .filter(|r| r.pr == "1001:PR_4")
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].kind, RowKind::ConflictsResolved);
+    assert_eq!(rows[0].url, "https://github.example/PR_4/b");
+}
+
+/// The daemon on a 0.10 state directory, with a test Keychain file and no
+/// GitHub: the cards list as before, and the event tables carry the three
+/// kinds of version 12 at their defaults next to the values 0.10 saved.
+#[cfg(feature = "dev-ingest")]
+#[test]
+fn the_daemon_starts_on_a_0_10_state_directory() {
+    use common::*;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    old_database(dir.path(), 11, "");
+    let item = dir.path().join("keychain.json");
+    std::fs::write(
+        &item,
+        r#"{"version":2,"accounts":[{"id":"1001","login":"me","token":"ghp_test_only"}]}"#,
+    )
+    .unwrap();
+    let mut command = command(dir.path());
+    command
+        .env("SHIIBAR_GH_DEV_NOW", T0.to_string())
+        .env("SHIIBAR_GH_DEV_TZ", TZ)
+        .env("SHIIBAR_GH_DEV_KEYCHAIN", &item);
+    let daemon = TestDaemon::spawn(dir.path(), command);
+    assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], false);
+    let mine: Vec<String> = daemon.ok(json!({"cmd":"list","account":"me","tab":"mine"}))["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["pr"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(mine, ["org/app#5", "org/app#4", "org/app#1", "org/app#2"]);
+    let response = daemon.ok(json!({"cmd":"owner_events_get","account":"me","owner":"org"}));
+    let events = response["events"].as_object().unwrap().clone();
+    assert_eq!(events.len(), 26, "{events:?}");
+    for kind in NEW_KINDS_OF_V12 {
+        assert_eq!(events[kind], json!({"list":true,"notify":false}), "{kind}");
+    }
+    assert_eq!(events["assigned"], json!({"list":true,"notify":false}));
+    assert_eq!(
+        events["team_review_requested"],
+        json!({"list":false,"notify":false})
+    );
+    let dismissed = daemon.ok(json!({"cmd":"list","account":"me","dismissed":"only"}))["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["pr"].as_str().unwrap().to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(dismissed, ["org/app#3"]);
     daemon.stop();
 }

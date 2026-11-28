@@ -57,7 +57,7 @@ pub struct Plan {
     pub status_interval_minutes: i64,
     /// DESIGN.md, "Constants": the D of the open PR searches, in days.
     pub discovery_days: i64,
-    /// The account's Dismiss records by PR node id: an open PR that left
+    /// The account's Remove records by PR node id: an open PR that left
     /// the Dismissed list. Its events are fetched only when a search finds
     /// it with a newer `updatedAt`, and it is taken (as an `IngestPr` with
     /// its events) only when they make a return trigger row; the core
@@ -72,7 +72,7 @@ pub struct Plan {
     pub full_run_started_at: Option<i64>,
 }
 
-/// A Dismiss record as a run needs it.
+/// A Remove record as a run needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordInfo {
     /// The owner id the PR belonged to.

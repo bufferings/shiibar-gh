@@ -2081,3 +2081,119 @@ fn the_rows_that_show_their_actor_on_line_1_have_no_text() {
         assert_eq!(e.actor.as_deref(), Some("example-user"), "{}", e.id);
     }
 }
+
+/// DESIGN.md, "Auto-merge enabled and Auto-merge disabled rows" and "Row
+/// kind decisions": the three enablings (one per merge method) are one kind
+/// without a body; the disabling carries `reason` as it is, none when null
+/// or empty. Both open the PR page (the types have no URL) and name their
+/// `actor`, null included, on any PR in the window.
+#[test]
+fn auto_merge_events_are_one_enabled_kind_and_a_disabled_kind_with_its_reason() {
+    let alice = json!({"__typename":"User","login":"alice","avatarUrl":"https://a/alice"});
+    let event = |kind: &str, id: &str, at: i64, actor: Value| json!({"__typename":kind,"id":id,"createdAt":iso(at),"actor":actor});
+    let disabled = |id: &str, at: i64, actor: Value, reason: Value| {
+        json!({"__typename":"AutoMergeDisabledEvent","id":id,"createdAt":iso(at),
+               "actor":actor,"reason":reason})
+    };
+    for mut pr in [Pr::mine(), Pr::others()] {
+        pr.timeline = vec![
+            event("AutoMergeEnabledEvent", "AM_OLD", T0 - 1, alice.clone()),
+            event("AutoMergeEnabledEvent", "AM_1", T0 + 1, alice.clone()),
+            event("AutoSquashEnabledEvent", "AS_1", T0 + 2, user(ME)),
+            event("AutoRebaseEnabledEvent", "AR_1", T0 + 3, json!(null)),
+            disabled(
+                "AD_1",
+                T0 + 4,
+                bot("renovate-sh-app"),
+                json!("Pull request was closed"),
+            ),
+            disabled(
+                "AD_2",
+                T0 + 5,
+                alice.clone(),
+                json!("Head branch was pushed to by a user without write access"),
+            ),
+            disabled("AD_3", T0 + 6, user(ME), json!(null)),
+            disabled("AD_4", T0 + 7, json!(null), json!("")),
+        ];
+        let out = pr.run().events;
+        let got: Vec<_> = out
+            .iter()
+            .map(|e| {
+                (
+                    e.id.as_str(),
+                    e.kind,
+                    e.occurred_at,
+                    e.url.as_str(),
+                    e.actor.as_deref(),
+                    e.text.as_deref(),
+                )
+            })
+            .collect();
+        let page = "https://github.com/o/r/pull/1";
+        assert_eq!(
+            got,
+            [
+                (
+                    "AM_1",
+                    EventKind::AutoMergeEnabled,
+                    T0 + 1,
+                    page,
+                    Some("alice"),
+                    None
+                ),
+                (
+                    "AS_1",
+                    EventKind::AutoMergeEnabled,
+                    T0 + 2,
+                    page,
+                    Some(ME),
+                    None
+                ),
+                (
+                    "AR_1",
+                    EventKind::AutoMergeEnabled,
+                    T0 + 3,
+                    page,
+                    None,
+                    None
+                ),
+                (
+                    "AD_1",
+                    EventKind::AutoMergeDisabled,
+                    T0 + 4,
+                    page,
+                    Some("renovate-sh-app"),
+                    Some("Pull request was closed")
+                ),
+                (
+                    "AD_2",
+                    EventKind::AutoMergeDisabled,
+                    T0 + 5,
+                    page,
+                    Some("alice"),
+                    Some("Head branch was pushed to by a user without write access")
+                ),
+                (
+                    "AD_3",
+                    EventKind::AutoMergeDisabled,
+                    T0 + 6,
+                    page,
+                    Some(ME),
+                    None
+                ),
+                (
+                    "AD_4",
+                    EventKind::AutoMergeDisabled,
+                    T0 + 7,
+                    page,
+                    None,
+                    None
+                ),
+            ],
+            "the event before the window makes none"
+        );
+        assert_eq!(out[0].actor_avatar_url.as_deref(), Some("https://a/alice"));
+        assert_eq!(out[2].actor_avatar_url, None);
+    }
+}

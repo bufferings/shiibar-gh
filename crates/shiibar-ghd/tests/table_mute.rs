@@ -540,7 +540,7 @@ fn unmute_goes_with_the_pr_record() {
     h.set_time(T0 + 8 * DAY);
     h.tick();
     assert!(h.engine.pr_record(&full("PR_1")).is_none(), "the card went");
-    // Found again through its Dismiss record: a new record, no Unmute.
+    // Found again through its Remove record: a new record, no Unmute.
     let later = IngestPr {
         updated_at: T0 + 8 * DAY + 10,
         ..other("PR_1")
