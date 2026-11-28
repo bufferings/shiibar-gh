@@ -26,7 +26,7 @@ fn a_queue_of_256_stays_and_the_257th_line_cuts_the_client() {
         std::sync::Arc::new(shiibar_ghd::keychain::NoKeychain),
     )
     .unwrap();
-    let mut subscribed = daemon.subscribe(ClientKind::Cli);
+    let mut subscribed = daemon.subscribe(ClientKind::Cli, None, Vec::new());
     assert_eq!(subscribed.rx.len(), 1, "the snapshot");
 
     for n in 1..SEND_QUEUE {

@@ -260,7 +260,6 @@ impl Engine {
                 for id in rows {
                     self.data.rows.remove(&id);
                     self.dirty.rows.insert(id.clone());
-                    self.in_flight.remove(&id);
                 }
             }
             if self.pruned_prs.remove(key) {

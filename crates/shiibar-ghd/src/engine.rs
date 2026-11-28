@@ -98,9 +98,7 @@ pub struct Engine {
     pruned_prs: HashSet<String>,
     /// Accounts with an open popover or window. Never saved.
     open: BTreeSet<String>,
-    /// Rows with a notification written to a connection but not confirmed.
-    in_flight: BTreeSet<String>,
-    /// Rows made since the last hand-over that want an individual notification.
+    /// Rows made since the last hand-over that are worth a notification.
     fresh: Vec<String>,
     notification_seq: u64,
     /// The time warnings and rows are judged against; the daemon sets it
@@ -224,7 +222,6 @@ impl Engine {
             rows_by_pr,
             pruned_prs,
             open: BTreeSet::new(),
-            in_flight: BTreeSet::new(),
             fresh: Vec::new(),
             notification_seq: 0,
             clock: Now {
@@ -1271,6 +1268,7 @@ impl Engine {
             checks: record.checks,
             base_status: record.base_status,
             mergeable: record.mergeable,
+            checked_at: now.at,
         });
         if closed {
             record.closed_at = Some(now.at);
@@ -1341,6 +1339,7 @@ impl Engine {
                 checks: record.checks,
                 base_status: record.base_status,
                 mergeable: record.mergeable,
+                checked_at: now.at,
             })
         };
         record.watch_reset = false;
@@ -1426,6 +1425,9 @@ impl Engine {
                     text,
                     url,
                     occurred_at: now.at,
+                    // DESIGN.md, "Notification decisions": the change
+                    // happened after the status fetch that saw the old value.
+                    since: Some(prev.checked_at),
                     ..row_defaults()
                 },
                 Making::default(),
@@ -1566,13 +1568,16 @@ impl Engine {
             return;
         };
         let baseline_key = join_key(account, &reaction.comment_id);
+        // With the counts, the earliest time a Reaction counted against them
+        // can have come (DESIGN.md, "Notification decisions"): when they were
+        // taken, or when the comment was published for one counted from zero.
         let base = match self.data.baselines.get(&baseline_key) {
-            Some(baseline) => Some(baseline.counts.clone()),
+            Some(baseline) => Some((baseline.counts.clone(), baseline.checked_at)),
             None if reaction.comment_created_at < owner.watch_started_at => None,
-            None => Some(BTreeMap::new()),
+            None => Some((BTreeMap::new(), reaction.comment_created_at)),
         };
         if reaction.watching
-            && let Some(base) = base
+            && let Some((base, since)) = base
         {
             for (content, count) in &reaction.counts {
                 let delta = count.saturating_sub(base.get(content).copied().unwrap_or(0));
@@ -1593,6 +1598,7 @@ impl Engine {
                         url: reaction.url.clone(),
                         occurred_at: now.at,
                         comment_id: Some(reaction.comment_id.clone()),
+                        since: Some(since),
                         ..row_defaults()
                     },
                     Making::default(),
@@ -1606,6 +1612,7 @@ impl Engine {
                 key: baseline_key,
                 pr: key,
                 counts: reaction.counts,
+                checked_at: now.at,
             },
         );
     }
@@ -1685,7 +1692,7 @@ impl Engine {
             && !muted
             && pr.dismissed_at.is_none();
         row.notify = if notifies {
-            NotifyState::Pending
+            NotifyState::Notify
         } else {
             NotifyState::None
         };
@@ -1697,7 +1704,7 @@ impl Engine {
             (pr.closed_at.is_some() || pr.seen_closed) && cell.list && row.kind.keeps_after_close();
         let account = pr.account.clone();
         let key = pr.key.clone();
-        if row.notify == NotifyState::Pending {
+        if row.notify == NotifyState::Notify {
             self.fresh.push(row.id.clone());
         }
         if blue
@@ -1752,7 +1759,6 @@ impl Engine {
         for id in drop {
             self.data.rows.remove(&id);
             self.dirty.rows.insert(id.clone());
-            self.in_flight.remove(&id);
             self.data.deleted_rows.insert(id.clone(), key.to_string());
             self.dirty.deleted_rows.insert(id.clone());
             if let Some(list) = self.rows_by_pr.get_mut(key) {
@@ -1789,21 +1795,14 @@ impl Engine {
         Ok(())
     }
 
-    /// Unread falls, and a notification not handed over yet is cleared:
-    /// a read row is neither notified later nor counted in a summary.
+    /// Unread falls. A read row is not notified any more: the check at
+    /// hand-over passes unread rows only.
     fn mark_read(&mut self, id: &str) {
-        let Some(row) = self.data.rows.get(id) else {
-            return;
-        };
-        let waiting = row.notify == NotifyState::Pending && !self.in_flight.contains(id);
-        if !row.unread && !waiting {
+        if !self.data.rows.get(id).is_some_and(|row| row.unread) {
             return;
         }
         if let Some(row) = self.row_mut(id) {
             row.unread = false;
-            if waiting {
-                row.notify = NotifyState::None;
-            }
         }
     }
 
@@ -1881,18 +1880,19 @@ impl Engine {
     // ------------------------------------------------------- notifications
 
     /// The check at hand-over: returns the account and owner when the row
-    /// may still be notified, and clears the record otherwise. DESIGN.md,
+    /// may still be notified, and clears the decision otherwise. DESIGN.md,
     /// "Notification decisions".
     fn gate(&mut self, row_id: &str) -> Option<(String, String)> {
         let row = self.data.rows.get(row_id)?;
-        if row.notify != NotifyState::Pending || self.in_flight.contains(row_id) {
+        if row.notify != NotifyState::Notify {
             return None;
         }
         let pr = self.data.prs.get(&row.pr)?;
         let target = self
             .enabled_owner_of(pr)
             .filter(|owner| {
-                !pr.unreadable
+                row.unread
+                    && !pr.unreadable
                     && owner.notify
                     && pr.dismissed_at.is_none()
                     && !self.row_muted(row, pr)
@@ -1911,30 +1911,76 @@ impl Engine {
         format!("n-{}-{}", now.at, self.notification_seq)
     }
 
-    /// What goes to the app after this command. Without an app the rows
-    /// stay undelivered for the summary after it reconnects.
-    pub fn take_notifications(
+    /// The rows worth a notification made since the last call. Each goes to
+    /// the connections through [`Engine::notifications`]; without one it
+    /// waits in the database for [`Engine::backlog`].
+    pub fn take_fresh(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.fresh)
+    }
+
+    /// The notifications of these rows for a connection whose notifications
+    /// start at `since` (DESIGN.md, "Notification decisions": an event before
+    /// the app's launch is not notified), grouped as one delivery.
+    pub fn notifications(
         &mut self,
-        app_connected: bool,
+        ids: &[String],
+        since: i64,
         now: &Now,
     ) -> Vec<proto::Notification> {
-        let fresh = std::mem::take(&mut self.fresh);
-        if !app_connected {
-            return Vec::new();
+        let mut passed = Vec::new();
+        for id in ids {
+            let Some(target) = self.gate(id) else {
+                continue;
+            };
+            if self
+                .data
+                .rows
+                .get(id)
+                .is_some_and(|row| row.earliest() >= since)
+            {
+                passed.push((id.clone(), target));
+            }
         }
-        self.deliver(fresh, now)
+        self.deliver(passed, now)
+    }
+
+    /// What a connection gets when it subscribes: the rows worth a
+    /// notification whose events are not before `since`, still unread and
+    /// still kept, except those in `shown` (the app showed them since its
+    /// launch), grouped as one delivery. DESIGN.md, "Notification decisions".
+    pub fn backlog(
+        &mut self,
+        since: i64,
+        shown: &BTreeSet<String>,
+        now: &Now,
+    ) -> Vec<proto::Notification> {
+        let ids: Vec<String> = self
+            .data
+            .rows
+            .values()
+            .filter(|row| {
+                row.notify == NotifyState::Notify
+                    && row.unread
+                    && row.earliest() >= since
+                    && !shown.contains(&row.id)
+            })
+            .map(|row| row.id.clone())
+            .collect();
+        self.notifications(&ids, since, now)
     }
 
     /// DESIGN.md, "macOS notifications": per owner, one would-be individual
     /// notification goes out as it is, two or more become one summary. The
     /// Reaction rows of one comment from one fetch are one notification.
-    fn deliver(&mut self, ids: Vec<String>, now: &Now) -> Vec<proto::Notification> {
+    /// The rows already passed the check at hand-over.
+    fn deliver(
+        &mut self,
+        passed: Vec<(String, (String, String))>,
+        now: &Now,
+    ) -> Vec<proto::Notification> {
         type Target = (String, String);
         let mut groups: Vec<(Target, Vec<String>)> = Vec::new();
-        for id in ids {
-            let Some(target) = self.gate(&id) else {
-                continue;
-            };
+        for (id, target) in passed {
             let same_fetch = |row: &RowRec| (row.comment_id.clone(), row.occurred_at);
             let reaction = self
                 .data
@@ -1976,19 +2022,6 @@ impl Engine {
         out
     }
 
-    /// What an app gets when it connects: undelivered rows, grouped like any
-    /// delivery (DESIGN.md, "Notification decisions").
-    pub fn pending_summaries(&mut self, now: &Now) -> Vec<proto::Notification> {
-        let pending: Vec<String> = self
-            .data
-            .rows
-            .values()
-            .filter(|row| row.notify == NotifyState::Pending && !self.in_flight.contains(&row.id))
-            .map(|row| row.id.clone())
-            .collect();
-        self.deliver(pending, now)
-    }
-
     fn owner_name(&self, owner: &str) -> String {
         self.data
             .owners
@@ -2018,7 +2051,6 @@ impl Engine {
             plural(rows.len(), "new event", "new events")
         );
         let subtitle = format!("{name} · in {}", plural(pr_count, "PR", "PRs"));
-        self.in_flight.extend(rows.iter().cloned());
         proto::Notification {
             id: self.next_notification_id(now),
             kind: Lenient::Known(proto::NotificationType::Summary),
@@ -2061,7 +2093,6 @@ impl Engine {
         let subtitle = format!("{}/{} #{} · {}", pr.owner, pr.repo, pr.number, pr.title);
         let key = pr.display_key();
         let url = row.url.clone();
-        self.in_flight.extend(rows.iter().cloned());
         Some(proto::Notification {
             id: self.next_notification_id(now),
             kind: Lenient::Known(proto::NotificationType::Single),
@@ -2074,29 +2105,6 @@ impl Engine {
             subtitle: Some(subtitle),
             body,
         })
-    }
-
-    /// The notification of these rows reached the app.
-    pub fn mark_delivered(&mut self, rows: &[String]) {
-        for id in rows {
-            self.in_flight.remove(id);
-            let pending = self
-                .data
-                .rows
-                .get(id)
-                .is_some_and(|row| row.notify == NotifyState::Pending);
-            if pending && let Some(row) = self.row_mut(id) {
-                row.notify = NotifyState::Delivered;
-            }
-        }
-    }
-
-    /// The notification of these rows did not reach the app: they stay
-    /// undelivered and join the next summary.
-    pub fn delivery_failed(&mut self, rows: &[String]) {
-        for id in rows {
-            self.in_flight.remove(id);
-        }
     }
 }
 
@@ -2226,6 +2234,7 @@ fn row_defaults() -> RowRec {
         listed: true,
         made_at: 0,
         notify: NotifyState::None,
+        since: None,
     }
 }
 

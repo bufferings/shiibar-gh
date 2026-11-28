@@ -14,33 +14,37 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// 0.11. Version 11 (0.10) moves to 12 at startup keeping everything;
-/// version 10 (0.8 and 0.9) moves to 11 and then to 12; version 9 (0.7)
-/// moves through 10 and 11; version 8 (0.6) moves through 9, 10 and 11;
-/// version 7 (0.5) moves through 8, 9, 10 and 11; version 6 (0.4) moves
-/// through 7, 8, 9, 10 and 11 to 12, keeping everything; versions 5 (0.3)
-/// and 4 (0.2) move to 12 keeping only the accounts. Versions 1 to 3 are the
-/// 0.1 schema, which is not migrated: such a database is treated like an
-/// unreadable one (DESIGN.md, "Saved state").
-pub const SCHEMA_VERSION: i64 = 12;
-/// The 0.10 schema, moved to 12 at startup with all its data.
+/// 0.11. Version 12 (made only by development builds of 0.11) moves to 13
+/// at startup keeping everything; version 11 (0.10) moves to 12 and then to
+/// 13; version 10 (0.8 and 0.9) moves through 11 and 12; version 9 (0.7)
+/// moves through 10, 11 and 12; version 8 (0.6) moves through 9 to 12;
+/// version 7 (0.5) moves through 8 to 12; version 6 (0.4) moves through 7
+/// to 12 and then to 13, keeping everything; versions 5 (0.3) and 4 (0.2)
+/// move to 13 keeping only the accounts. Versions 1 to 3 are the 0.1 schema,
+/// which is not migrated: such a database is treated like an unreadable one
+/// (DESIGN.md, "Saved state").
+pub const SCHEMA_VERSION: i64 = 13;
+/// The schema of development builds of 0.11, moved to 13 at startup with
+/// all its data.
+const V12_VERSION: i64 = 12;
+/// The 0.10 schema, moved to 12 and then to 13 at startup with all its data.
 const V010_VERSION: i64 = 11;
-/// The 0.8 and 0.9 schema, moved to 11 and then to 12 at startup with all
-/// its data.
+/// The 0.8 and 0.9 schema, moved through 11 and 12 to 13 at startup with
+/// all its data.
 const V09_VERSION: i64 = 10;
-/// The 0.7 schema, moved through 10 and 11 to 12 at startup with all its
-/// data.
+/// The 0.7 schema, moved through 10, 11 and 12 to 13 at startup with all
+/// its data.
 const V07_VERSION: i64 = 9;
-/// The 0.6 schema, moved through 9, 10 and 11 to 12 at startup with all its
-/// data.
+/// The 0.6 schema, moved through 9, 10, 11 and 12 to 13 at startup with all
+/// its data.
 const V06_VERSION: i64 = 8;
-/// The 0.5 schema, moved through 8, 9, 10 and 11 to 12 at startup with all
+/// The 0.5 schema, moved through 8 to 12 and then to 13 at startup with all
 /// its data.
 const V05_VERSION: i64 = 7;
-/// The 0.4 schema, moved through 7, 8, 9, 10 and 11 to 12 at startup with
-/// all its data.
+/// The 0.4 schema, moved through 7 to 12 and then to 13 at startup with all
+/// its data.
 const V04_VERSION: i64 = 6;
-/// The 0.3 and 0.2 schemas, moved to 12 at startup with only the accounts.
+/// The 0.3 and 0.2 schemas, moved to 13 at startup with only the accounts.
 const MOVED_VERSIONS: [i64; 2] = [4, 5];
 /// The newest version of the 0.1 schema.
 const LAST_V01_VERSION: i64 = 3;
@@ -48,9 +52,10 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
 const FILE_MODE: u32 = 0o600;
 const SIDE_FILES: [&str; 2] = ["-wal", "-shm"];
 
-/// The tables of version 12 (0.11). They are those of version 10 (0.8):
-/// versions 11 (0.10) and 12 add only rows of `owner_events`. Version 10 has
-/// the tables of
+/// The tables of version 13 (0.11). They are those of version 10 (0.8)
+/// with `prs.prev_at`, `pr_rows.since` and `reaction_baselines.checked_at`
+/// (version 13): versions 11 (0.10) and 12 add only rows of `owner_events`.
+/// Version 10 has the tables of
 /// versions 7 (0.5) and 8 (0.6), which differ only in the values of Mine's
 /// sections, with `prs.timeline_updated_at` and `pr_rows.actor_avatar_url`
 /// (version 9) and `prs.labels`, `prs.labels_more`, `prs.my_review` and
@@ -164,7 +169,8 @@ CREATE TABLE prs (
     timeline_updated_at INTEGER,
     labels TEXT,
     labels_more INTEGER NOT NULL DEFAULT 0,
-    my_review TEXT
+    my_review TEXT,
+    prev_at INTEGER
 );
 CREATE TABLE pr_rows (
     id TEXT PRIMARY KEY,
@@ -181,7 +187,8 @@ CREATE TABLE pr_rows (
     listed INTEGER NOT NULL,
     made_at INTEGER NOT NULL,
     notify TEXT NOT NULL,
-    actor_avatar_url TEXT
+    actor_avatar_url TEXT,
+    since INTEGER
 );
 CREATE TABLE deleted_rows (id TEXT PRIMARY KEY, pr TEXT NOT NULL);
 CREATE TABLE dismiss_records (
@@ -194,7 +201,8 @@ CREATE TABLE dismiss_records (
 CREATE TABLE reaction_baselines (
     key TEXT PRIMARY KEY,
     pr TEXT NOT NULL,
-    counts TEXT NOT NULL
+    counts TEXT NOT NULL,
+    checked_at INTEGER
 );
 ";
 
@@ -318,9 +326,27 @@ fn migrate_v11_to_v12(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// DESIGN.md, "Updating from 0.10": inside the caller's transaction, end
+/// the record of handing notifications to the app and add the times the
+/// launch rule compares (version 13). A row's notification is only worth
+/// one or not: `pending` and `delivered` both become `notify`, `none`
+/// stays. The new columns start without a value: a row then counts from its
+/// `occurred_at`, and the previous status values and Reaction counts saved
+/// before the move count as taken before any launch of the app, so a change
+/// they find is not notified. Every other value stays. Any error leaves the
+/// transaction for the caller to roll back.
+fn migrate_v12_to_v13(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "ALTER TABLE prs ADD COLUMN prev_at INTEGER;
+         ALTER TABLE pr_rows ADD COLUMN since INTEGER;
+         ALTER TABLE reaction_baselines ADD COLUMN checked_at INTEGER;
+         UPDATE pr_rows SET notify = 'notify' WHERE notify IN ('pending', 'delivered');",
+    )
+}
+
 /// DESIGN.md, "Updating from 0.3 and 0.2": inside the caller's transaction,
 /// keep each account's id, login, color and order, drop every table, create
-/// the version 12 tables, put the accounts back and set `user_version`. The
+/// the version 13 tables, put the accounts back and set `user_version`. The
 /// `accounts` table of versions 4 and 5 has the same four columns. Any error
 /// leaves the transaction for the caller to roll back.
 fn migrate_accounts_only(tx: &Transaction<'_>) -> rusqlite::Result<()> {
@@ -574,14 +600,16 @@ impl Store {
             || version == V06_VERSION
             || version == V07_VERSION
             || version == V09_VERSION
-            || version == V010_VERSION;
+            || version == V010_VERSION
+            || version == V12_VERSION;
         if migrating {
             // DESIGN.md, "Updating from 0.10", "Updating from 0.9",
             // "Updating from 0.7", "Updating from 0.6", "Updating from 0.5",
             // "Updating from 0.4" and "Updating from 0.3 and 0.2": every step
-            // from the stored version up to 12 runs in the one transaction, the version is
-            // written after the last one, and a failed move rolls back and
-            // leaves the database as it was, in the unreadable state.
+            // from the stored version up to 13 runs in the one transaction,
+            // the version is written after the last one, and a failed move
+            // rolls back and leaves the database as it was, in the unreadable
+            // state.
             let moved = if accounts_only {
                 migrate_accounts_only(&tx)
             } else {
@@ -601,7 +629,10 @@ impl Store {
                 if version <= V09_VERSION {
                     step = step.and_then(|()| migrate_v10_to_v11(&tx));
                 }
-                step.and_then(|()| migrate_v11_to_v12(&tx))
+                if version <= V010_VERSION {
+                    step = step.and_then(|()| migrate_v11_to_v12(&tx));
+                }
+                step.and_then(|()| migrate_v12_to_v13(&tx))
                     .and_then(|()| tx.pragma_update(None, "user_version", SCHEMA_VERSION))
             };
             if let Err(e) = moved {
@@ -784,9 +815,14 @@ impl Store {
             match data.baselines.get(key) {
                 Some(baseline) => {
                     tx.execute(
-                        "INSERT OR REPLACE INTO reaction_baselines (key, pr, counts)
-                         VALUES (?1, ?2, ?3)",
-                        params![baseline.key, baseline.pr, counts_text(&baseline.counts)],
+                        "INSERT OR REPLACE INTO reaction_baselines (key, pr, counts, checked_at)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        params![
+                            baseline.key,
+                            baseline.pr,
+                            counts_text(&baseline.counts),
+                            baseline.checked_at
+                        ],
                     )?;
                 }
                 None => {
@@ -944,11 +980,11 @@ fn save_pr(tx: &Transaction<'_>, pr: &PrRec) -> rusqlite::Result<()> {
           prev_mergeable, settled, settled_head, watch_reset, place_tab, place_section,
           place_rank, closed_at, done_at, keep_after_close, dismissed_at, restored,
           seen_closed, quiet_from, quiet_until, merged_event_at, collected, done_seq, unmuted,
-          timeline_updated_at, labels, labels_more, my_review)
+          timeline_updated_at, labels, labels_more, my_review, prev_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17,
                  ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32,
                  ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41, ?42, ?43, ?44, ?45, ?46, ?47,
-                 ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55, ?56, ?57, ?58, ?59, ?60)",
+                 ?48, ?49, ?50, ?51, ?52, ?53, ?54, ?55, ?56, ?57, ?58, ?59, ?60, ?61)",
         rusqlite::params_from_iter(pr_params(pr)),
     )?;
     Ok(())
@@ -1022,6 +1058,7 @@ fn pr_params(pr: &PrRec) -> Vec<rusqlite::types::Value> {
         text(&to_json(&pr.labels)),
         int(i64::from(pr.labels_more)),
         opt_text(pr.my_review.map(Verdict::as_str)),
+        opt_int(pr.prev.map(|p| p.checked_at)),
     ]
 }
 
@@ -1029,8 +1066,8 @@ fn save_row(tx: &Transaction<'_>, row: &RowRec) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT OR REPLACE INTO pr_rows
          (id, account, pr, kind, text, counts, actor, url, occurred_at, comment_id, unread,
-          listed, made_at, notify, actor_avatar_url)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+          listed, made_at, notify, actor_avatar_url, since)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
         params![
             row.id,
             row.account,
@@ -1047,6 +1084,7 @@ fn save_row(tx: &Transaction<'_>, row: &RowRec) -> rusqlite::Result<()> {
             row.made_at,
             row.notify.as_str(),
             row.actor_avatar_url,
+            row.since,
         ],
     )?;
     Ok(())
@@ -1189,7 +1227,7 @@ fn load(conn: &Connection) -> anyhow::Result<Option<Data>> {
                 watch_reset, place_tab, place_section, place_rank, closed_at, done_at,
                 keep_after_close, dismissed_at, restored, seen_closed, quiet_from,
                 quiet_until, merged_event_at, collected, done_seq, unmuted,
-                timeline_updated_at, labels, labels_more, my_review
+                timeline_updated_at, labels, labels_more, my_review, prev_at
          FROM prs",
     )?;
     let prs = statement.query_map([], |row| {
@@ -1197,12 +1235,14 @@ fn load(conn: &Connection) -> anyhow::Result<Option<Data>> {
         let prev_checks: Option<String> = row.get(35)?;
         let prev_base: Option<String> = row.get(36)?;
         let prev_mergeable: Option<bool> = row.get(37)?;
+        let prev_at: Option<i64> = row.get(60)?;
         let prev = match (prev_review, prev_checks, prev_base, prev_mergeable) {
             (Some(review), Some(checks), Some(base), Some(mergeable)) => Some(PrevValues {
                 review: stored(34, &review, Review::parse)?,
                 checks: stored(35, &checks, Checks::parse)?,
                 base_status: stored(36, &base, BaseStatus::parse)?,
                 mergeable,
+                checked_at: prev_at.unwrap_or(0),
             }),
             _ => None,
         };
@@ -1295,7 +1335,7 @@ fn load(conn: &Connection) -> anyhow::Result<Option<Data>> {
 
     let mut statement = conn.prepare(
         "SELECT id, account, pr, kind, text, counts, actor, url, occurred_at, comment_id, unread,
-                listed, made_at, notify, actor_avatar_url
+                listed, made_at, notify, actor_avatar_url, since
          FROM pr_rows",
     )?;
     let rows = statement.query_map([], |row| {
@@ -1316,6 +1356,7 @@ fn load(conn: &Connection) -> anyhow::Result<Option<Data>> {
             made_at: row.get(12)?,
             notify: stored(13, &row.get::<_, String>(13)?, NotifyState::parse)?,
             actor_avatar_url: row.get(14)?,
+            since: row.get(15)?,
         })
     })?;
     for row in rows {
@@ -1348,12 +1389,14 @@ fn load(conn: &Connection) -> anyhow::Result<Option<Data>> {
         data.records.insert(record.key.clone(), record);
     }
 
-    let mut statement = conn.prepare("SELECT key, pr, counts FROM reaction_baselines")?;
+    let mut statement =
+        conn.prepare("SELECT key, pr, counts, checked_at FROM reaction_baselines")?;
     let baselines = statement.query_map([], |row| {
         Ok(Baseline {
             key: row.get(0)?,
             pr: row.get(1)?,
             counts: from_json(&row.get::<_, String>(2)?)?,
+            checked_at: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
         })
     })?;
     for baseline in baselines {

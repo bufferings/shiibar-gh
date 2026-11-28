@@ -108,7 +108,7 @@ fn changing_the_table_leaves_existing_rows() {
     let ev = h.ev("E_1", "PR_1", IngestKind::Comment);
     h.push(vec![pr("PR_1")], vec![ev], vec![]);
     h.table(EventKind::Comment, EventColumn::Notify, false);
-    assert_eq!(h.row("E_1").notify, NotifyState::Pending, "made to notify");
+    assert_eq!(h.row("E_1").notify, NotifyState::Notify, "made to notify");
     let ev = h.ev("E_2", "PR_1", IngestKind::Comment);
     h.events(vec![ev]);
     assert_eq!(

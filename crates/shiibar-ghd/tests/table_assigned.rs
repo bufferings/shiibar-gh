@@ -133,7 +133,7 @@ fn the_notification_follows_the_table_the_owner_draft_and_mute() {
         assert!(h.row("A_1").unread, "{name}: unread");
         assert_eq!(h.dot(), blue, "{name}: dot");
         let state = if notified {
-            NotifyState::Delivered
+            NotifyState::Notify
         } else {
             NotifyState::None
         };

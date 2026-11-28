@@ -462,11 +462,11 @@ impl RowKind {
 }
 
 stored_enum!(NotifyState {
-    // Nothing to send, or the record was cleared.
+    // Not worth a notification, or cleared by the check at hand-over.
     None = "none",
-    // Waiting for the app. Becomes a summary if the app was not there.
-    Pending = "pending",
-    Delivered = "delivered",
+    // Worth a notification: an app whose launch is not after the row's
+    // earliest time gets it (DESIGN.md, "Notification decisions").
+    Notify = "notify",
 });
 
 stored_enum!(OwnerKind {
@@ -821,6 +821,10 @@ pub struct PrevValues {
     pub checks: Checks,
     pub base_status: BaseStatus,
     pub mergeable: bool,
+    /// When the status fetch that saw these values was applied: a change
+    /// found by the next one happened after it. 0 when unknown (values saved
+    /// before schema version 13), which is before any launch of the app.
+    pub checked_at: i64,
 }
 
 /// The setting of one PR. DESIGN.md, "Mute": none, Mute or Unmute. Mute is
@@ -989,6 +993,19 @@ pub struct RowRec {
     /// When the row was made.
     pub made_at: i64,
     pub notify: NotifyState,
+    /// The earliest time the event can have happened, for a row timed by
+    /// its detection (state changes, Reactions): the previous check that
+    /// saw the old value. `None` for a row timed by GitHub, whose
+    /// `occurred_at` is that time. DESIGN.md, "Notification decisions".
+    pub since: Option<i64>,
+}
+
+impl RowRec {
+    /// The earliest time the row's event can have happened: an app launched
+    /// after it does not notify the row.
+    pub fn earliest(&self) -> i64 {
+        self.since.unwrap_or(self.occurred_at)
+    }
 }
 
 /// DESIGN.md, "Remove record": an open PR that left the Dismissed list.
@@ -1012,6 +1029,9 @@ pub struct Baseline {
     pub key: String,
     pub pr: String,
     pub counts: BTreeMap<String, u32>,
+    /// When these counts were taken: a Reaction counted against them came
+    /// after it. 0 when unknown (saved before schema version 13).
+    pub checked_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

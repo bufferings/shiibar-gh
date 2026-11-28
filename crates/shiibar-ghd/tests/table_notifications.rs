@@ -1,6 +1,6 @@
-//! Rule table: notification decisions, delivery records and the summary after
-//! reconnecting. DESIGN.md, sections "macOS notifications" and "Notification
-//! decisions".
+//! Rule table: notification decisions, the launch of the app (events before
+//! it are not notified) and what a connection gets when it subscribes again.
+//! DESIGN.md, sections "macOS notifications" and "Notification decisions".
 
 mod support;
 
@@ -107,7 +107,7 @@ fn which_rows_notify() {
         let out = h.delivered();
         assert_eq!(out.len(), usize::from(want), "{name}");
         let state = if want {
-            NotifyState::Delivered
+            NotifyState::Notify
         } else {
             NotifyState::None
         };
@@ -315,7 +315,7 @@ fn what_was_handed_over_is_not_sent_again() {
 }
 
 #[test]
-fn undelivered_rows_are_one_summary_per_owner_on_reconnect() {
+fn rows_made_while_disconnected_are_one_summary_per_owner_on_reconnect() {
     let mut h = H::new();
     h.engine
         .owner_add(ACCOUNT, "second", OwnerKind::Org, None, &h.now)
@@ -346,14 +346,16 @@ fn undelivered_rows_are_one_summary_per_owner_on_reconnect() {
 }
 
 #[test]
-fn a_failed_write_keeps_rows_for_the_next_reconnect() {
+fn a_notification_the_app_did_not_show_comes_again_on_reconnect() {
+    // The connection ended before the app read it: the app does not name
+    // the row, so the next subscribe sends it.
     let mut h = H::new();
     let e = h.ev("E_1", "PR_1", IngestKind::Comment);
     h.push(vec![other("PR_1")], vec![e], vec![]);
-    let out = h.engine.take_notifications(true, &h.now);
-    assert!(h.engine.pending_summaries(&h.now).is_empty(), "on its way");
-    h.engine.delivery_failed(&out[0].rows);
+    let fresh = h.engine.take_fresh();
+    assert_eq!(h.engine.notifications(&fresh, T0, &h.now).len(), 1);
     assert_eq!(h.reconnect().len(), 1);
+    assert!(h.reconnect().is_empty(), "shown once");
 }
 
 #[test]
@@ -447,8 +449,7 @@ fn a_new_row_on_an_unreadable_pr_neither_notifies_nor_raises_the_dot() {
 
 #[test]
 fn a_read_row_leaves_the_reconnect_summary() {
-    // Like a Done row of 0.2: a row read before the app reconnects is not
-    // notified then.
+    // A row read before the app reconnects is not notified then.
     let mut h = H::new();
     let a = h.ev("E_1", "PR_1", IngestKind::Comment);
     let b = h.ev("E_2", "PR_2", IngestKind::Comment);
@@ -462,24 +463,177 @@ fn a_read_row_leaves_the_reconnect_summary() {
         out[0].title, "me · Comment on my PR",
         "one left: individual"
     );
-    assert_eq!(h.row("E_1").notify, NotifyState::None);
+    assert!(h.reconnect().is_empty(), "the read row never comes");
 }
 
 #[test]
-fn read_all_clears_what_is_undelivered_and_a_written_one_stays() {
+fn read_all_leaves_nothing_for_the_reconnect() {
     let mut h = H::new();
     let a = h.ev("E_1", "PR_1", IngestKind::Comment);
     h.push(vec![other("PR_1")], vec![a], vec![]);
     h.offline();
     h.read_all();
     assert!(h.reconnect().is_empty());
-    // A notification already written is not touched by reading.
+}
+
+/// DESIGN.md, "Notification decisions": an event before the app's launch is
+/// not notified, even when the first fetch after the launch finds it; one
+/// after the launch is, even when found late.
+#[test]
+fn events_before_the_launch_are_not_notified() {
+    let mut h = H::new();
+    h.prs(vec![other("PR_1")]);
+    h.advance(60);
+    let before = h.ev("E_1", "PR_1", IngestKind::Mentioned);
+    h.advance(60);
+    h.launched_at = h.at();
+    h.shown.clear();
+    h.advance(60);
+    let after = h.ev("E_2", "PR_1", IngestKind::Mentioned);
+    // The first fetch after the launch brings both.
+    h.events(vec![before, after]);
+    let out = h.delivered();
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].rows, [full("E_2")]);
+    // Both rows are unread and worth a notification: only the launch
+    // decides.
+    assert!(h.row("E_1").unread);
+    assert_eq!(h.row("E_1").notify, NotifyState::Notify);
+    assert!(h.reconnect().is_empty(), "nothing left for this launch");
+}
+
+#[test]
+fn a_relaunch_notifies_nothing_from_before_it() {
+    let mut h = H::new();
+    let a = h.ev("E_1", "PR_1", IngestKind::Comment);
+    h.push(vec![other("PR_1")], vec![a], vec![]);
+    h.offline();
+    h.advance(60);
+    assert!(h.relaunch().is_empty(), "made before the launch");
+    assert!(h.row("E_1").unread, "still unread");
     let b = h.ev("E_2", "PR_1", IngestKind::Comment);
     h.events(vec![b]);
-    let out = h.engine.take_notifications(true, &h.now);
-    h.read(&["E_2"]);
-    h.engine.mark_delivered(&out[0].rows);
-    assert_eq!(h.row("E_2").notify, NotifyState::Delivered);
+    assert_eq!(h.delivered().len(), 1, "after the launch");
+}
+
+/// DESIGN.md, "Unread": a row of an event before the launch raises the menu
+/// bar dot like any new row, without a notification.
+#[test]
+fn rows_from_before_the_launch_raise_the_dot() {
+    let mut h = H::new();
+    h.prs(vec![other("PR_1")]);
+    h.open();
+    h.close();
+    assert!(!h.dot());
+    let e = h.ev_at("E_1", "PR_1", IngestKind::Mentioned, T0 + 1);
+    h.launched_at = h.at();
+    h.events(vec![e]);
+    assert!(h.delivered().is_empty());
+    assert!(h.dot());
+}
+
+/// DESIGN.md, "Notification decisions": a state change counts from the
+/// status fetch that saw the old value, so the first status fetch after the
+/// launch notifies nothing and a later one does.
+#[test]
+fn a_state_change_found_by_the_first_status_fetch_after_the_launch_is_not_notified() {
+    let failed = |p: IngestPr| IngestPr {
+        checks: Checks::Failed,
+        failed_check: Some("build".into()),
+        ..p
+    };
+    let mut h = H::new();
+    h.prs(vec![pr("PR_1")]);
+    h.advance(600);
+    h.launched_at = h.at();
+    h.advance(30);
+    // The first status fetch after the launch: the change may be older.
+    h.prs(vec![failed(pr("PR_1"))]);
+    assert!(h.delivered().is_empty(), "first fetch after the launch");
+    let first = h
+        .engine
+        .data()
+        .rows
+        .values()
+        .find(|r| r.kind == shiibar_ghd::model::RowKind::ChecksFailed)
+        .unwrap()
+        .clone();
+    assert!(first.unread);
+    assert!(first.earliest() < h.launched_at);
+    // The next fetches compare with a value seen after the launch.
+    h.advance(60);
+    h.prs(vec![IngestPr {
+        base_status: BaseStatus::Conflicts,
+        ..failed(pr("PR_1"))
+    }]);
+    let out = h.delivered();
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].title, "me · Conflicts");
+}
+
+#[test]
+fn a_state_change_after_the_launch_is_notified_after_a_reconnect() {
+    // The daemon restarted while the app ran: the change is in the database
+    // and comes with the next subscribe.
+    let mut h = H::new();
+    h.prs(vec![pr("PR_1")]);
+    h.advance(60);
+    h.prs(vec![IngestPr {
+        mergeable: true,
+        ..pr("PR_1")
+    }]);
+    h.offline();
+    let out = h.reconnect();
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].title, "me · Mergeable");
+}
+
+/// DESIGN.md, "Notification decisions": a Reaction counts from the count it
+/// was compared with, or from the comment's publication for a comment
+/// counted from zero.
+#[test]
+fn reactions_follow_the_launch_by_their_last_count() {
+    let mut h = H::new();
+    h.prs(vec![pr("PR_1")]);
+    let a = h.reaction("C_1", "PR_1", &[("THUMBS_UP", 1)]);
+    h.push(vec![], vec![], vec![a]);
+    h.offline();
+    h.advance(600);
+    h.launched_at = h.at();
+    h.advance(30);
+    let a = h.reaction("C_1", "PR_1", &[("THUMBS_UP", 2)]);
+    h.push(vec![], vec![], vec![a]);
+    assert!(
+        h.delivered().is_empty(),
+        "counted against a count before the launch"
+    );
+    h.advance(180);
+    let a = h.reaction("C_1", "PR_1", &[("THUMBS_UP", 3)]);
+    h.push(vec![], vec![], vec![a]);
+    assert_eq!(
+        h.delivered().len(),
+        1,
+        "counted against a count after the launch"
+    );
+    // A comment published after the launch counts from zero.
+    let b = h.reaction("C_2", "PR_1", &[("HEART", 1)]);
+    h.push(vec![], vec![], vec![b]);
+    assert_eq!(h.delivered().len(), 1);
+}
+
+#[test]
+fn a_reconnect_sends_only_what_the_app_has_not_shown() {
+    let mut h = H::new();
+    let a = h.ev("E_1", "PR_1", IngestKind::Comment);
+    h.push(vec![other("PR_1")], vec![a], vec![]);
+    assert_eq!(h.delivered().len(), 1);
+    let b = h.ev("E_2", "PR_2", IngestKind::Mentioned);
+    h.push(vec![other("PR_2")], vec![b], vec![]);
+    h.offline();
+    let out = h.reconnect();
+    assert_eq!(out.len(), 1, "E_1 was shown");
+    assert_eq!(out[0].rows, [full("E_2")]);
+    assert_eq!(out[0].kind, Lenient::Known(NotificationType::Single));
 }
 
 /// DESIGN.md, "macOS notifications" and "Notification decisions": the

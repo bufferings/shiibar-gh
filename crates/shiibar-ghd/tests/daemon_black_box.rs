@@ -131,23 +131,34 @@ fn everything_saved_comes_back_after_a_restart() {
         .unwrap();
     assert_eq!(newest["counts"]["HEART"], 1);
 
-    // The undelivered rows arrive as one summary: SEEN, HELD, HELD2, two
-    // Reaction rows and Checks failed. The read row stays out.
-    let mut app = daemon.subscribe("app");
+    // The daemon restarted while the app ran, which launched at T0 and
+    // showed nothing yet: the rows not shown arrive as one summary: SEEN,
+    // HELD, HELD2, two Reaction rows and Checks failed. The read row stays
+    // out.
+    let mut app = daemon.subscribe_app(T0, &[]);
     app.snapshot();
     let first = app.notification();
     assert_eq!(
         first["title"], "me · 6 new events",
-        "undelivered rows are one summary"
+        "rows not shown are one summary"
     );
     assert_eq!(first["subtitle"], "org · in 3 PRs");
+    // An app launched now gets none of them: they are from before it.
+    let mut relaunched = daemon.subscribe_app(T0 + 100, &[]);
+    relaunched.snapshot();
+    daemon.ingest(
+        vec![],
+        vec![event("LATER", "PR_2", "comment", T0 + 101)],
+        vec![],
+    );
+    assert_eq!(relaunched.notification()["rows"], json!(["1001:LATER"]));
     daemon.stop();
 }
 
 #[test]
-fn a_notification_written_to_the_app_is_not_sent_again_after_a_restart() {
+fn a_notification_the_app_showed_is_not_sent_again_after_a_restart() {
     let (dir, daemon) = setup();
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe_app(T0, &[]);
     app.snapshot();
     daemon.ingest(
         vec![pr("PR_1", "alice")],
@@ -159,9 +170,9 @@ fn a_notification_written_to_the_app_is_not_sent_again_after_a_restart() {
     assert_eq!(notification["rows"], json!(["1001:E_1"]));
 
     let daemon = restart(daemon, dir.path(), T0 + 50);
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe_app(T0, &["E_1"]);
     app.snapshot();
-    // Any later event proves the summary did not come first.
+    // Any later event proves E_1 did not come first.
     daemon.ingest(
         vec![],
         vec![event("E_2", "PR_1", "comment", T0 + 51)],
@@ -172,7 +183,7 @@ fn a_notification_written_to_the_app_is_not_sent_again_after_a_restart() {
 }
 
 #[test]
-fn a_write_to_a_cli_subscriber_is_not_delivery() {
+fn a_cli_subscriber_takes_nothing_from_the_app() {
     let (_dir, daemon) = setup();
     let mut cli = daemon.subscribe("cli");
     cli.snapshot();
@@ -181,14 +192,49 @@ fn a_write_to_a_cli_subscriber_is_not_delivery() {
         vec![event("E_1", "PR_1", "comment", T0 + 1)],
         vec![],
     );
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe_app(T0, &[]);
     app.snapshot();
-    // One undelivered notification of a scope goes out as it is.
+    // One notification of a scope goes out as it is.
     let summary = app.notification();
     assert_eq!(summary["type"], "single");
     assert_eq!(summary["title"], "me · Comment on my PR");
     assert_eq!(summary["body"], "text E_1");
     assert_eq!(summary["subtitle"], "org/app #1 · Title PR_1");
+    daemon.stop();
+}
+
+/// DESIGN.md, "Notification decisions": a connection gets the notifications
+/// of events from its launch on; the CLI's start when it subscribes, and it
+/// gets them without an app.
+#[test]
+fn each_connection_gets_the_events_from_its_start() {
+    let (_dir, daemon) = setup();
+    daemon.ingest(vec![pr("PR_1", "alice")], vec![], vec![]);
+    daemon.clock(T0 + 100);
+    let mut app = daemon.subscribe_app(T0 + 50, &[]);
+    app.snapshot();
+    let mut cli = daemon.subscribe("cli");
+    cli.snapshot();
+    daemon.ingest(
+        vec![],
+        vec![
+            event("OLD", "PR_1", "comment", T0 + 10),
+            event("SINCE_APP", "PR_1", "mentioned", T0 + 60),
+        ],
+        vec![],
+    );
+    let notification = app.notification();
+    assert_eq!(notification["rows"], json!(["1001:SINCE_APP"]));
+    assert_eq!(notification["type"], "single");
+    daemon.ingest(
+        vec![],
+        vec![event("NEW", "PR_1", "comment", T0 + 101)],
+        vec![],
+    );
+    assert_eq!(app.notification()["rows"], json!(["1001:NEW"]));
+    // The CLI subscribed at T0 + 100: only NEW is from its start.
+    assert_eq!(cli.notification()["rows"], json!(["1001:NEW"]));
+    assert_eq!(daemon.row("OLD").unwrap()["unread"], true);
     daemon.stop();
 }
 
@@ -229,8 +275,8 @@ fn absence_becomes_one_summary_per_scope() {
         ],
         vec![],
     );
-    // Made with no app connected.
-    let mut app = daemon.subscribe("app");
+    // Made with no app connected, after its launch.
+    let mut app = daemon.subscribe_app(T0, &[]);
     app.snapshot();
     let first = app.notification();
     assert_eq!(first["account"], ACCOUNT);
@@ -249,18 +295,18 @@ fn absence_becomes_one_summary_per_scope() {
 }
 
 #[test]
-fn a_summary_written_once_does_not_repeat_on_the_next_reconnect() {
+fn a_backlog_the_app_showed_does_not_repeat_on_the_next_reconnect() {
     let (dir, daemon) = setup();
     daemon.ingest(
         vec![pr("PR_1", "alice")],
         vec![event("E_1", "PR_1", "comment", T0 + 1)],
         vec![],
     );
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe_app(T0, &[]);
     app.snapshot();
     assert_eq!(app.notification()["rows"], json!(["1001:E_1"]));
     let daemon = restart(daemon, dir.path(), T0 + 50);
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe_app(T0, &["E_1"]);
     app.snapshot();
     daemon.ingest(
         vec![],
@@ -403,6 +449,8 @@ fn account_changed_goes_out_on_value_and_row_changes_only() {
     assert_eq!(event["account"]["id"], ACCOUNT);
     assert!(event["account"].get("review_count").is_none());
     assert_eq!(event["account"]["unread"], true);
+    // The row's notification follows its account_changed.
+    assert_eq!(cli.next().unwrap()["event"], "notify");
 
     // Requests that read change nothing a client shows; opening the
     // popover clears the dot.
@@ -916,7 +964,7 @@ fn state_change_rows_from_the_same_second_are_told_apart_by_moving_the_clock() {
 fn a_slow_app_loses_no_row_and_gets_none_twice() {
     let (_dir, daemon) = setup();
     daemon.ingest(vec![pr("PR_1", "alice")], vec![], vec![]);
-    let mut slow = daemon.subscribe("app");
+    let mut slow = daemon.subscribe_app(T0, &[]);
     // Registered before the first row, and read nothing more from here on.
     slow.snapshot();
     let text = "x".repeat(4096);
@@ -929,23 +977,29 @@ fn a_slow_app_loses_no_row_and_gets_none_twice() {
         daemon.ingest(vec![], vec![long], vec![]);
     }
 
-    let mut received: Vec<String> = Vec::new();
-    let mut collect = |notification: &Value| {
+    fn collect(received: &mut Vec<String>, notification: &Value) {
         for row in notification["rows"].as_array().unwrap() {
             received.push(row.as_str().unwrap().to_string());
         }
-    };
+    }
+    let mut received: Vec<String> = Vec::new();
     for event in slow.until_closed() {
         if event["event"] == "notify" {
             assert_eq!(event["notification"]["type"], "single");
-            collect(&event["notification"]);
+            collect(&mut received, &event["notification"]);
         }
     }
-    let mut app = daemon.subscribe("app");
+    // The app names what it showed, as it does on every reconnect.
+    let shown: Vec<String> = received
+        .iter()
+        .map(|id| id.trim_start_matches("1001:").to_string())
+        .collect();
+    let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
+    let mut app = daemon.subscribe_app(T0, &shown);
     assert_eq!(app.snapshot()["event"], "snapshot");
     let summary = app.notification();
     assert_eq!(summary["type"], "summary");
-    collect(&summary);
+    collect(&mut received, &summary);
 
     let mut unique = received.clone();
     unique.sort();

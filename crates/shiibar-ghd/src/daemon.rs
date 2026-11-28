@@ -26,16 +26,17 @@ pub const SEND_QUEUE: usize = 256;
 const UNREADABLE: &str = "couldn't read saved state; run `shiibar-gh reset`";
 const KEYCHAIN: &str = "Couldn't read tokens from Keychain";
 
-/// One queued line. `ack` names the notification whose delivery a successful
-/// write confirms.
+/// One queued line.
 #[derive(Debug)]
 pub struct Outgoing {
     pub line: String,
-    pub ack: Option<String>,
 }
 
 struct Subscriber {
     client: ClientKind,
+    /// The start of this connection's notifications: the app's launch, or
+    /// when the connection subscribed (DESIGN.md, "Wire format").
+    since: i64,
     tx: mpsc::Sender<Outgoing>,
     /// Dropping this ends the connection task.
     kill: Option<oneshot::Sender<()>>,
@@ -45,12 +46,6 @@ impl Subscriber {
     fn alive(&self) -> bool {
         self.kill.is_some()
     }
-}
-
-/// A notification queued for the app and not confirmed yet.
-struct Flight {
-    rows: Vec<String>,
-    connections: BTreeSet<u64>,
 }
 
 pub struct Subscribed {
@@ -68,7 +63,6 @@ pub struct Daemon {
     started_at: i64,
     subscribers: HashMap<u64, Subscriber>,
     next_subscriber: u64,
-    flights: HashMap<String, Flight>,
     digest: Digest,
     keychain: Arc<dyn Keychain>,
     /// Tokens read from the Keychain, by account id. Never logged.
@@ -149,7 +143,6 @@ impl Daemon {
             started_at: now.at,
             subscribers: HashMap::new(),
             next_subscriber: 0,
-            flights: HashMap::new(),
             digest,
             keychain,
             tokens: HashMap::new(),
@@ -792,7 +785,6 @@ impl Daemon {
         self.tokens.clear();
         self.loaded = false;
         self.digest = self.engine.digest(&now);
-        self.flights.clear();
         self.disconnect_all();
     }
 
@@ -819,30 +811,57 @@ impl Daemon {
         }
     }
 
-    /// Save, then tell the subscribers what changed. `force` also compares
-    /// when nothing was written, for changes that come from time passing.
+    /// Save, and tell the subscribers what changed whatever the save's
+    /// result. `force` also compares when nothing was written, for changes
+    /// that come from time passing. The state in memory is what `list`,
+    /// `status` and the snapshot read, and it stays dirty for the next save
+    /// when this one fails; nothing records that a notification was sent,
+    /// and the app's `shown` keeps each one to a single display. A damaged
+    /// database has already disconnected every subscriber, so nothing goes
+    /// out then.
     fn commit(&mut self, now: &Now, force: bool) -> Result<(), CmdError> {
-        let app = self.app_connected();
-        let notifications = self.engine.take_notifications(app, now);
+        // The rows a connection does not get now stay in the database, for
+        // the backlog of a later subscribe (DESIGN.md, "Notification
+        // decisions").
+        let fresh = self.engine.take_fresh();
+        let outgoing = self.notifications_for(&fresh, now);
         let changed = force || !self.engine.dirty().is_empty();
-        if let Err(e) = self.save_now() {
-            for notification in &notifications {
-                self.engine.delivery_failed(&notification.rows);
-            }
-            return Err(e);
-        }
+        let saved = self.save_now();
         self.publish_keychain();
         if changed || self.engine.keychain_state() != KeychainState::Ok {
             self.publish_accounts(now);
         }
-        self.send_notifications(notifications, None);
-        Ok(())
+        self.send_notifications(outgoing);
+        saved
+    }
+
+    /// Each live connection's notifications of these rows, grouped as one
+    /// delivery per connection.
+    fn notifications_for(
+        &mut self,
+        rows: &[String],
+        now: &Now,
+    ) -> Vec<(u64, Vec<proto::Notification>)> {
+        if rows.is_empty() {
+            return Vec::new();
+        }
+        let mut targets: Vec<(u64, i64)> = self
+            .subscribers
+            .iter()
+            .filter(|(_, s)| s.alive())
+            .map(|(id, s)| (*id, s.since))
+            .collect();
+        targets.sort_unstable();
+        targets
+            .into_iter()
+            .map(|(id, since)| (id, self.engine.notifications(rows, since, now)))
+            .collect()
     }
 
     fn broadcast(&mut self, text: String) {
         let ids: Vec<u64> = self.subscribers.keys().copied().collect();
         for id in ids {
-            self.enqueue(id, text.clone(), None);
+            self.enqueue(id, text.clone());
         }
     }
 
@@ -891,64 +910,39 @@ impl Daemon {
             .any(|s| s.alive() && s.client == ClientKind::App)
     }
 
-    fn app_ids(&self) -> BTreeSet<u64> {
-        self.subscribers
-            .iter()
-            .filter(|(_, s)| s.alive() && s.client == ClientKind::App)
-            .map(|(id, _)| *id)
-            .collect()
-    }
-
     /// Queue a line. A full queue is a slow client, which is disconnected and
     /// recovers through reconnecting.
-    fn enqueue(&mut self, id: u64, line: String, ack: Option<String>) {
+    fn enqueue(&mut self, id: u64, line: String) {
         let Some(subscriber) = self.subscribers.get_mut(&id) else {
             return;
         };
         if !subscriber.alive() {
             return;
         }
-        if subscriber.tx.try_send(Outgoing { line, ack }).is_err() {
+        if subscriber.tx.try_send(Outgoing { line }).is_err() {
             logging::info(format_args!("disconnecting slow subscriber {id}"));
             subscriber.kill = None;
         }
     }
 
-    /// Notifications go to every subscriber; only a write to an `app`
-    /// connection counts as delivery. `only` limits the app side to one.
-    fn send_notifications(&mut self, notifications: Vec<proto::Notification>, only: Option<u64>) {
-        for notification in notifications {
-            let event = SubscribeEvent::Notify {
-                notification: notification.clone(),
-            };
-            let text = line(&event);
-            let apps = match only {
-                Some(id) => BTreeSet::from([id]),
-                None => self.app_ids(),
-            };
-            self.flights.insert(
-                notification.id.clone(),
-                Flight {
-                    rows: notification.rows,
-                    connections: apps.clone(),
-                },
-            );
-            for id in &apps {
-                self.enqueue(*id, text.clone(), Some(notification.id.clone()));
-            }
-            let others: Vec<u64> = self
-                .subscribers
-                .iter()
-                .filter(|(_, s)| s.client == ClientKind::Cli)
-                .map(|(id, _)| *id)
-                .collect();
-            for id in others {
-                self.enqueue(id, text.clone(), None);
+    /// Every connection gets its own notifications; nothing records whether
+    /// they arrived (DESIGN.md, "Notification decisions": the app keeps what
+    /// it showed and names it when it subscribes again).
+    fn send_notifications(&mut self, outgoing: Vec<(u64, Vec<proto::Notification>)>) {
+        for (id, notifications) in outgoing {
+            for notification in notifications {
+                let event = SubscribeEvent::Notify { notification };
+                self.enqueue(id, line(&event));
             }
         }
     }
 
-    pub fn subscribe(&mut self, client: ClientKind) -> Subscribed {
+    pub fn subscribe(
+        &mut self,
+        client: ClientKind,
+        launched_at: Option<i64>,
+        shown: Vec<String>,
+    ) -> Subscribed {
         // The snapshot has to tell the truth about the file on disk.
         let _ = self.check_db();
         let now = self.clock.now();
@@ -957,10 +951,12 @@ impl Daemon {
         let (kill_tx, kill) = oneshot::channel();
         let id = self.next_subscriber;
         self.next_subscriber += 1;
+        let since = launched_at.unwrap_or(now.at);
         self.subscribers.insert(
             id,
             Subscriber {
                 client,
+                since,
                 tx,
                 kill: Some(kill_tx),
             },
@@ -975,65 +971,30 @@ impl Daemon {
             keychain: Lenient::Known(self.engine.keychain_state()),
             db_unreadable: unreadable,
         };
-        self.enqueue(id, line(&snapshot), None);
-        if client == ClientKind::App && !unreadable {
-            self.send_summaries(id, &now);
+        self.enqueue(id, line(&snapshot));
+        // Only a connection that names its launch gets the rows made before
+        // it subscribed; any other starts with the rows made from now on.
+        if launched_at.is_some() && !unreadable {
+            let shown: BTreeSet<String> = shown.into_iter().collect();
+            let backlog = self.engine.backlog(since, &shown, &now);
+            // The check at hand-over may have cleared decisions. A failed
+            // save keeps them dirty for the next one and still sends the
+            // backlog (see `commit`); a damaged database has disconnected
+            // this connection, so nothing goes out then.
+            let _ = self.save_now();
+            self.send_notifications(vec![(id, backlog)]);
         }
         Subscribed { id, rx, kill }
     }
 
-    fn send_summaries(&mut self, app: u64, now: &Now) {
-        let summaries = self.engine.pending_summaries(now);
-        match self.save_now() {
-            Ok(()) => self.send_notifications(summaries, Some(app)),
-            Err(_) => {
-                for summary in &summaries {
-                    self.engine.delivery_failed(&summary.rows);
-                }
-            }
-        }
-    }
-
-    /// A write of this notification to an app connection succeeded.
-    pub fn delivered(&mut self, notification: &str) {
-        let Some(flight) = self.flights.remove(notification) else {
-            return;
-        };
-        // Nothing is written to a file that was damaged in the meantime.
-        if self.check_db().is_err() {
-            return;
-        }
-        self.engine.mark_delivered(&flight.rows);
-        if let Err(e) = self.save_now() {
-            logging::error(format_args!("cannot record a delivery: {e:?}"));
-        }
-    }
-
-    /// The connection task of this subscriber ended.
+    /// The connection task of this subscriber ended. An app's end also ends
+    /// the open state of its popovers and windows.
     pub fn connection_closed(&mut self, id: u64) {
         let Some(subscriber) = self.subscribers.remove(&id) else {
             return;
         };
-        if subscriber.client != ClientKind::App {
-            return;
-        }
-        let mut failed = Vec::new();
-        self.flights.retain(|_, flight| {
-            flight.connections.remove(&id);
-            let keep = !flight.connections.is_empty();
-            if !keep {
-                failed.append(&mut flight.rows);
-            }
-            keep
-        });
-        self.engine.delivery_failed(&failed);
-        match self.app_ids().first().copied() {
-            None => self.engine.app_disconnected(),
-            Some(other) if self.check_db().is_ok() => {
-                let now = self.clock.now();
-                self.send_summaries(other, &now);
-            }
-            Some(_) => {}
+        if subscriber.client == ClientKind::App && !self.app_connected() {
+            self.engine.app_disconnected();
         }
     }
 

@@ -240,9 +240,22 @@ impl TestDaemon {
     }
 
     pub fn subscribe(&self, client: &str) -> Subscriber {
+        self.subscribe_with(json!({"cmd":"subscribe","client":client}))
+    }
+
+    /// `subscribe` as the app makes it: its launch and the rows whose
+    /// notifications it showed since then (short ids of `me`).
+    pub fn subscribe_app(&self, launched_at: i64, shown: &[&str]) -> Subscriber {
+        let shown: Vec<String> = shown.iter().map(|id| rid(id)).collect();
+        self.subscribe_with(
+            json!({"cmd":"subscribe","client":"app","launched_at":launched_at,"shown":shown}),
+        )
+    }
+
+    fn subscribe_with(&self, request: Value) -> Subscriber {
         let mut stream = UnixStream::connect(self.socket()).unwrap();
         timed(&stream);
-        let line = format!("{}\n", json!({"cmd":"subscribe","client":client}));
+        let line = format!("{request}\n");
         stream.write_all(line.as_bytes()).unwrap();
         Subscriber {
             reader: BufReader::new(stream),

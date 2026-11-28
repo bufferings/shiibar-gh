@@ -336,7 +336,7 @@ pub async fn run(
     drop(listener);
     scheduler.abort();
     lock(&daemon).disconnect_all();
-    // A write that finished before the shutdown still records its delivery.
+    // Lines already queued still go out before the socket goes away.
     let drain = async { while connections.join_next().await.is_some() {} };
     let _ = tokio::time::timeout(SHUTDOWN_GRACE, drain).await;
     let _ = std::fs::remove_file(&socket);
@@ -398,8 +398,12 @@ async fn handle_connection(
             fetcher.run_due().await;
             response
         }
-        Ok(Request::Subscribe { client }) => {
-            let subscribed = lock(&daemon).subscribe(client);
+        Ok(Request::Subscribe {
+            client,
+            launched_at,
+            shown,
+        }) => {
+            let subscribed = lock(&daemon).subscribe(client, launched_at, shown);
             run_subscriber(reader, write, daemon, subscribed).await;
             return;
         }
@@ -455,9 +459,6 @@ async fn run_subscriber(
                 };
                 if !written {
                     break;
-                }
-                if let Some(notification) = outgoing.ack {
-                    lock(&daemon).delivered(&notification);
                 }
             }
         }

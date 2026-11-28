@@ -2,16 +2,16 @@
 //! over the socket. DESIGN.md, sections "CLI (AI integration)" and "CLI exit
 //! codes".
 
-use shiibar_gh_client::{ClientError, request, request_json, socket_path_from_env};
+use shiibar_gh_client::{ClientError, Subscription, request, request_json, socket_path_from_env};
 use shiibar_gh_proto::{
-    AccountResponse, AccountsResponse, AckResponse, ActivityResponse, At, Card, ConfigResponse,
-    DismissedFilter, EventKind, EventsResponse, InfoResponse, ListResponse, MuteKind,
-    MutesResponse, MyReview, OpenResponse, OwnerLookupResponse, PlaceTab, PrFilter, PrMute,
-    RefreshResponse, RemovedResponse, Request, Row, Section, StatusResponse, Tab, TestResult,
-    TokenTestResponse, Warning,
+    AccountResponse, AccountsResponse, AckResponse, ActivityResponse, At, Card, ClientKind,
+    ConfigResponse, DismissedFilter, EventKind, EventsResponse, InfoResponse, ListResponse,
+    MuteKind, MutesResponse, MyReview, OpenResponse, OwnerLookupResponse, PlaceTab, PrFilter,
+    PrMute, RefreshResponse, RemovedResponse, Request, Row, Section, StatusResponse,
+    SubscribeEvent, Tab, TestResult, TokenTestResponse, Warning,
 };
 use std::collections::BTreeMap;
-use std::io::{BufRead, IsTerminal};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -20,7 +20,7 @@ const ERROR: u8 = 1;
 const NOT_FOUND: u8 = 2;
 
 /// `(command words, arguments, what it does)`.
-const COMMANDS: [(&str, &str, &str); 34] = [
+const COMMANDS: [(&str, &str, &str); 35] = [
     (
         "list",
         "[--account <a>] [--tab all|review|mine] [--owner <o>] [--authored|--assigned|--review-requested] [--search <text>] [--dismissed] [--json]",
@@ -128,6 +128,23 @@ const COMMANDS: [(&str, &str, &str); 34] = [
         "<key> <value>",
         "Change a setting (text_size is a whole number from 9 to 18,\n      \
          auto_dismiss_after_days at least 0, dismissed_keep_days at least 1)",
+    ),
+    (
+        "subscribe",
+        "[--json]",
+        "Print what the daemon sends its subscribers, one line each, until\n      \
+         stopped with Ctrl-C or kill: the snapshot first, then account_changed,\n      \
+         account_removed, keychain_changed, notify and config_changed. Lines:\n      \
+         snapshot keychain=ok db_unreadable=false accounts=<login>,...;\n      \
+         account_changed <login> unread=true|false warnings=<kind>,...;\n      \
+         account_removed <id>; keychain_changed <state>;\n      \
+         notify <title> | <subtitle> | <body>; config_changed <key> <value>\n      \
+         (- for an empty list). Notifications start when this command\n      \
+         subscribes: an event the daemon detects later but that happened\n      \
+         before is not printed. --json prints each line as received. Exits 1\n      \
+         when the daemon is not running or closes the connection, or when\n      \
+         writing to standard output fails (a reader of a pipe that quit is\n      \
+         noticed at the next line)",
     ),
     (
         "version",
@@ -1207,14 +1224,19 @@ fn run(args: &[String]) -> u8 {
         print!("{}", usage(&help_name));
         return OK;
     }
-    if first == "version" {
-        return match parse(rest, &["--json"]).and_then(|p| p.none().map(|()| p.json())) {
-            Ok(json) => version(json),
+    if first == "version" || first == "subscribe" {
+        let json = match parse(rest, &["--json"]).and_then(|p| p.none().map(|()| p.json())) {
+            Ok(json) => json,
             Err(UsageError(message)) => {
                 eprintln!("shiibar-gh: {message}");
-                eprint!("{}", usage("version"));
-                ERROR
+                eprint!("{}", usage(first));
+                return ERROR;
             }
+        };
+        return if first == "version" {
+            version(json)
+        } else {
+            subscribe(json)
         };
     }
     let parsed = match (first, sub) {
@@ -1268,6 +1290,116 @@ fn version(json: bool) -> u8 {
         println!("daemon: {}", daemon.as_deref().unwrap_or("not running"));
     }
     OK
+}
+
+/// `subscribe`: the daemon's subscribe lines on standard output until the
+/// connection ends or writing to standard output fails (exit 1). Ctrl-C and
+/// `kill` keep the default signal behavior and end the process by the signal,
+/// like other commands that stream without end. Every line is flushed when
+/// written, so nothing waits in a buffer. DESIGN.md, "CLI (AI integration)".
+fn subscribe(json: bool) -> u8 {
+    let Some(socket) = socket_path_from_env() else {
+        eprintln!("shiibar-gh: cannot resolve the state directory");
+        return ERROR;
+    };
+    let mut subscription = match Subscription::open(&socket, ClientKind::Cli) {
+        Ok(subscription) => subscription,
+        Err(e @ ClientError::Connect(_)) => {
+            eprintln!("shiibar-gh: {e}; open Shiibar GH first");
+            return ERROR;
+        }
+        Err(e) => {
+            eprintln!("shiibar-gh: {e}");
+            return ERROR;
+        }
+    };
+    let mut out = std::io::stdout().lock();
+    loop {
+        let line = match subscription.next_line(None) {
+            Ok(Some(line)) => line,
+            Ok(None) => {
+                eprintln!("shiibar-gh: shiibar-ghd closed the connection");
+                return ERROR;
+            }
+            Err(e) => {
+                eprintln!("shiibar-gh: {e}");
+                return ERROR;
+            }
+        };
+        let text = if json {
+            line.trim_end().to_string()
+        } else {
+            subscribe_line(&line)
+        };
+        // A reader that went away (`| head`) ends the stream; there is
+        // nobody left to tell. The write that fails is the one after the
+        // reader quit, so this happens at the next line the daemon sends.
+        if writeln!(out, "{text}").and_then(|()| out.flush()).is_err() {
+            return ERROR;
+        }
+    }
+}
+
+/// The text line of one subscribe line (DESIGN.md, "CLI (AI integration)").
+/// An event this build does not know prints its name; a line without an
+/// event name prints as received.
+fn subscribe_line(line: &str) -> String {
+    let dash = |items: Vec<String>| {
+        if items.is_empty() {
+            "-".to_string()
+        } else {
+            items.join(",")
+        }
+    };
+    let value: serde_json::Value = match serde_json::from_str(line.trim_end()) {
+        Ok(value) => value,
+        Err(_) => return line.trim_end().to_string(),
+    };
+    let name = value
+        .get("event")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    match serde_json::from_value::<SubscribeEvent>(value) {
+        Ok(SubscribeEvent::Snapshot {
+            accounts,
+            keychain,
+            db_unreadable,
+        }) => format!(
+            "snapshot keychain={} db_unreadable={db_unreadable} accounts={}",
+            keychain.as_text(),
+            dash(accounts.into_iter().map(|a| a.login).collect())
+        ),
+        Ok(SubscribeEvent::AccountChanged { account }) => format!(
+            "account_changed {} unread={} warnings={}",
+            account.login,
+            account.unread,
+            dash(account.warnings.iter().map(|w| w.kind.as_text()).collect())
+        ),
+        Ok(SubscribeEvent::AccountRemoved { id }) => format!("account_removed {id}"),
+        Ok(SubscribeEvent::KeychainChanged { keychain }) => {
+            format!("keychain_changed {}", keychain.as_text())
+        }
+        Ok(SubscribeEvent::Notify { notification }) => {
+            let mut parts = vec![notification.title];
+            parts.extend(notification.subtitle);
+            parts.extend(notification.body);
+            let parts: Vec<String> = parts
+                .iter()
+                .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+                .collect();
+            format!("notify {}", parts.join(" | "))
+        }
+        Ok(SubscribeEvent::ConfigChanged { key, value }) => {
+            let value = match value {
+                serde_json::Value::String(text) => text,
+                other => other.to_string(),
+            };
+            format!("config_changed {key} {value}")
+        }
+        Ok(SubscribeEvent::Unknown) | Err(_) if name.is_empty() => line.trim_end().to_string(),
+        Ok(SubscribeEvent::Unknown) | Err(_) => name,
+    }
 }
 
 /// The owners of one account. `--json` prints `{"ok":true,"owners":[...]}`.
@@ -1519,6 +1651,39 @@ mod tests {
             })),
             "a refused request takes the default"
         );
+    }
+
+    /// DESIGN.md, "CLI (AI integration)": the text of the events the
+    /// black-box tests do not cause.
+    #[test]
+    fn subscribe_lines_of_the_other_events() {
+        let cases = [
+            (
+                r#"{"event":"account_removed","id":"1001"}"#,
+                "account_removed 1001",
+            ),
+            (
+                r#"{"event":"keychain_changed","keychain":"unavailable"}"#,
+                "keychain_changed unavailable",
+            ),
+            (
+                r#"{"event":"snapshot","accounts":[],"keychain":"ok","db_unreadable":true}"#,
+                "snapshot keychain=ok db_unreadable=true accounts=-",
+            ),
+            (
+                r#"{"event":"notify","notification":{"id":"n-1","type":"summary","account":"1001","owner":"o2","rows":["1001:A","1001:B"],"pr":null,"url":null,"title":"me · 2 new events","subtitle":"org · in 1 PR","body":null}}"#,
+                "notify me · 2 new events | org · in 1 PR",
+            ),
+            (
+                r#"{"event":"notify","notification":{"id":"n-2","type":"single","account":"1001","owner":"o2","rows":["1001:A"],"pr":"org/app#1","url":"u","title":"me · Comment on my PR","subtitle":"org/app #1 · T","body":"two\n  lines"}}"#,
+                "notify me · Comment on my PR | org/app #1 · T | two lines",
+            ),
+            (r#"{"event":"later","x":1}"#, "later"),
+            (r#"{"ok":false,"error":"x"}"#, r#"{"ok":false,"error":"x"}"#),
+        ];
+        for (line, want) in cases {
+            assert_eq!(subscribe_line(&format!("{line}\n")), want, "{line}");
+        }
     }
 
     #[test]

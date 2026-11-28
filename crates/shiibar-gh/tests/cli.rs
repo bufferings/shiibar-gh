@@ -147,9 +147,10 @@ fn run_with_input(state_dir: &Path, args: &[&str], input: &str) -> Run {
 #[test]
 fn every_command_has_help_with_exit_0_and_needs_no_daemon() {
     let dir = tempfile::tempdir().unwrap();
-    let commands: [&[&str]; 30] = [
+    let commands: [&[&str]; 31] = [
         &["--help"],
         &["help"],
+        &["subscribe", "--help"],
         &["list", "--help"],
         &["status", "--help"],
         &["activity", "--help"],
@@ -236,6 +237,10 @@ fn every_command_has_help_with_exit_0_and_needs_no_daemon() {
         "not the PRs set to Unmute",
         "review and mine: Done, Waiting, Doing, Inbox in order",
         "Recent\n      activity",
+        "subscribe [--json]",
+        "stopped with Ctrl-C or kill",
+        "writing to standard output fails",
+        "notify <title> | <subtitle> | <body>",
     ] {
         assert!(help.contains(wanted), "{wanted}: {help}");
     }
@@ -252,9 +257,11 @@ fn every_command_has_help_with_exit_0_and_needs_no_daemon() {
 #[test]
 fn usage_errors_exit_1() {
     let dir = tempfile::tempdir().unwrap();
-    let cases: [&[&str]; 63] = [
+    let cases: [&[&str]; 65] = [
         &[],
         &["nope"],
+        &["subscribe", "extra"],
+        &["subscribe", "--account", "me"],
         // 0.1 commands are gone.
         &["undone", "x"],
         &["scope", "list"],
@@ -379,6 +386,23 @@ fn no_daemon_exits_1() {
         "{}",
         result.stderr
     );
+    // DESIGN.md, "CLI (AI integration)": `subscribe` names the way out.
+    for args in [&["subscribe"][..], &["subscribe", "--json"]] {
+        let result = run(dir.path(), args);
+        assert_eq!(result.code, 1, "{args:?}");
+        assert!(result.stdout.is_empty(), "{args:?}");
+        assert!(
+            result
+                .stderr
+                .starts_with("shiibar-gh: cannot connect to shiibar-ghd: ")
+                && result
+                    .stderr
+                    .trim_end()
+                    .ends_with("; open Shiibar GH first"),
+            "{args:?}: {}",
+            result.stderr
+        );
+    }
 }
 
 /// DESIGN.md, "CLI": `version` exits 0 without a daemon too.
@@ -873,6 +897,7 @@ fn reset_works_from_the_command_line_when_the_database_is_unreadable() {
 #[cfg(feature = "dev-ingest")]
 mod with_events {
     use super::*;
+    use std::os::unix::process::ExitStatusExt;
 
     fn pr(id: &str, number: u64, author: &str, patch: Value) -> Value {
         let mut value = json!({
@@ -1799,5 +1824,155 @@ mod with_events {
             assert_eq!(daemon.cli(args).code, code, "{args:?}");
         }
         assert_eq!(daemon.cli(&["list"]).stdout, "");
+    }
+
+    /// A running `shiibar-gh subscribe`, its standard output read line by
+    /// line on a thread so that a missing line fails the test in time.
+    struct Stream {
+        child: Child,
+        lines: std::sync::mpsc::Receiver<String>,
+        stderr: Option<std::thread::JoinHandle<String>>,
+    }
+
+    impl Stream {
+        fn start(daemon: &Daemon, args: &[&str]) -> Self {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_shiibar-gh"))
+                .args(args)
+                .env("SHIIBAR_GH_STATE_DIR", daemon.dir.path())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let stderr = read_all(child.stderr.take().unwrap());
+            let (tx, lines) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                for line in BufReader::new(stdout).lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+            Self {
+                child,
+                lines,
+                stderr: Some(stderr),
+            }
+        }
+
+        fn line(&self) -> String {
+            self.lines.recv_timeout(WAIT).expect("a line in time")
+        }
+
+        /// Skip lines until one starts with `prefix`.
+        fn line_starting(&self, prefix: &str) -> String {
+            let deadline = Instant::now() + WAIT;
+            loop {
+                assert!(Instant::now() < deadline, "no {prefix} line in time");
+                let line = self.line();
+                if line.starts_with(prefix) {
+                    return line;
+                }
+            }
+        }
+
+        /// Wait for the exit: its status and what it wrote to standard error.
+        fn exit(mut self) -> (ExitStatus, String) {
+            let status = wait_within(&mut self.child, WAIT, "shiibar-gh subscribe");
+            let stderr = self.stderr.take().unwrap().join().unwrap();
+            (status, stderr)
+        }
+    }
+
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+
+    /// SIGINT in the macOS SDK's `sys/signal.h`.
+    const SIGINT: i32 = 2;
+
+    fn interrupt(stream: &Stream) {
+        let pid = stream.child.id().to_string();
+        let mut kill = Command::new("kill").args(["-INT", &pid]).spawn().unwrap();
+        assert!(wait_within(&mut kill, WAIT, "kill").success());
+    }
+
+    /// DESIGN.md, "CLI (AI integration)": the text lines of `subscribe`, the
+    /// notifications of events from its start, and Ctrl-C ending it by the
+    /// signal (the default behavior, no exit code of its own).
+    #[test]
+    fn subscribe_prints_a_line_per_event_until_interrupted() {
+        let daemon = Daemon::start_with_keychain("keychain.json", |_| {});
+        daemon.setup();
+        let stream = Stream::start(&daemon, &["subscribe"]);
+        assert_eq!(
+            stream.line(),
+            "snapshot keychain=ok db_unreadable=false accounts=me"
+        );
+        daemon.ok(json!({"cmd":"dev_ingest","account":"me","ingest":{
+            "missing_pr_ids":[],
+            "prs":[pr("PR_2", 2, "alice", json!({}))],
+            "events":[event("E_9", "PR_2", "mentioned", 1_800_000_005)],
+            "reactions":[]
+        }}));
+        assert_eq!(
+            stream.line_starting("account_changed"),
+            "account_changed me unread=true warnings=no_token"
+        );
+        assert_eq!(
+            stream.line_starting("notify"),
+            "notify me · Mentioned | org/app #2 · Title PR_2 | text E_9"
+        );
+        daemon.ok(json!({"cmd":"config_set","key":"text_size","value":14}));
+        assert_eq!(
+            stream.line_starting("config_changed"),
+            "config_changed text_size 14"
+        );
+        daemon.ok(json!({"cmd":"config_set","key":"appearance","value":"dark"}));
+        assert_eq!(
+            stream.line_starting("config_changed"),
+            "config_changed appearance dark"
+        );
+        interrupt(&stream);
+        let (status, stderr) = stream.exit();
+        assert_eq!(status.code(), None, "{stderr}");
+        assert_eq!(status.signal(), Some(SIGINT), "{stderr}");
+        assert_eq!(stderr, "");
+    }
+
+    #[test]
+    fn subscribe_json_prints_the_lines_as_received() {
+        let daemon = Daemon::start_with_keychain("keychain.json", |_| {});
+        daemon.setup();
+        let stream = Stream::start(&daemon, &["subscribe", "--json"]);
+        let snapshot: Value = serde_json::from_str(&stream.line()).unwrap();
+        assert_eq!(snapshot["event"], "snapshot");
+        assert_eq!(snapshot["accounts"][0]["login"], "me");
+        daemon.ok(json!({"cmd":"config_set","key":"show_labels","value":false}));
+        let changed = stream.line_starting(r#"{"event":"config_changed""#);
+        assert_eq!(
+            changed,
+            r#"{"event":"config_changed","key":"show_labels","value":false}"#
+        );
+        interrupt(&stream);
+        assert_eq!(stream.exit().0.signal(), Some(SIGINT));
+    }
+
+    /// The daemon goes away while the stream runs: exit 1 with a message.
+    #[test]
+    fn subscribe_exits_1_when_the_daemon_closes_the_connection() {
+        let daemon = Daemon::start_with_keychain("keychain.json", |_| {});
+        daemon.setup();
+        let stream = Stream::start(&daemon, &["subscribe"]);
+        stream.line_starting("snapshot");
+        daemon.ok(json!({"cmd":"shutdown"}));
+        let (status, stderr) = stream.exit();
+        assert_eq!(status.code(), Some(1));
+        assert_eq!(stderr, "shiibar-gh: shiibar-ghd closed the connection\n");
     }
 }

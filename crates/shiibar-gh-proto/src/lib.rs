@@ -793,8 +793,16 @@ pub enum Request {
         token: Option<String>,
     },
     TokenReset,
+    /// DESIGN.md, "Wire format": `launched_at` is the start of the
+    /// connection's notifications (the app's launch; the time of the request
+    /// when absent), `shown` the row ids whose notifications the app already
+    /// showed since then.
     Subscribe {
         client: ClientKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launched_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shown: Vec<String>,
     },
     Reset,
     Info,
@@ -1255,6 +1263,37 @@ mod tests {
     fn a_client_ignores_unknown_events() {
         let event: SubscribeEvent = serde_json::from_str(r#"{"event":"later","x":1}"#).unwrap();
         assert_eq!(event, SubscribeEvent::Unknown);
+    }
+
+    /// DESIGN.md, "Wire format": the app names its launch and the rows it
+    /// showed; a client that names neither sends `client` alone.
+    #[test]
+    fn subscribe_carries_the_launch_and_the_shown_rows() {
+        let app: Request = serde_json::from_str(
+            r#"{"cmd":"subscribe","client":"app","launched_at":1800000000,"shown":["1001:E_1"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            app,
+            Request::Subscribe {
+                client: ClientKind::App,
+                launched_at: Some(1_800_000_000),
+                shown: vec!["1001:E_1".into()],
+            }
+        );
+        let cli = Request::Subscribe {
+            client: ClientKind::Cli,
+            launched_at: None,
+            shown: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_string(&cli).unwrap(),
+            r#"{"cmd":"subscribe","client":"cli"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"cmd":"subscribe","client":"cli"}"#).unwrap(),
+            cli
+        );
     }
 
     #[test]
