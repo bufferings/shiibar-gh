@@ -77,6 +77,8 @@ fn the_events_fetch_makes_auto_merge_rows() {
                     json!("Pull request was converted to draft"),
                 ),
                 auto_merge_disabled_event("AD_2", f + 50, user_node("me"), Value::Null),
+                // An empty reason is no text, as null is.
+                auto_merge_disabled_event("AD_3", f + 55, user_node("bob"), json!("")),
             ],
         );
     });
@@ -140,6 +142,14 @@ fn the_events_fetch_makes_auto_merge_rows() {
             page2,
             false,
         ),
+        (
+            "AD_3",
+            "auto_merge_disabled",
+            json!("bob"),
+            Value::Null,
+            page2,
+            true,
+        ),
     ];
     for (id, kind, actor, text, url, unread) in want {
         let r = row(id);
@@ -193,7 +203,8 @@ fn an_enabling_that_moves_only_the_timeline_time_makes_its_row() {
 }
 
 /// DESIGN.md, "Wire format": `dev_ingest` takes the three kinds, and the
-/// rows carry them on the wire.
+/// rows carry them on the wire; an Auto-merge disabled row's empty text is
+/// `null`, as from a fetch.
 #[test]
 fn dev_ingest_takes_the_auto_merge_kinds() {
     let dir = tempfile::tempdir().unwrap();
@@ -210,9 +221,21 @@ fn dev_ingest_takes_the_auto_merge_kinds() {
                 event("AD_1", "PR_1", "auto_merge_disabled", T0 + 2),
                 json!({"actor": "me", "text": "Manually disabled by user"}),
             ),
+            // An empty `reason` is no body, as the fetch stores it; other
+            // kinds keep an empty text as given.
+            with(
+                event("AD_2", "PR_1", "auto_merge_disabled", T0 + 3),
+                json!({"text": ""}),
+            ),
+            with(
+                event("C_1", "PR_1", "comment_other", T0 + 4),
+                json!({"text": ""}),
+            ),
         ],
         vec![],
     );
+    assert_eq!(daemon.row("AD_2").expect("the row")["text"], Value::Null);
+    assert_eq!(daemon.row("C_1").expect("the row")["text"], "");
     let row = daemon.row("AE_1").expect("the row");
     assert_eq!(row["kind"], "auto_merge_enabled");
     assert_eq!(row["unread"], true);

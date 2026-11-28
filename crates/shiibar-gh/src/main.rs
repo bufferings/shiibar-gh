@@ -643,6 +643,7 @@ fn command(name: &str, rest: &[String]) -> Result<Command, UsageError> {
                     } else {
                         DismissedFilter::Exclude
                     },
+                    hidden: false,
                 },
                 Output::Cards,
                 p.json(),

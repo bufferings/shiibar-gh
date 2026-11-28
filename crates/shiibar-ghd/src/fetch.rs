@@ -202,13 +202,7 @@ fn has_next(connection: &Value) -> Option<String> {
 /// the log line of a failed request (DESIGN.md, "Logs"). A request that
 /// passes `ids` counts them; any other counts its variables.
 pub fn describe_query(query: &str, vars: &Value) -> String {
-    let name = query
-        .trim_start()
-        .strip_prefix("query")
-        .map(str::trim_start)
-        .and_then(|rest| rest.split(|c: char| !c.is_ascii_alphanumeric()).next())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("query");
+    let name = query_name(query);
     let size = match vars.get("ids").and_then(Value::as_array) {
         Some(ids) => format!("ids: {}", ids.len()),
         None => format!(
@@ -216,7 +210,20 @@ pub fn describe_query(query: &str, vars: &Value) -> String {
             vars.as_object().map_or(0, serde_json::Map::len)
         ),
     };
-    format!("GraphQL {name} ({size})")
+    format!("{name} ({size})")
+}
+
+/// The request as the 401 recheck line names it (DESIGN.md, "Logs"):
+/// `GraphQL Search`, without the count of the failed request's line.
+fn query_name(query: &str) -> String {
+    let name = query
+        .trim_start()
+        .strip_prefix("query")
+        .map(str::trim_start)
+        .and_then(|rest| rest.split(|c: char| !c.is_ascii_alphanumeric()).next())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("query");
+    format!("GraphQL {name}")
 }
 
 /// Keep going after this error: the rest of the run still makes sense.
@@ -380,7 +387,7 @@ impl Run<'_> {
         self.log_failed_request(&what, started, answer.as_ref().err());
         match answer {
             Err(CallError::Unauthorized) if !viewer => {
-                Err(self.after_401(&what, invalid_before).await)
+                Err(self.after_401(&query_name(&query), invalid_before).await)
             }
             answer => answer,
         }

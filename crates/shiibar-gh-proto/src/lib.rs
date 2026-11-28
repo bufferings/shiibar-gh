@@ -634,6 +634,10 @@ pub enum Request {
         search: Option<String>,
         #[serde(default)]
         dismissed: DismissedFilter,
+        /// The app's: also give `hidden`, the PRs the daemon keeps but
+        /// does not list. DESIGN.md, "Wire format".
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hidden: bool,
     },
     Activity {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1113,6 +1117,26 @@ impl Default for AckResponse {
 pub struct ListResponse {
     pub ok: bool,
     pub cards: Vec<Card>,
+    /// Only when the request asks for it (`hidden: true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<Vec<HiddenCard>>,
+    /// Only with `hidden: true`: every row the listed cards' PRs hold,
+    /// those of kinds whose List is off included (`cards` gives only the
+    /// List-on rows). The app keeps a row's memories while it is here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_rows: Option<Vec<String>>,
+}
+
+/// A PR the daemon keeps but `list` leaves out: a disabled owner's PR or
+/// an unreadable PR. The app keeps the memories of its card (open or
+/// closed, `+ N more`, the row bodies) while it is here. DESIGN.md, "Wire
+/// format".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HiddenCard {
+    /// The card's `id`.
+    pub id: String,
+    /// Every row the PR holds.
+    pub row_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1283,8 +1307,40 @@ mod tests {
                 filter: PrFilter::ReviewRequested,
                 search: Some("api #407".into()),
                 dismissed: DismissedFilter::Exclude,
+                hidden: false,
             }
         );
+        let request: Request =
+            serde_json::from_str(r#"{"cmd":"list","account":"me","hidden":true}"#).unwrap();
+        assert!(matches!(request, Request::List { hidden: true, .. }));
+    }
+
+    #[test]
+    fn a_list_answer_leaves_out_hidden_and_held_rows_unless_asked() {
+        let plain = ListResponse {
+            ok: true,
+            cards: vec![],
+            hidden: None,
+            held_rows: None,
+        };
+        let line = serde_json::to_string(&plain).unwrap();
+        assert_eq!(line, r#"{"ok":true,"cards":[]}"#);
+        assert_eq!(serde_json::from_str::<ListResponse>(&line).unwrap(), plain);
+        let asked = ListResponse {
+            ok: true,
+            cards: vec![],
+            hidden: Some(vec![HiddenCard {
+                id: "1:PR_1".into(),
+                row_ids: vec!["1:E_1".into()],
+            }]),
+            held_rows: Some(vec!["1:E_2".into()]),
+        };
+        let line = serde_json::to_string(&asked).unwrap();
+        assert_eq!(
+            line,
+            r#"{"ok":true,"cards":[],"hidden":[{"id":"1:PR_1","row_ids":["1:E_1"]}],"held_rows":["1:E_2"]}"#
+        );
+        assert_eq!(serde_json::from_str::<ListResponse>(&line).unwrap(), asked);
     }
 
     #[test]

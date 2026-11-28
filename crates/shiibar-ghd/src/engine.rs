@@ -845,6 +845,47 @@ impl Engine {
             .collect())
     }
 
+    /// `list`'s `hidden` (the app's): the PRs of these accounts the daemon
+    /// keeps but does not list, a disabled owner's PR or an unreadable PR,
+    /// with every row they hold. The app forgets a card's memories only
+    /// when its PR is in neither `cards` nor `hidden` (DESIGN.md, "Wire
+    /// format", "Opening and closing a card").
+    pub fn hidden_cards(&self, account: Option<&str>) -> Result<Vec<proto::HiddenCard>> {
+        let accounts = self.accounts_named(account)?;
+        let mut out: Vec<proto::HiddenCard> = self
+            .data
+            .prs
+            .values()
+            .filter(|pr| accounts.contains(&pr.account) && self.shown_owner(pr).is_none())
+            .map(|pr| proto::HiddenCard {
+                id: pr.key.clone(),
+                row_ids: self.rows_of(&pr.key).map(|row| row.id.clone()).collect(),
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+
+    /// `list`'s `hidden` and `held_rows` (the app's): the PRs kept but not
+    /// listed with their rows, and every row of the listed PRs, List-off
+    /// kinds included (DESIGN.md, "Wire format", "Row body").
+    pub fn kept_rows(
+        &self,
+        account: Option<&str>,
+    ) -> Result<(Vec<proto::HiddenCard>, Vec<String>)> {
+        let hidden = self.hidden_cards(account)?;
+        let accounts = self.accounts_named(account)?;
+        let mut held: Vec<String> = self
+            .data
+            .prs
+            .values()
+            .filter(|pr| accounts.contains(&pr.account) && self.shown_owner(pr).is_some())
+            .flat_map(|pr| self.rows_of(&pr.key).map(|row| row.id.clone()))
+            .collect();
+        held.sort();
+        Ok((hidden, held))
+    }
+
     /// `activity`: the rows of the cards that are not dismissed.
     pub fn activity(&self, args: &ActivityArgs, now: &Now) -> Result<Vec<proto::Row>> {
         let accounts = self.accounts_named(args.account.as_deref())?;

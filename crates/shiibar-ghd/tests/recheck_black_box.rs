@@ -160,7 +160,7 @@ fn an_events_401_with_a_valid_token_is_handled_like_a_5xx() {
     let lines = rechecks(&log);
     assert_eq!(
         lines,
-        vec!["me rechecked after 401 from GraphQL Events (ids: 1): valid".to_string(); 3]
+        vec!["me rechecked after 401 from GraphQL Events: valid".to_string(); 3]
     );
     let text = std::fs::read_to_string(&log).unwrap();
     assert!(
@@ -196,9 +196,9 @@ fn a_search_401_with_a_valid_token_fails_the_account_fetch_once_checked() {
     let lines = rechecks(&log);
     assert!(!lines.is_empty());
     assert!(
-        lines.iter().all(|l| l
-            .starts_with("me rechecked after 401 from GraphQL Search (variables: ")
-            && l.ends_with("): valid")),
+        lines
+            .iter()
+            .all(|l| l == "me rechecked after 401 from GraphQL Search: valid"),
         "{lines:?}"
     );
 }
@@ -226,7 +226,7 @@ fn a_401_the_check_confirms_stops_the_account() {
     daemon.stop();
     assert_eq!(
         rechecks(&log),
-        ["me rechecked after 401 from GraphQL Search (variables: 6): invalid"]
+        ["me rechecked after 401 from GraphQL Search: invalid"]
     );
 }
 
@@ -307,6 +307,64 @@ fn a_reaction_401_with_a_valid_token_keeps_the_reaction_rules() {
     daemon.stop();
     assert_eq!(
         rechecks(&log),
-        vec!["me rechecked after 401 from GraphQL Reactions (ids: 1): valid".to_string(); 2]
+        vec!["me rechecked after 401 from GraphQL Reactions: valid".to_string(); 2]
     );
+}
+
+#[test]
+fn several_401s_in_one_run_ask_viewer_once_and_log_one_check() {
+    let github = world();
+    github.with(|w| w.prs.push(pr_node("PR_1", "org", 1, "me", json!({}))));
+    let dir = tempfile::tempdir().unwrap();
+    let (daemon, log) = start(dir.path(), &github);
+    setup(&daemon);
+    daemon.clock(T0 + 100);
+    assert_eq!(daemon.account(ME)["updated_at"], T0 + 100);
+    // Two kinds of request answer 401 in the next run: the PR's Events and
+    // the notifications.
+    unauthorized(&github, "Events");
+    github.intercept(|req| {
+        req.path
+            .starts_with("/notifications")
+            .then(|| Resp::json(401, json!({"message":"Bad credentials"})))
+    });
+    github.with(|w| {
+        w.prs[0]["updatedAt"] = json!(iso(T0 + 150));
+        w.timeline.insert(
+            "PR_1".into(),
+            vec![issue_comment("C_1", "alice", T0 + 150, "")],
+        );
+    });
+    github.clear_requests();
+    daemon.clock(T0 + 1000);
+    assert!(!ops(&github, "Events").is_empty());
+    assert!(
+        github
+            .requests()
+            .iter()
+            .any(|r| r.path.starts_with("/notifications")),
+        "both were asked"
+    );
+    assert_eq!(ops(&github, "Viewer").len(), 2, "the first and one check");
+    assert!(!has(&daemon, "token_invalid"));
+    // The notifications request fails the account fetch, as a 5xx would.
+    assert_eq!(daemon.account(ME)["updated_at"], T0 + 100);
+    daemon.stop();
+    let lines = rechecks(&log);
+    // The check follows the first 401 of the run, whichever it is.
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        [
+            "me rechecked after 401 from GraphQL Events: valid",
+            "me rechecked after 401 from GET /notifications?all=true&per_page=50: valid",
+        ]
+        .contains(&lines[0].as_str()),
+        "{lines:?}"
+    );
+    let text = std::fs::read_to_string(&log).unwrap();
+    let failed = text
+        .lines()
+        .filter(|l| l.contains("request of me failed after ") && l.contains("(401)"))
+        .count();
+    assert_eq!(failed, 2, "each 401 is logged: {text}");
 }

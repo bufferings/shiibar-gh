@@ -228,20 +228,32 @@ impl Daemon {
                 filter,
                 search,
                 dismissed,
-            } => line(&proto::ListResponse {
-                ok: true,
-                cards: self.engine.list(
-                    &ListArgs {
-                        account,
-                        tab,
-                        owner,
-                        filter,
-                        search,
-                        dismissed,
-                    },
-                    now,
-                )?,
-            }),
+                hidden,
+            } => {
+                let kept = hidden
+                    .then(|| self.engine.kept_rows(account.as_deref()))
+                    .transpose()?;
+                let (hidden, held_rows) = match kept {
+                    Some((hidden, held)) => (Some(hidden), Some(held)),
+                    None => (None, None),
+                };
+                line(&proto::ListResponse {
+                    ok: true,
+                    cards: self.engine.list(
+                        &ListArgs {
+                            account,
+                            tab,
+                            owner,
+                            filter,
+                            search,
+                            dismissed,
+                        },
+                        now,
+                    )?,
+                    hidden,
+                    held_rows,
+                })
+            }
             Request::Activity {
                 account,
                 owners,
@@ -447,8 +459,22 @@ impl Daemon {
                 ack()
             }
             #[cfg(feature = "dev-ingest")]
-            Request::DevIngest { account, ingest } => {
+            Request::DevIngest {
+                account,
+                mut ingest,
+            } => {
                 let id = self.account_of(&account)?;
+                // An Auto-merge disabled row with an empty `reason` has no
+                // body, as the fetch stores it (convert.rs), so the sandbox
+                // data shows what GitHub's would. Other kinds keep their
+                // text as given, as the fetch does.
+                for event in &mut ingest.events {
+                    if event.kind == proto::IngestKind::AutoMergeDisabled
+                        && event.text.as_deref() == Some("")
+                    {
+                        event.text = None;
+                    }
+                }
                 self.engine.ingest(&id, ingest, now)?;
                 ack()
             }
