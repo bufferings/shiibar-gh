@@ -241,7 +241,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .iconbtn.dis{opacity:.4}
 .dmode .dseg.on{background:var(--fill);border-color:var(--separator);color:var(--label)}
 .dbtn.open{background:var(--fill);color:var(--label)}
-/* M14: Delete in the confirmation sheet is the destructive default button */
+/* M14: Remove in the confirmation sheet is the destructive default button */
 :root{--destructive:#FF383C}
 .btn.dest{background:var(--destructive);border-color:var(--destructive);color:#FFFFFF}
 /* M14 (0.11): the Settings window, its sheets and the popover's sheets are drawn on the ground the real window shows,
@@ -314,14 +314,14 @@ body{margin:0;padding:24px;background:#e9e9ee}
     </div>
   </section>
 <section class="scene">
-    <div class="cap">Delete… from the Dismissed list: confirmation sheet, two or more cards (left) and one card (right)</div>
-    <div class="desc" style="width: 864px">⌘⌫ and <b>Delete…</b> in the Dismissed list&rsquo;s right-click menu always show this sheet, in the popover or window like the × confirmation (see Main, <b>Delete… from the Dismissed list</b>). <b>Confirm before dismissing</b> and <b>Don&rsquo;t ask again</b> play no part, so there is no checkbox. The title carries the number of cards when pressed, or the one card&rsquo;s owner/repo #number; the text does not name days, since each card has its own days left. <b>Delete</b> is the default (⏎) and drawn as a destructive button; <b>Cancel</b> (Esc) deletes nothing, and so does closing the popover. Title, text and targets stay as pressed while the sheet shows.</div>
+    <div class="cap">Remove from Dismissed…: confirmation sheet, two or more cards (left) and one card (right)</div>
+    <div class="desc" style="width: 864px">⌘⌫ and <b>Remove from Dismissed…</b> in the Dismissed list&rsquo;s right-click menu always show this sheet, in the popover or window like the × confirmation (see Main, <b>Remove from Dismissed… (confirmation)</b>). <b>Confirm before dismissing</b> and <b>Don&rsquo;t ask again</b> play no part, so there is no checkbox. The title carries the number of cards when pressed, or the one card&rsquo;s owner/repo #number; the text does not name days, since each card has its own days left. <b>Remove</b> is the default (⏎) and drawn as a destructive button; <b>Cancel</b> (Esc) removes nothing, and so does closing the popover. Title, text and targets stay as pressed while the sheet shows.</div>
     <div class="row" style="gap: 24px; align-items: flex-start">
       <div class="sheet" style="width: 420px">
-<div style="font-weight: 600; font-size: 13px">Delete 3 pull requests from Dismissed?</div><div style="font-size: 12px; color: var(--secondary)">They leave the Dismissed list now, without waiting for the days left. Open pull requests still come back on a mention, reply, review request, assignment or reopen.</div><div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1"></span><button class="btn">Cancel</button><button class="btn dest">Delete</button></div>
+<div style="font-weight: 600; font-size: 13px">Remove 3 pull requests from Dismissed?</div><div style="font-size: 12px; color: var(--secondary)">They are removed now, without waiting for the days left. They still come back on a mention, reply, review request, assignment or reopen.</div><div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1"></span><button class="btn">Cancel</button><button class="btn dest">Remove</button></div>
       </div>
       <div class="sheet" style="width: 420px">
-<div style="font-weight: 600; font-size: 13px">Delete example-org/api #407 from Dismissed?</div><div style="font-size: 12px; color: var(--secondary)">It leaves the Dismissed list now, without waiting for the days left. If it is open, it still comes back on a mention, reply, review request, assignment or reopen.</div><div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1"></span><button class="btn">Cancel</button><button class="btn dest">Delete</button></div>
+<div style="font-weight: 600; font-size: 13px">Remove example-org/api #407 from Dismissed?</div><div style="font-size: 12px; color: var(--secondary)">It is removed now, without waiting for the days left. It still comes back on a mention, reply, review request, assignment or reopen.</div><div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1"></span><button class="btn">Cancel</button><button class="btn dest">Remove</button></div>
       </div>
     </div>
   </section>
