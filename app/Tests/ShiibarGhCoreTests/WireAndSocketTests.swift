@@ -331,7 +331,51 @@ final class SocketClientTests: XCTestCase {
         XCTAssertEqual(received.count, 200)
         guard case .accountChanged(let changed) = events.last else { return XCTFail("\(events)") }
         XCTAssertEqual(changed.color, .known(.blue))
-        XCTAssertTrue(fake.requests.contains(#"{"cmd":"subscribe","client":"app"}"#))
+        XCTAssertTrue(
+            fake.requests.contains { $0.hasPrefix(#"{"client":"app","cmd":"subscribe","launched_at":"#) },
+            "\(fake.requests)"
+        )
+        supervisor.shutdown(timeout: 1) {}
+    }
+
+    /// DESIGN.md, "Notification decisions": every subscribe names the
+    /// launch and the rows this launch already showed; a notification whose
+    /// rows were all shown is not passed on again.
+    func testTheSubscriptionNamesTheLaunchAndShowsEachRowOnce() {
+        fake.respond = { _ in ok(["version": "0.1.0", "started_at": 1]) }
+        let supervisor = DaemonSupervisor(
+            socketPath: fake.path, appVersion: "0.1.0", launcher: nil, callbackQueue: .main,
+            backoff: { _ in 0.05 }, launchedAt: 1_800_000_000
+        )
+        var notified: [[String]] = []
+        var states: [Bool] = []
+        supervisor.onEvent = { event in
+            if case .notify(let notification) = event { notified.append(notification.rows) }
+        }
+        supervisor.onConnectionChange = { states.append($0) }
+        supervisor.start()
+        eventually { states == [true] }
+        let subscribes = { self.fake.requests.filter { $0.contains(#""cmd":"subscribe""#) } }
+        XCTAssertEqual(
+            subscribes(), [#"{"client":"app","cmd":"subscribe","launched_at":1800000000,"shown":[]}"#]
+        )
+        func notify(_ id: String, _ rows: [String]) -> String {
+            let list = rows.map { "\"\($0)\"" }.joined(separator: ",")
+            return #"{"event":"notify","notification":{"id":"\#(id)","type":"single","account":"1001","owner":"o2","rows":[\#(list)],"pr":"org/app#1","url":"u","title":"me · Mentioned","subtitle":null,"body":null}}"#
+        }
+        fake.push(notify("n-1", ["1001:E_1"]))
+        eventually { notified.count == 1 }
+        fake.dropSubscribers()
+        eventually { states == [true, false, true] }
+        XCTAssertEqual(
+            subscribes().last,
+            #"{"client":"app","cmd":"subscribe","launched_at":1800000000,"shown":["1001:E_1"]}"#
+        )
+        // The same row again, then a summary with one new row.
+        fake.push(notify("n-2", ["1001:E_1"]))
+        fake.push(notify("n-3", ["1001:E_1", "1001:E_2"]))
+        eventually { notified.count == 2 }
+        XCTAssertEqual(notified, [["1001:E_1"], ["1001:E_1", "1001:E_2"]])
         supervisor.shutdown(timeout: 1) {}
     }
 

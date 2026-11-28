@@ -86,9 +86,10 @@ final class RealDaemonTests: XCTestCase {
     @MainActor
     func testTheAppRunsAgainstTheRealDaemon() async throws {
         let launcher = launcher()
+        // Launched at the daemon's fixed clock: the events below come after.
         let supervisor = DaemonSupervisor(
             socketPath: StateDirectory.socket(root: dir), appVersion: "0.1.0", launcher: launcher,
-            callbackQueue: .main, backoff: { _ in 0.1 }
+            callbackQueue: .main, backoff: { _ in 0.1 }, launchedAt: Int(T0)
         )
         supervisors.append(supervisor)
         let (defaults, suite) = testDefaults()
@@ -606,6 +607,51 @@ final class RealDaemonTests: XCTestCase {
             }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
+    }
+
+    /// DESIGN.md, "Notification decisions": an event before the app's
+    /// launch is not notified; one after it is, once, also when the daemon
+    /// dies and the app subscribes again naming what it showed.
+    @MainActor
+    func testNotificationsStartAtTheLaunchAndComeOnceAcrossARestart() async throws {
+        let launcher = launcher()
+        let supervisor = DaemonSupervisor(
+            socketPath: StateDirectory.socket(root: dir), appVersion: "0.1.0", launcher: launcher,
+            callbackQueue: .main, backoff: { _ in 0.1 }, launchedAt: Int(T0) + 100
+        )
+        supervisors.append(supervisor)
+        let api = SocketDaemonAPI(socketPath: StateDirectory.socket(root: dir))
+        var snapshots = 0
+        var notified: [[String]] = []
+        supervisor.onEvent = { event in
+            if case .snapshot = event { snapshots += 1 }
+            if case .notify(let notification) = event { notified.append(notification.rows) }
+        }
+        supervisor.start()
+        try await wait { snapshots == 1 }
+        // The owner's watch starts at T0, before both events.
+        try await dev(api, ["cmd": "dev_clock_set", "now": T0, "tz": "UTC"])
+        try await dev(api, ["cmd": "dev_account_add", "id": "1000001", "login": "me", "token": "t1"])
+        try await dev(api, ["cmd": "dev_owner_add", "account": "me", "owner": "example-org", "kind": "org", "github_id": 100])
+        try await dev(api, ["cmd": "dev_ingest", "account": "me", "ingest": [
+            "prs": [pr("PR_1", number: 1)],
+            "events": [
+                event("E_OLD", pr: "PR_1", kind: "mentioned", at: T0 + 10),
+                event("E_NEW", pr: "PR_1", kind: "mentioned", at: T0 + 150),
+            ],
+            "succeeded_owners": ["example-org"],
+        ]])
+        try await wait { !notified.isEmpty }
+        XCTAssertEqual(notified, [["1000001:E_NEW"]])
+
+        launcher.kill()
+        try await wait { snapshots == 2 }
+        try await dev(api, ["cmd": "dev_ingest", "account": "me", "ingest": [
+            "events": [event("E_LATER", pr: "PR_1", kind: "mentioned", at: T0 + 300)],
+            "succeeded_owners": ["example-org"],
+        ]])
+        try await wait { notified.count == 2 }
+        XCTAssertEqual(notified, [["1000001:E_NEW"], ["1000001:E_LATER"]])
     }
 
     func testADaemonThatDiesIsStartedAgain() async throws {
