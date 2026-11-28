@@ -133,12 +133,6 @@ public enum BoardIcons {
     /// "Constants", "Group button glyph"): three lines, the lower two
     /// indented.
     public static let grouping = BoardIcon([.path("M2.5 4h11M5.5 8h8M5.5 12h8")], lineWidth: 1.7, roundCaps: true)
-    /// The tabs of the Grouping window (Main.html `.gwin .stab`): Group,
-    /// the Group button's lines; Order, two arrows up and down.
-    public static let groupingTab = BoardIcon([.path("M2.5 4h11M5.5 8h8M5.5 12h8")], lineWidth: 1.3, roundCaps: true)
-    public static let orderTab = BoardIcon(
-        [.path("M5 13V3M2.5 5.5L5 3l2.5 2.5M11 3v10M8.5 10.5L11 13l2.5-2.5")], lineWidth: 1.3, roundCaps: true, roundJoins: true
-    )
 
     // The Filter row (Main.html `.frow.fx`): 16 by 16 strokes of 1.4. The
     // board's quarter and half circles are drawn as cubic curves (the

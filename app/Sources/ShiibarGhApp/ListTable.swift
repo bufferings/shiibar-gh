@@ -128,7 +128,7 @@ final class FrameAnchor: NSView {
 }
 
 struct SurfaceAnchor: NSViewRepresentable {
-    enum Part { case list, header, hints, bands }
+    enum Part { case list, header, hints, bands, notice }
     var content: ListContent
     var part: Part
 
@@ -141,6 +141,7 @@ struct SurfaceAnchor: NSViewRepresentable {
         case .header: content.headerAnchor = anchor
         case .hints: content.hintsAnchor = anchor
         case .bands: content.bandsAnchor = anchor
+        case .notice: content.noticeAnchor = anchor
         }
         return anchor
     }
@@ -156,7 +157,7 @@ struct SurfaceAnchor: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FrameAnchor, context: Context) -> CGSize? {
         switch part {
         case .list: return CGSize(width: proposal.width ?? 300, height: proposal.height ?? 300)
-        case .header, .hints, .bands: return CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+        case .header, .hints, .bands, .notice: return CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
         }
     }
 }
@@ -257,7 +258,11 @@ final class SurfaceRoot: NSView {
         guard let onMinimumHeight, let k = content.environment?.1, !content.list.showingDismissed,
               let listTop = content.listAnchor?.frameInRoot?.minY, let hints = content.hintsAnchor?.frameInRoot else { return }
         let bands = content.bandsAnchor.flatMap { $0.rootView === self ? $0.frameInRoot?.height : nil } ?? 0
-        let minimum = SurfaceHeight.minimum(above: listTop - bands, below: hints.height, k: k)
+        // The line of hidden unread pull requests is left out as the bands
+        // are; the list keeps the room of a selected card's ring over its
+        // first line, which is part of the room under the Filter row.
+        let notice = content.noticeAnchor.flatMap { $0.rootView === self ? $0.frameInRoot?.height : nil } ?? 0
+        let minimum = SurfaceHeight.minimum(above: listTop - bands - notice + CardRing.room, below: hints.height, k: k)
         // The same least height again only while the surface is lower
         // than it (its frame was set below it in code): `onMinimumHeight`
         // raises it.
@@ -271,14 +276,6 @@ final class SurfaceRoot: NSView {
     var frames: (list: CGRect?, anchor: CGRect?, header: CGRect?, hints: CGRect?) {
         (container.isHidden ? nil : container.frame, content.listAnchor?.frameInRoot, content.headerAnchor?.frameInRoot,
          content.hintsAnchor?.frameInRoot)
-    }
-
-    /// The bottom of the Filter row on the screen (the room under it is
-    /// above the list's top): the Grouping window's top goes there.
-    var filterRowBottomOnScreen: CGFloat? {
-        guard let anchor = content.listAnchor, let window, let k = content.environment?.1 else { return nil }
-        let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        return rect.maxY + FilterRowLayout.bottom * k
     }
 
     /// The cards in view, in this root (the measurement mode's frame
@@ -591,21 +588,8 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
                 }
             }
         }.store(in: &cancellables)
-        // The selection's tint follows the keys: the window turning key or
-        // not, the search field taking or leaving them; the system colors.
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            NotificationCenter.default.publisher(for: name)
-                .sink { [weak self] note in
-                    MainActor.assumeIsolated {
-                        guard let self, (note.object as? NSWindow) === self.table.window else { return }
-                        self.lookMayChange()
-                    }
-                }
-                .store(in: &cancellables)
-        }
-        content.list.$searchFocused.removeDuplicates()
-            .sink { [weak self] _ in DispatchQueue.main.async { self?.lookMayChange() } }
-            .store(in: &cancellables)
+        // The system colors (the selection keeps the label color whether
+        // the list has the keys or not).
         SystemColors.changed.sink { [weak self] in MainActor.assumeIsolated { self?.lookMayChange() } }.store(in: &cancellables)
         content.onDropLine = { [weak self] in self?.placeDropLine() }
         content.table = self
@@ -694,12 +678,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     /// Works out the look again; a change draws every line again.
     private func refreshLook() {
-        let window = table.window
-        let next = ListLook(
-            colors: SystemColors.epoch,
-            selectionActive: ((window?.isKeyWindow ?? false) || (window != nil && window === PerfMode.assumedKeyWindow))
-                && !content.list.searchFocused
-        )
+        let next = ListLook(colors: SystemColors.epoch)
         guard next != look else { return }
         look = next
         redrawAll = true
@@ -1142,8 +1121,8 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private func makeShapeNow(_ entry: ListEntry) -> LineShape {
         let w = shapedWidth > 0 ? shapedWidth : width
         switch entry {
-        case .message(let text):
-            return .height(LineLayout.message(text, width: w, k: k))
+        case .message(let text, let reset):
+            return .height(LineLayout.message(text, reset: reset, width: w, k: k))
         case .heading(let heading):
             let (frame, height) = LineLayout.heading(heading, width: w, k: k)
             return .frame(frame, height: height)
@@ -1159,6 +1138,8 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             return .dismissed(LineLayout.dismissed(card, width: w, k: k, now: now))
         case .end:
             return .height(8)
+        case .top:
+            return .height(CardRing.room)
         }
     }
 
@@ -1177,7 +1158,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         case .empty: return .empty
         case .fold: return .fold
         case .dismissed: return .dismissed
-        case .end: return .end
+        case .end, .top: return .end
         }
     }
 
@@ -1206,10 +1187,13 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         let env = environment
         let width = shapedWidth > 0 ? shapedWidth : self.width
         switch (entry, shape(entry)) {
-        case (.message(let text), _):
+        case (.message(let text, let reset), _):
             cell.contentFrame = CGRect(x: 0, y: 0, width: width, height: heights[row])
-            (cell.content as? MessageLineView)?.text = text
-            (cell.content as? MessageLineView)?.k = k
+            if let view = cell.content as? MessageLineView {
+                view.text = text
+                view.k = k
+                view.reset = reset ? { [weak list = content.list] in list?.resetFilter() } : nil
+            }
         case (.heading(let heading), .frame(let frame, _)):
             cell.contentFrame = frame
             (cell.content as? HeadingLineView)?.configure(heading, env: env, state: content.state(id))
@@ -1265,6 +1249,8 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+        // A selected card's ring is drawn outside its row (`CardRing`).
+        rowView.clipsToBounds = false
         // The insertion line stays over the lines.
         if !dropLine.isHidden { table.addSubview(dropLine, positioned: .above, relativeTo: nil) }
     }
@@ -1430,7 +1416,10 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         let visible = scrollView.contentView.bounds
         let range = table.rows(in: visible)
         guard range.length > 0, range.location < lines.count else { return nil }
-        return (lines[range.location].id, table.rect(ofRow: range.location).minY - visible.minY)
+        // The room over the first line is not a line to keep in place.
+        var row = range.location
+        if lines[row] == .top, row + 1 < lines.count, range.length > 1 { row += 1 }
+        return (lines[row].id, table.rect(ofRow: row).minY - visible.minY)
     }
 
     /// The measurement mode: where a line is, from the top of the list.
@@ -1471,17 +1460,33 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     func reveal(_ item: SelectionItem) {
         applyIfNeeded()
         guard let row = rowOf[ListEntry.id(of: item)], row < table.numberOfRows else { return }
-        var target = table.rect(ofRow: row)
-        if case .card = lines[row] { target.size.height -= 8 }
+        let rowRect = table.rect(ofRow: row)
         let clip = scrollView.contentView
-        if target.height > clip.bounds.height {
-            if let rect = context.drag.rect(of: item, in: table) {
-                target = rect
-            } else if case .card(let geometry) = shape(lines[row]) {
-                target = itemRect(item, in: geometry, row: target)
-            }
+        let isCard: Bool
+        switch lines[row] {
+        case .card, .dismissed: isCard = true
+        default: isCard = false
+        }
+        let target = Self.revealTarget(row: rowRect, isCard: isCard, visibleHeight: clip.bounds.height) {
+            if let rect = context.drag.rect(of: item, in: table) { return rect }
+            if case .card(let geometry) = shape(lines[row]) { return itemRect(item, in: geometry, row: rowRect) }
+            return nil
         }
         scroll(toShow: target)
+    }
+
+    /// What revealing a line shows: a card's own height (not the 8 points
+    /// under it) and the room of its selection ring round it (`CardRing`);
+    /// when that is taller than the list, the item alone (`item`, worked
+    /// out from the plain row rectangle), without the ring's room.
+    static func revealTarget(row: CGRect, isCard: Bool, visibleHeight: CGFloat, item: () -> CGRect?) -> CGRect {
+        var target = row
+        if isCard {
+            target.size.height -= 8
+            target = target.insetBy(dx: 0, dy: -CardRing.room)
+        }
+        if target.height > visibleHeight, let rect = item() { return rect }
+        return target
     }
 
     /// Where `item` is in a card line at `row` (table coordinates).

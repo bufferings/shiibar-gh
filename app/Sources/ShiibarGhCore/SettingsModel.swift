@@ -80,7 +80,17 @@ public final class SettingsModel: ObservableObject {
     @Published public private(set) var mutes: [String: Mutes] = [:]
     /// A sheet to show by itself, taken by the Accounts tab.
     @Published public var requestedSheet: SettingsSheetRequest?
+    /// Group order to scroll into view, taken by the Accounts tab
+    /// (`Group Order…` of the Group menu); bumped on every request.
+    @Published public private(set) var groupOrderRequest = 0
+    /// The last request the Accounts tab scrolled to.
+    public var groupOrderScrolled = 0
     public private(set) var isOpen = false
+    /// The value Group order shows, once picked at its left; nil shows the
+    /// current Group by (Owner while it is None). Back to nil on every
+    /// opening of the window, another account and every `Group Order…`
+    /// (DESIGN.md, "Settings › Accounts", "Group order").
+    @Published public private(set) var groupOrderPicked: GroupBy?
     /// Bumped by every change the user makes to an owner's table: a read
     /// started before it is dropped, so it cannot undo the change.
     private var ownerEdits: [String: Int] = [:]
@@ -110,6 +120,7 @@ public final class SettingsModel: ObservableObject {
 
     public func windowOpened() {
         isOpen = true
+        groupOrderPicked = nil
         reload()
     }
 
@@ -132,6 +143,11 @@ public final class SettingsModel: ObservableObject {
             tab = .accounts
             ensureSelection()
             requestedSheet = .addAccount
+        case .groupOrder(let id):
+            tab = .accounts
+            select(.account(id))
+            groupOrderPicked = nil
+            groupOrderRequest += 1
         }
     }
 
@@ -159,6 +175,7 @@ public final class SettingsModel: ObservableObject {
     // MARK: - Selection
 
     public func select(_ selection: AccountsSelection) {
+        if selection.account != self.selection?.account { groupOrderPicked = nil }
         self.selection = selection
         switch selection {
         case .owner(let account, let owner):
@@ -166,6 +183,17 @@ public final class SettingsModel: ObservableObject {
         case .account(let account):
             loadMutes(account)
         }
+    }
+
+    /// The value Group order shows for an account whose Group by is
+    /// `groupBy`.
+    public func groupOrderValue(groupBy: GroupBy) -> GroupBy {
+        groupOrderPicked ?? GroupMenuRules.groupOrderStart(groupBy)
+    }
+
+    /// A value picked at the left of Group order.
+    public func pickGroupOrder(_ value: GroupBy) {
+        groupOrderPicked = value
     }
 
     /// The selection, or the first account when it went away.

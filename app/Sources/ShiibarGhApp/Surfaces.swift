@@ -77,11 +77,6 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     private var menusTracking = 0
     /// Called on ⌘Q while a surface has the focus.
     var onQuit: (() -> Void)?
-    /// The Grouping window over each surface while it shows, by
-    /// `GroupingKey`; and the watch of each surface's `showsGrouping`.
-    private var groupings: [String: GroupingWindowController] = [:]
-    private var groupingWatch: [String: AnyCancellable] = [:]
-    private var groupingMouseMonitor: Any?
 
     /// 460 points at text size 12, in proportion to the text size.
     var popoverWidth: CGFloat { CGFloat(TextSize.width(app.textSize)) }
@@ -154,7 +149,9 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             }
             .store(in: &cancellables)
         // The window's open state follows the key window of the whole app
-        // (`WindowFocus`): Settings and its Grouping window keep it open.
+        // (`WindowFocus`): Settings keeps it open. A menu's window takes the
+        // key while a menu with view items shows (the Group menu,
+        // GroupMenu.swift): that is not a move of the focus.
         NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
             .sink { [weak self] note in
                 MainActor.assumeIsolated {
@@ -164,15 +161,15 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             }
             .store(in: &cancellables)
         // A window of the app resigning with no window taking the key while
-        // the app stays active (a window minimized or closed, Settings or the
-        // Grouping window closed while the window it was opened from is on
-        // another Space): the focus is on no window, so no window counts as
-        // open. Another window taking the key reports itself above.
+        // the app stays active (a window minimized or closed, Settings
+        // closed while the window it was opened from is on another Space):
+        // the focus is on no window, so no window counts as open. Another
+        // window taking the key reports itself above.
         NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)
             .sink { [weak self] _ in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        guard let self, NSApp.keyWindow == nil, !self.activationSwitch.inProgress else { return }
+                        guard let self, NSApp.keyWindow == nil, !self.activationSwitch.inProgress, self.menusTracking == 0 else { return }
                         self.focusMoved(to: NSApp.isActive ? .other : .inactive)
                     }
                 }
@@ -184,19 +181,6 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.menusTracking = max(0, (self?.menusTracking ?? 1) - 1) } }
             .store(in: &cancellables)
-        // The Grouping window is modal to its surface: presses, scrolls and
-        // keys aimed at the surface's content do nothing meanwhile (DESIGN.md,
-        // "All", "Grouping settings"); the window's title bar still moves it.
-        groupingMouseMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .otherMouseDown, .scrollWheel]
-        ) { [weak self] event in
-            guard let self, let window = event.window, let grouping = self.grouping(over: window) else { return event }
-            if let content = window.contentView, !content.frame.contains(content.convert(event.locationInWindow, from: nil)) {
-                return event
-            }
-            if event.type == .leftMouseDown || event.type == .rightMouseDown { grouping.panel.makeKeyAndOrderFront(nil) }
-            return nil
-        }
         // The press on a menu bar icon, before its action runs on release.
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             if let self, let window = event.window, self.isStatusItemWindow(window) { self.iconPressedAt = event.timestamp }
@@ -429,7 +413,6 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         let window = popover.contentViewController?.view.window
         DispatchQueue.main.async { window?.makeFirstResponder(nil) }
         if let account {
-            watchGrouping(account: account, surface: .popover)
             app.surfaceDisplayed(.popover, account: account, true, opening: true)
             app.surfaceOpened(.popover, account: account)
         }
@@ -521,23 +504,14 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         popover.performClose(nil)
     }
 
-    /// DESIGN.md, "Screens" and "UI": a `.transient` popover closes by
-    /// itself when another window of the app becomes key or is pressed.
-    /// Settings and the Grouping window over the popover leave it open.
+    /// DESIGN.md, "UI": a `.transient` popover closes by itself when
+    /// another window of the app becomes key or is pressed; not while the
+    /// switch to a regular app is in progress (`ActivationSwitch`). A menu
+    /// with view items (the Group menu) does not ask it to close.
     nonisolated func popoverShouldClose(_ popover: NSPopover) -> Bool {
         MainActor.assumeIsolated {
-            SurfaceRules.allowsPopoverClose(
-                inCode: closingInCode, keyIsSettingsOrGrouping: NSApp.keyWindow.map(isSettingsOrGrouping) ?? false,
-                switching: activationSwitch.inProgress
-            )
+            SurfaceRules.allowsPopoverClose(inCode: closingInCode, switching: activationSwitch.inProgress)
         }
-    }
-
-    /// Settings (or a sheet on it), or the Grouping window over the popover.
-    private func isSettingsOrGrouping(_ window: NSWindow) -> Bool {
-        if let isSettings, isSettings(window) || window.sheetParent.map(isSettings) == true { return true }
-        guard let account = popoverAccount, let grouping = groupings[Self.groupingKey(account, .popover)]?.panel else { return false }
-        return window === grouping || window.sheetParent === grouping
     }
 
     // MARK: - Switching to a regular app
@@ -642,73 +616,11 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
 
     func windowFacts(_ account: String) -> WindowFacts? {
         guard let panel = panels[account] else { return nil }
-        // The Grouping window counts as a sheet (DESIGN.md, "Surface form").
-        let grouping = groupings[Self.groupingKey(account, .window)]?.panel
         return WindowFacts(
             appActive: NSApp.isActive, becameActiveAt: becameActiveAt, key: panel.isKeyWindow, becameKeyAt: becameKeyAt[account],
-            sheetKey: panel.attachedSheet?.isKeyWindow == true || grouping?.isKeyWindow == true, miniaturized: panel.isMiniaturized,
-            onActiveSpace: panel.isOnActiveSpace, attachedSheet: panel.attachedSheet != nil || grouping != nil
+            sheetKey: panel.attachedSheet?.isKeyWindow == true, miniaturized: panel.isMiniaturized,
+            onActiveSpace: panel.isOnActiveSpace, attachedSheet: panel.attachedSheet != nil
         )
-    }
-
-    // MARK: - Grouping window
-
-    static func groupingKey(_ account: String, _ surface: Surface) -> String {
-        account + "|" + surface.rawValue
-    }
-
-    /// The Grouping window over this surface window, if one shows.
-    private func grouping(over window: NSWindow) -> GroupingWindowController? {
-        if popover.isShown, let account = popoverAccount, window === popover.contentViewController?.view.window {
-            return groupings[Self.groupingKey(account, .popover)]
-        }
-        if let account = window.identifier?.rawValue, panels[account] === window {
-            return groupings[Self.groupingKey(account, .window)]
-        }
-        return nil
-    }
-
-    /// Follows the surface's `showsGrouping`: the Grouping window opens
-    /// over the surface and closes when it goes off (`Done`, Esc, its close
-    /// button, ⌘W, a notification, the surface closing).
-    private func watchGrouping(account: String, surface: Surface) {
-        let key = Self.groupingKey(account, surface)
-        guard groupingWatch[key] == nil else { return }
-        let list = app.viewModel(account).list(surface)
-        groupingWatch[key] = list.$showsGrouping.removeDuplicates().dropFirst().sink { [weak self] shows in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.grouping(shows && list.showsGrouping, account: account, surface: surface) }
-            }
-        }
-    }
-
-    private func grouping(_ shows: Bool, account: String, surface: Surface) {
-        let key = Self.groupingKey(account, surface)
-        if !shows {
-            guard let controller = groupings.removeValue(forKey: key) else { return }
-            let window = controller.surface
-            controller.close()
-            // Keyboard input goes back to the surface's list (DESIGN.md,
-            // "Grouping settings").
-            if SurfaceRules.groupingCloseReturnsKey(byUser: controller.closedByUser, surfaceVisible: window?.isVisible == true) {
-                window?.makeKey()
-            }
-            return
-        }
-        guard groupings[key] == nil else { return }
-        let window: NSWindow?
-        switch surface {
-        case .popover: window = popoverAccount == account && popover.isShown ? popover.contentViewController?.view.window : nil
-        case .window: window = panels[account]
-        }
-        let list = app.viewModel(account).list(surface)
-        guard let window else {
-            list.closeGrouping()
-            return
-        }
-        let controller = GroupingWindowController(list: list, over: window, appearance: surfaceAppearance)
-        groupings[key] = controller
-        controller.show(filterRowBottom: (window.contentViewController as? SurfaceViewController)?.root.filterRowBottomOnScreen)
     }
 
     func presentPopover(_ account: String) -> Bool {
@@ -788,7 +700,6 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             // `$keepOnTop` sends before the value changes: read it after.
             DispatchQueue.main.async { self?.onPinsChanged?(nil) }
         }
-        watchGrouping(account: account, surface: .window)
         // The window becomes key at once below, and `surfaceOpened` reads
         // the lists after `popover_opened`.
         app.surfaceDisplayed(.window, account: account, true, opening: true)
@@ -872,9 +783,9 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// Where the key window is, for `WindowFocus`.
     private func focusKey(_ window: NSWindow) -> WindowFocus.Key {
         if let account = window.identifier?.rawValue, panels[account] === window { return .window(account) }
-        for account in panels.keys where groupings[Self.groupingKey(account, .window)]?.panel === window {
-            return .window(account)
-        }
+        // A menu's window (NSWindow.Level.popUpMenu, the level a menu shows
+        // at): the menu, not a move of the focus.
+        if window.level.rawValue >= NSWindow.Level.popUpMenu.rawValue { return .menu }
         if let isSettings, isSettings(window) || window.sheetParent.map(isSettings) == true { return .settings }
         return .other
     }
@@ -957,12 +868,6 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         let press = KeyPress(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers)
         let model = account.map { app.viewModel($0).list(surface) }
         let decided = Self.decide(press, model: model, typing: Self.isTyping(key?.firstResponder))
-        // The Grouping window shows over the surface: the surface takes no
-        // key but ⌘Q; the window takes the keyboard back.
-        if let account, model?.showsGrouping == true, decided != .quit {
-            groupings[Self.groupingKey(account, surface)]?.panel.makeKeyAndOrderFront(nil)
-            return true
-        }
         switch decided {
         case .quit:
             onQuit?()
@@ -996,7 +901,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         return KeyRules.decide(
             press, inSearch: inSearch, hasSearchText: !(model?.search.isEmpty ?? true), inDismissed: model?.showingDismissed ?? false,
             hasSelection: model.map { $0.selection != nil || !$0.selectedCards.isEmpty } ?? false,
-            sheet: model?.showsGrouping ?? false, confirming: model?.confirming ?? false
+            confirming: model?.confirming ?? false
         )
     }
 

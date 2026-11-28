@@ -163,22 +163,28 @@ public struct HoverButtonStyle: ButtonStyle {
     /// The hover fill's corner radius: the same at every text size.
     public static let radius: CGFloat = 6
     @State private var hovering = false
-    /// The fill while the pointer is away (the pin's tint while on).
-    public var idle: Color
+    /// On (the pin): the on ground whether the pointer is on it or not
+    /// (DESIGN.md, "Colors", "On and selected buttons").
+    public var on: Bool
     /// False while the button takes no press (Refresh running): no fill
     /// under the pointer.
     public var active: Bool
 
-    public init(idle: Color = .clear, active: Bool = true) {
-        self.idle = idle
+    public init(on: Bool = false, active: Bool = true) {
+        self.on = on
         self.active = active
     }
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundColor(Palette.secondary.color)
-            .background(RoundedRectangle(cornerRadius: Self.radius).fill(active && (hovering || configuration.isPressed) ? Palette.fill.color : idle))
+            .background(RoundedRectangle(cornerRadius: Self.radius).fill(ground(pressed: configuration.isPressed)))
             .onHover { hovering = $0 }
+    }
+
+    private func ground(pressed: Bool) -> Color {
+        if on { return Palette.onFill.color }
+        return active && (hovering || pressed) ? Palette.fill.color : .clear
     }
 }
 

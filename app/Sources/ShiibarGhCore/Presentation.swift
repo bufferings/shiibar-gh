@@ -875,6 +875,10 @@ public enum EmptyState {
 // MARK: - Dismissed
 
 public enum DismissedText {
+    /// The tooltip and the name of a Dismissed card's × (DESIGN.md,
+    /// "Dismissed list").
+    public static let removeOne = "Remove from Dismissed"
+
     /// `6 days left`: whole days to the end, rounded up; `1 day left`;
     /// `0 days left` once the end has passed while the popover holds the
     /// card (DESIGN.md, "Dismissed list").

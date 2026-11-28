@@ -1,9 +1,9 @@
 // The cards' open and closed state, ← and →, the Dismissed list's Restore
-// and Remove from Dismissed of several cards, Mark all as read, the Grouping window's
-// rules and Group by's one-time change to None (DESIGN.md, "Card",
+// and Remove from Dismissed of several cards, Mark all as read, the Group
+// menu's rules and Group by's one-time change to None (DESIGN.md, "Card",
 // "Opening and closing a card", "Compact", "Keyboard", "Dismissed list",
-// "Remove from Dismissed", "All", "Grouping settings", "Updating from 0.10"), without a
-// screen and against a fake daemon.
+// "Remove from Dismissed", "All", "Group menu", "Updating from 0.10"),
+// without a screen and against a fake daemon.
 
 import Foundation
 @testable import ShiibarGhCore
@@ -364,6 +364,23 @@ final class CardOpenTests: XCTestCase {
         XCTAssertEqual(several.last??.action, .confirmRemove(cards: ["X3", "X1"]), "in the order shown")
     }
 
+    /// A Dismissed card's ×: the confirmation for that card alone, though
+    /// several are selected, and with Confirm before dismissing off.
+    func testTheDismissedCardsXAsksForThatCardAlone() async {
+        model.stopConfirmingDismiss()
+        let list = await loaded(.review, cards: dismissedCards())
+        list.openDismissedList()
+        list.select(.header(card: "X1"))
+        list.click(card: "X3", extent: .toggle)
+        list.perform(.confirmRemove(cards: ["X1"]))
+        XCTAssertEqual(list.confirmingRemove?.cards, ["X1"])
+        XCTAssertEqual(list.confirmingRemove?.title, "Remove example-org/web #205 from Dismissed?")
+        list.answerConfirmation(false)
+        await settle()
+        XCTAssertTrue(api.calls.filter { $0.hasPrefix("dismissed_remove") }.isEmpty, "Cancel")
+        XCTAssertEqual(DismissedText.removeOne, "Remove from Dismissed")
+    }
+
     /// ⌘⌫: the confirmation, always (Confirm before dismissing off too),
     /// for the cards selected then; its title and text by their count;
     /// `Cancel` removes nothing; `Remove` sends one `dismissed_remove` a
@@ -491,27 +508,38 @@ final class CardOpenTests: XCTestCase {
         XCTAssertEqual(KeyRules.decide(KeyPress(keyCode: KeyPress.returnKey), inSearch: false, hasSearchText: false, confirming: true), .answerDismiss(true))
     }
 
-    // MARK: The Grouping window
+    // MARK: The Group menu
 
-    /// A notification of the account closes the Grouping window first;
-    /// the list takes no key while it shows; closing the surface closes it.
-    func testTheGroupingWindowsRules() async {
-        let list = await loaded(.all)
-        list.openGrouping()
-        XCTAssertTrue(list.showsGrouping)
-        list.press(.down)
-        XCTAssertNil(list.selection, "the list's keys do nothing meanwhile")
-        model.notificationClicked(type: .summary, account: "1000001", url: nil)
-        XCTAssertFalse(list.showsGrouping, "a notification closes it first")
-        list.openGrouping()
-        model.notificationClicked(type: .single, account: "1000001", url: nil, pr: "example-org/api#407")
-        XCTAssertFalse(list.showsGrouping)
-        list.openTab(.all)
-        list.openGrouping()
-        model.surfaceDisplayed(.popover, account: "1000001", true, opening: true)
-        model.surfaceOpened(.popover, account: "1000001")
-        model.surfaceClosed(.popover, account: "1000001")
-        XCTAssertFalse(list.showsGrouping, "the popover closing closes it")
+    /// Every value, ✓ on the current one; Then by's value of Group by
+    /// cannot be chosen; while Group by is None no Then by can, ✓ on None.
+    func testTheGroupMenusRows() {
+        let none = ListOptions()
+        XCTAssertEqual(GroupMenuRules.Section.allCases.map(\.title), ["Group by", "Then by", "Sort by"])
+        XCTAssertEqual(GroupMenuRules.groupBy(none).map(\.title), ["None", "Owner", "Repository", "Status", "Involvement"])
+        XCTAssertEqual(GroupMenuRules.groupBy(none).map(\.checked), [true, false, false, false, false])
+        XCTAssertEqual(GroupMenuRules.thenBy(none).map(\.enabled), [false, false, false, false, false], "all gray under None")
+        XCTAssertEqual(GroupMenuRules.thenBy(none).map(\.checked), [true, false, false, false, false], "✓ on None")
+        let repository = ListOptions(groupBy: .repository, thenBy: .status)
+        XCTAssertEqual(GroupMenuRules.thenBy(repository).map(\.enabled), [true, true, false, true, true], "Repository gray")
+        XCTAssertEqual(GroupMenuRules.thenBy(repository).map(\.checked), [false, false, false, true, false])
+        XCTAssertEqual(GroupMenuRules.sortBy(repository).map(\.title), ["Recent activity", "Recently added"])
+        XCTAssertEqual(GroupMenuRules.sortBy(ListOptions(sort: .recentlyAdded)).map(\.checked), [false, true])
+        XCTAssertEqual(GroupMenuRules.groupOrderTitle, "Group Order\u{2026}")
+        XCTAssertEqual(GroupMenuRules.groupOrderStart(.none), .owner, "None shows Owner first")
+        XCTAssertEqual(GroupMenuRules.groupOrderStart(.status), .status)
+        XCTAssertEqual(GroupMenuRules.ordered, [.owner, .repository, .status, .involvement])
+    }
+
+    /// A choice: Group by equal to Then by sets Then by to None; a value
+    /// that cannot be chosen changes nothing.
+    func testTheGroupMenusChoices() {
+        let options = ListOptions(groupBy: .repository, thenBy: .status)
+        XCTAssertEqual(GroupMenuRules.choose(.groupBy, 3, in: options), ListOptions(groupBy: .status, thenBy: .none))
+        XCTAssertEqual(GroupMenuRules.choose(.thenBy, 2, in: options), options, "Repository cannot be chosen")
+        XCTAssertEqual(GroupMenuRules.choose(.thenBy, 4, in: options), ListOptions(groupBy: .repository, thenBy: .involvement))
+        XCTAssertEqual(GroupMenuRules.choose(.thenBy, 1, in: ListOptions()), ListOptions(), "nothing under None")
+        XCTAssertEqual(GroupMenuRules.choose(.sortBy, 1, in: options).sort, .recentlyAdded)
+        XCTAssertEqual(GroupMenuRules.choose(.groupBy, 0, in: options), ListOptions(sort: options.sort), "None clears Then by")
     }
 
     /// A summary notification, like an individual one, ends a confirmation

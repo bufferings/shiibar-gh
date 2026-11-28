@@ -103,11 +103,6 @@ enum PerfMode {
         ProcessInfo.processInfo.environment["SHIIBAR_GH_PERF_DAEMON"].map { URL(fileURLWithPath: $0) }
     }
 
-    /// A window the snapshots draw as if it were key: a hidden window of an
-    /// app that is not active never is, and the selection's label-colored
-    /// lines show only in a key window (ListTable.swift, `ListLook`).
-    @MainActor static weak var assumedKeyWindow: NSWindow?
-
     /// The name of the measurement mode's scratch defaults. The values are
     /// kept in memory only (`ScratchDefaults`): nothing is written to the
     /// user's Preferences.
@@ -804,11 +799,6 @@ final class PerfRunner: NSObject {
         QuickTip.schedule("Copy link", owner: QuickTip.Owner(), appearance: nil)
         await map("tooltip pending")
         QuickTip.cancel()
-        // The Grouping window shown and closed.
-        list.openGrouping()
-        await pause(0.3)
-        list.closeGrouping()
-        await map("after the Grouping window")
         // Keep on top off and on (the window's level).
         list.data.toggleKeepOnTop()
         await map("Keep on top off")
@@ -1309,15 +1299,6 @@ final class PerfRunner: NSObject {
         await run("All Compact: Group by Repository") { data.setGroupBy(.repository) }
         await run("All Compact: sort by added") { data.setSort(.recentlyAdded) }
         await run("All Compact: sort by recent activity") { data.setSort(.recentActivity) }
-        // Sort from the Grouping window (opened by the Group button): the
-        // list behind it changes at once.
-        list.openGrouping()
-        await pause(0.6)
-        await run("All Compact: Grouping window, sort by added") { data.setSort(.recentlyAdded) }
-        await run("All Compact: Grouping window, sort by recent activity") { data.setSort(.recentActivity) }
-        await run("All Compact: Grouping window, Group by Owner") { data.setGroupBy(.owner) }
-        await run("All Compact: Grouping window, Group by Repository") { data.setGroupBy(.repository) }
-        await run("All Compact: Grouping window closed") { list.closeGrouping() }
         await run("All Compact: Filter Muted Hide") { list.setMuteChoice(.hide) }
         await run("All Compact: Filter Muted Show") { list.setMuteChoice(.show) }
         await run("All Compact: search") { list.setSearch("repo-01") }
@@ -1936,7 +1917,6 @@ final class PerfRunner: NSObject {
         let dark = ProcessInfo.processInfo.environment["SHIIBAR_GH_PERF_DARK"] == "1"
         if dark { window.appearance = NSAppearance(named: .darkAqua) }
         let suffix = dark ? "-dark" : ""
-        PerfMode.assumedKeyWindow = window
         SystemColors.bump()
         // The warning band and the failure band of an operation, one under
         // the other on the list's ground, as the surface shows them.
@@ -1986,16 +1966,6 @@ final class PerfRunner: NSObject {
             steps.toggle?(list, other.id)
             await pause(0.5)
             snapshot(window, directory + "/all-selected\(suffix).png")
-            // The same selection while the search field has the keys: the
-            // gray of a selection the list does not drive (DESIGN.md,
-            // "Colors").
-            list.searchFocused = true
-            await pause(0.5)
-            snapshot(window, directory + "/all-selected-inactive\(suffix).png")
-            list.searchFocused = false
-            window.makeFirstResponder(nil)
-            await pause(0.3)
-            log("selection look: key window \(window.isKeyWindow), drawn as key \(PerfMode.assumedKeyWindow === window)")
             list.clearSelection()
         }
         if let scroll = listScrollView(in: window) {
@@ -2022,8 +1992,8 @@ final class PerfRunner: NSObject {
             let menu = list.rightClick(.header(card: card.id)).compactMap { $0?.title }
             log("menu of muted \(card.pr): \(menu.joined(separator: " | "))")
         }
-        // The Filter row: settings changed with ↺ and the unread marks in
-        // All, then in Review; Compact on.
+        // The Filter row: settings changed with ↺ and the line of hidden
+        // unread pull requests in All, then in Review; Compact on.
         let saved = list.filter
         list.setMuteChoice(.hide)
         list.toggleStatus(.merged)

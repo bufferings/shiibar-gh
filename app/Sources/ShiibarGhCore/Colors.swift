@@ -9,8 +9,8 @@
 // text" and `separatorColor` as "used for separators between sections of
 // content" (checked in the macOS SDK headers, 2026-11-17). Only Settings
 // uses the user's accent color (`controlAccentColor`); the list surfaces,
-// the Grouping window and the list's confirmation sheets draw controls and
-// selection in the label color, and the unread marks are a fixed blue.
+// the Group menu's rows and the list's confirmation sheets draw controls
+// and selection in the label color, and the unread marks are a fixed blue.
 
 import AppKit
 import SwiftUI
@@ -116,12 +116,18 @@ extension Palette {
     })
     /// The band's opacity of system gray on light and on dark.
     public static let bandAlpha: (light: CGFloat, dark: CGFloat) = (0.12, 0.08)
-    /// A hovered icon button, a key chip of the key hints, and the ground
-    /// of a button that is on or selected (DESIGN.md, "Colors": the
-    /// selected display mode, the open Dismissed button, the pin on, the
-    /// Filter row's toggles on and the chosen part of the Muted segment),
-    /// whose glyph is then the label color.
+    /// A hovered icon button and a key chip of the key hints: system gray
+    /// at 0.16.
     public static let fill = Tone(NSColor(name: nil) { _ in NSColor.systemGray.withAlphaComponent(0.16) })
+    /// The ground of an app-drawn button that is on or selected (DESIGN.md,
+    /// "Colors", "On and selected buttons": the selected display mode, the
+    /// open Dismissed button, the pin on, the Filter row's toggles on, the
+    /// chosen part of the Muted segment, the Group button while its menu is
+    /// open), whose glyph is then the label color: system gray at 0.32,
+    /// twice the hover's, so on stays apart from a hovered button that is
+    /// off.
+    public static let onFill = Tone(NSColor(name: nil) { _ in NSColor.systemGray.withAlphaComponent(onFillAlpha) })
+    public static let onFillAlpha: CGFloat = 0.32
     /// The hover over a Filter row control (Main.html `.fx .fi.hov`): a
     /// light shade over its look, black at 0.05 on light, white at 0.06 on
     /// dark.
@@ -132,8 +138,9 @@ extension Palette {
     // MARK: Unread
 
     /// The unread marks (DESIGN.md, "Colors"): the dots of rows, cards,
-    /// "+ N more PRs" and a card's "+ N more", the Filter row's unread
-    /// marks and the menu bar icon's dot. systemBlue, not the user's accent
+    /// "+ N more PRs" and a card's "+ N more", the dot of the line of
+    /// hidden unread pull requests under the Filter row and the menu bar
+    /// icon's dot. systemBlue, not the user's accent
     /// color, so an unread dot keeps one meaning and never takes the green,
     /// red or orange of a state.
     public static let unread = Tone(.systemBlue)
@@ -154,8 +161,7 @@ extension Palette {
     // MARK: Selection and controls
 
     /// A control's mark that is on or chosen, drawn by the app on the list
-    /// surfaces, in the Grouping window and on the list's confirmation
-    /// sheets (the default button's fill, the checked `Don't ask again`,
+    /// surfaces and on the list's confirmation sheets (the default button's fill, the checked `Don't ask again`,
     /// the tint of standard controls): the label color (DESIGN.md,
     /// "Colors"). Settings uses `accent` instead.
     public static let control = Tone(.labelColor)
@@ -174,14 +180,10 @@ extension Palette {
         }
     }
 
-    /// The outline of a selected card and the left line of a selected row,
-    /// heading or `+ N more PRs` while the list has the keys (DESIGN.md,
-    /// "Colors", "Selection"): the label color.
+    /// The ring round a selected card and the left line of a selected
+    /// heading or `+ N more PRs` (DESIGN.md, "Colors", "Selection"): the
+    /// label color, whether the list has the keys or not.
     public static let selectionLine = Tone(.labelColor)
-    /// The same while the list does not have the keys (the search field has
-    /// them, or the window is not key): the label color at 0.35, a gray.
-    public static let selectionLineInactive = Tone(labelTint(selectionLineInactiveAlpha))
-    public static let selectionLineInactiveAlpha: CGFloat = 0.35
     /// The veil over a selected card's heading (whole card in the Dismissed
     /// list): the label color at 0.06.
     public static let cardSelection = Tone(labelTint(cardSelectionAlpha))
@@ -190,9 +192,12 @@ extension Palette {
     /// drop target: the label color at 0.10.
     public static let rowSelection = Tone(labelTint(rowSelectionAlpha))
     public static let rowSelectionAlpha: CGFloat = 0.10
-    /// The outline of a selected card, in points.
-    public static let cardOutlineWidth: CGFloat = 1.5
-    /// The left line of a selected row, in points.
+    /// The ring round a selected card, outside it as a focus ring: a gap
+    /// of the list's ground, then the ring, in points. The card keeps its
+    /// own border and state stripe.
+    public static let cardRingGap: CGFloat = 1.5
+    public static let cardRingWidth: CGFloat = 1.5
+    /// The left line of a selected heading or `+ N more PRs`, in points.
     public static let rowLineWidth: CGFloat = 2.5
 
     /// A destructive default button (`Remove` of the Remove confirmation;

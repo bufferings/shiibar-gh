@@ -92,7 +92,7 @@ public final class SurfaceDirector {
         guard let host else { return }
         let facts = host.windowFacts(account)
         let list = app.viewModel(account).list(.window)
-        let sheet = facts != nil && (list.showsGrouping || list.confirmingDismiss != nil || facts?.attachedSheet == true)
+        let sheet = facts != nil && (list.confirming || facts?.attachedSheet == true)
         let action = SurfaceToggle.decide(
             form: app.store.surfaceForm(account: account), popoverShownForAccount: host.popoverShown && host.popoverAccount == account,
             windowOpen: facts != nil, windowFront: facts?.front(pressedAt: pressedAt) ?? false, sheetShown: sheet, blocked: host.blocked

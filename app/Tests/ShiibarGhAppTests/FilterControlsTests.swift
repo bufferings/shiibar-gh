@@ -24,7 +24,7 @@ final class FilterControlsTests: XCTestCase {
         let checkbox = LabelCheckbox(frame: .zero)
         checkbox.title = "Skip"
         let row = FilterRowView(frame: .zero)
-        row.state = FilterRowState(controls: Self.all, filter: ListFilter(), marks: [], groupBy: .none)
+        row.state = FilterRowState(controls: Self.all, filter: ListFilter(), groupBy: .none)
         return [checkbox, row]
     }
 
@@ -143,22 +143,6 @@ final class FilterControlsTests: XCTestCase {
         }
     }
 
-    /// The unread mark: 6k across, 1k from the top and 2k from the right of
-    /// a toggle, 2k and 3k of a part of the segment.
-    func testTheMarksPlaces() {
-        let k: CGFloat = 1.5
-        let row = FilterRowGeometry(controls: Self.all, width: 600, k: k)
-        let toggle = row.part(.status(.merged))!.frame
-        let mark = row.markFrame(.status(.merged))!
-        XCTAssertEqual(mark.width, 6 * k, accuracy: 0.001)
-        XCTAssertEqual(mark.minY - toggle.minY, 1 * k, accuracy: 0.001)
-        XCTAssertEqual(toggle.maxX - mark.maxX, 2 * k, accuracy: 0.001)
-        let part = row.part(.muted(.hide))!.frame.insetBy(dx: 0, dy: -1)
-        let segmentMark = row.markFrame(.muted(.hide))!
-        XCTAssertEqual(segmentMark.minY - part.minY, 2 * k, accuracy: 0.001)
-        XCTAssertEqual(part.maxX - segmentMark.maxX, 3 * k, accuracy: 0.001)
-    }
-
     /// A press reaches the control under the pointer; the Dismissed list's
     /// row has no Unread only and no Group.
     func testPressesAndTheDismissedRow() {
@@ -174,32 +158,50 @@ final class FilterControlsTests: XCTestCase {
         XCTAssertEqual(dismissed.separators.count, 1, "the separator before the segment only")
     }
 
-    /// Each control is an element named as its tooltip with its state and
-    /// the mark; the roles; pressing one through an assistive app acts.
+    /// Each control is an element named as its tooltip with its state; the
+    /// roles; pressing one through an assistive app acts.
     func testTheAccessibilityElements() {
         let view = FilterRowView(frame: NSRect(x: 0, y: 0, width: 460, height: 26))
         var pressed: [FilterControl] = []
         view.press = { pressed.append($0) }
         view.state = FilterRowState(
-            controls: Self.all, filter: ListFilter(muted: .hide, statuses: [.open, .draft, .merged]), marks: [.status(.closed), .muted(.hide)],
-            groupBy: .repository
+            controls: Self.all, filter: ListFilter(muted: .hide, statuses: [.open, .draft, .merged]), groupBy: .repository,
+            hidden: HiddenUnread(count: 2, hiders: ["Closed", "Muted"])
         )
         let parts = view.accessibilityParts
         XCTAssertEqual(parts.map(\.control), Self.all)
-        XCTAssertEqual(parts[3].accessibilityLabel(), "Show closed pull requests, off, unread pull requests hidden")
+        XCTAssertEqual(parts[3].accessibilityLabel(), "Show closed pull requests, off")
         XCTAssertEqual(parts[0].accessibilityLabel(), "Show open pull requests, on")
-        XCTAssertEqual(parts[4].accessibilityLabel(), "Hide muted pull requests, selected, unread pull requests hidden")
+        XCTAssertEqual(parts[4].accessibilityLabel(), "Hide muted pull requests, selected")
         XCTAssertEqual(parts[5].accessibilityLabel(), "Show muted pull requests")
         XCTAssertEqual(parts[7].accessibilityLabel(), "Unread only, off")
         XCTAssertEqual(parts[8].accessibilityLabel(), "Reset filters")
         XCTAssertEqual(parts[9].accessibilityLabel(), "Group by: Repository")
         XCTAssertEqual(parts[0].accessibilityRole(), .checkBox)
         XCTAssertEqual(parts[4].accessibilityRole(), .radioButton)
-        XCTAssertEqual(parts[9].accessibilityRole(), .button)
-        XCTAssertEqual(view.toolTip(.status(.closed)), "Show closed pull requests\nUnread pull requests are hidden by the filter")
+        XCTAssertEqual(parts[8].accessibilityRole(), .button)
+        XCTAssertEqual(parts[9].accessibilityRole(), .menuButton, "Group opens a menu")
+        XCTAssertEqual(view.toolTip(.status(.closed)), "Show closed pull requests", "no unread line in a tooltip")
         XCTAssertEqual(view.toolTip(.status(.open)), "Show open pull requests")
         XCTAssertTrue(parts[9].accessibilityPerformPress())
         XCTAssertEqual(pressed, [.group])
+    }
+
+    /// The glyphs' colors (DESIGN.md, "Colors", "On and selected buttons"):
+    /// on, the label color; an off toggle or part, tertiary; ↺ and Group
+    /// (buttons), secondary; Group on while its menu shows.
+    func testTheGlyphColors() {
+        XCTAssertEqual(FilterRowView.ink(.status(.open), on: true), Palette.text.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.status(.open), on: false), Palette.tertiary.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.muted(.show), on: false), Palette.tertiary.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.unreadOnly, on: false), Palette.tertiary.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.reset, on: false), Palette.secondary.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.group, on: false), Palette.secondary.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.group, on: true), Palette.text.nsColor)
+        let view = FilterRowView(frame: NSRect(x: 0, y: 0, width: 460, height: 26))
+        view.state = FilterRowState(controls: Self.all, filter: ListFilter(), groupBy: .none)
+        XCTAssertFalse(view.isOn(.group), "the Group button is off while its menu is closed")
+        XCTAssertTrue(view.isOn(.status(.open)))
     }
 
     /// The glyphs of the board (Main.html `.frow.fx`), one per control.

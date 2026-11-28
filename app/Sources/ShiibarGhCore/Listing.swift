@@ -8,8 +8,8 @@ import Foundation
 
 // MARK: - Options
 
-/// The values of Group by and Then by, in the order the Grouping window
-/// lists them: None first (DESIGN.md, "All", "Grouping settings").
+/// The values of Group by and Then by, in the order the Group menu lists
+/// them: None first (DESIGN.md, "All", "Group menu").
 public enum GroupBy: String, Equatable, Codable, CaseIterable {
     case none, owner, repository, status, involvement
 
@@ -72,8 +72,8 @@ public struct ListOptions: Equatable, Codable {
     }
 
     /// Group by's own value, or any value while Group by is None, sets Then
-    /// by to None; the Grouping window shows those values grayed and does
-    /// not offer them (DESIGN.md, "Grouping settings").
+    /// by to None; the Group menu shows those values grayed and does not
+    /// offer them (DESIGN.md, "Group menu").
     public mutating func setThenBy(_ value: GroupBy) {
         guard groupBy != .none, value != groupBy else {
             thenBy = .none
@@ -610,10 +610,10 @@ public enum Listing {
         Self.cards(cards, tab: tab).filter(\.hasBlueUnread).count
     }
 
-    /// The controls of the tab's Filter row with the unread mark
-    /// (`FilterControl.marks`).
-    public static func filterMarks(_ cards: [Card], tab: ListTab, filter: ListFilter) -> Set<FilterControl> {
-        FilterControl.marks(Self.cards(cards, tab: tab), filter: filter)
+    /// The unread pull requests of the tab the Filter hides, for the line
+    /// under the Filter row (`HiddenUnread`).
+    public static func hiddenUnread(_ cards: [Card], tab: ListTab, filter: ListFilter) -> HiddenUnread {
+        HiddenUnread.of(Self.cards(cards, tab: tab), filter: filter)
     }
 
     /// The status of a PR: Group by Status and the Filter's statuses.

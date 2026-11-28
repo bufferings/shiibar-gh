@@ -90,11 +90,17 @@ struct TabButton: View {
 /// `.gh` and `.group` of the board: every box has a heading.
 struct Section2<Content: View>: View {
     var title: String
+    /// A short line under the heading.
+    var detail: String? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 12, weight: .semibold)).foregroundColor(Palette.text.color).padding(.leading, 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 12, weight: .semibold)).foregroundColor(Palette.text.color)
+                if let detail { Text(detail).font(.system(size: 11)).foregroundColor(Palette.secondary.color) }
+            }
+            .padding(.leading, 4)
             GroupBox2 { content }
         }
     }
@@ -202,8 +208,8 @@ struct StateText: View {
 
 /// The board's `.btn`; `primary` is the default button of a sheet. In
 /// Settings it is filled in the accent color with white text; over the
-/// list and in the Grouping window (`labelControls`) in the label color
-/// with its text in the card's color (DESIGN.md, "Colors").
+/// list (`labelControls`) in the label color with its text in the card's
+/// color (DESIGN.md, "Colors").
 struct SettingsButton: View {
     @Environment(\.labelControls) private var labelControls
     var title: String
@@ -388,8 +394,8 @@ struct DismissedTab: View {
 }
 
 /// The surfaces the app draws in the label color rather than the user's
-/// accent color: the list's confirmation sheets and the Grouping window
-/// (DESIGN.md, "Colors"). Settings leaves it off and follows macOS.
+/// accent color: the list's confirmation sheets (DESIGN.md, "Colors").
+/// Settings leaves it off and follows macOS.
 private struct LabelControlsKey: EnvironmentKey {
     static let defaultValue = false
 }

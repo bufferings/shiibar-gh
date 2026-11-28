@@ -2,8 +2,8 @@
 // (docs/design/Main.html, Keychain.html, MenuBarIcon.html): the header,
 // the banners, the tab row, the search row, the Filter row
 // (FilterViews.swift), the list (CardViews.swift), the key hints and the
-// confirmation sheets. The Grouping window is a window of its own
-// (GroupingWindow.swift).
+// confirmation sheets. The Group menu of the Filter row is a standard menu
+// (GroupMenu.swift).
 //
 // Sizes are the boards' points at text size 12, multiplied by
 // `textScale` (DESIGN.md, "Text size"): the fonts are fixed point sizes
@@ -175,7 +175,10 @@ final class SurfaceState {
             SearchRowState(search: list.search, focused: list.searchFocused)
         }
         filterRow = Derived([listChanges]) { [unowned list, unowned model] in
-            FilterRowState(controls: list.filterControls, filter: list.rowFilter, marks: list.filterMarks, groupBy: model.options.groupBy)
+            FilterRowState(
+                controls: list.filterControls, filter: list.rowFilter, groupBy: model.options.groupBy, hidden: list.hiddenUnread,
+                dismissed: list.showingDismissed
+            )
         }
         dismissed = Derived([listChanges]) { [unowned list] in
             // The heading's count: the cards the list's Filter shows,
@@ -280,7 +283,9 @@ struct PopoverView: View {
                 .background(SurfaceAnchor(content: CardContext.of(list, avatars: avatars).content, part: .bands))
                 TabRow(list: list, state: state.tabs)
                 SearchRow(list: list, state: state.search)
-                FilterRowSlot(list: list, state: state.filterRow)
+                FilterRowSlot(list: list, state: state.filterRow, content: CardContext.of(list, avatars: avatars).content) { [actions, model] in
+                    actions.openSettings(.groupOrder(model.accountId))
+                }
                 DismissedHeadingSlot(list: list, state: state.dismissed, keepDays: value.keepDays)
                 ListSlot(content: CardContext.of(list, avatars: avatars).content, now: now)
                 KeyHintsSlot(chrome: list.chrome)
@@ -809,7 +814,7 @@ struct PinButton: View {
                 if on {
                     IconShape(icon: BoardIcons.pin).fill(Palette.text.color)
                 } else {
-                    IconView(icon: BoardIcons.pin, size: 14 * scale, color: Palette.secondary.color)
+                    IconView(icon: BoardIcons.pin, size: 14 * scale, color: Palette.tertiary.color)
                 }
             }
             .frame(width: 14 * scale, height: 14 * scale)
@@ -817,7 +822,7 @@ struct PinButton: View {
             .contentShape(Rectangle())
         }
         // The hover fill of the other header buttons (Main.html `.pin.hov`).
-        .buttonStyle(HoverButtonStyle(idle: on ? Palette.fill.color : .clear))
+        .buttonStyle(HoverButtonStyle(on: on))
         .quickHelp("Keep on top")
         .accessibilityLabel("Keep on top")
         .accessibilityValue(on ? "On" : "Off")
@@ -969,8 +974,9 @@ struct TabRow: View {
     var dismissedButton: some View {
         let open = state.value.showingDismissed
         let count = state.value.dismissedCount
-        // Open: the gray ground and the label color (DESIGN.md, "Colors").
-        let color = open ? Palette.text.color : Palette.secondary.color
+        // Open: the gray ground and the label color; closed, the tertiary
+        // label color (DESIGN.md, "Colors", "On and selected buttons").
+        let color = open ? Palette.text.color : Palette.tertiary.color
         return Button { open ? list.closeDismissedList() : list.openDismissedList() } label: {
             // The board's `.dbtn` (22 points high, 6 of room at the sides,
             // 4 between the icon and the count), scaled with the text.
@@ -982,7 +988,7 @@ struct TabRow: View {
             }
             .padding(.horizontal, 6 * k)
             .frame(height: 22 * k)
-            .background(RoundedRectangle(cornerRadius: 6 * k).fill(open ? Palette.fill.color : .clear))
+            .background(RoundedRectangle(cornerRadius: 6 * k).fill(open ? Palette.onFill.color : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

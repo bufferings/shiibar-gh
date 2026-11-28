@@ -1,6 +1,7 @@
 // The Filter of a tab (DESIGN.md, "Filter"): what it hides (Mute, the PR
-// status, `Unread only`), the controls of the Filter row with their texts
-// and unread marks, and the cards that `Unread only` keeps for a while after
+// status, `Unread only`), the controls of the Filter row with their texts,
+// the line under the row that counts the unread pull requests the Filter
+// hides, and the cards that `Unread only` keeps for a while after
 // they are read ("A card read under `Unread only`"). Each of All, Review and
 // Mine has its own settings, kept per account; the Dismissed list has one
 // of its own (status and Mute).
@@ -9,10 +10,13 @@ import Foundation
 
 /// The texts of the Filter row (DESIGN.md, "Filter").
 public enum FilterText {
-    /// The second line of the tooltip of a control with the unread mark.
-    public static let markTip = "Unread pull requests are hidden by the filter"
-    /// Added to the accessibility name of a control with the unread mark.
-    public static let markName = ", unread pull requests hidden"
+    /// The line under the Filter row while the Filter hides a card with a
+    /// colored unread row (DESIGN.md, "Filter", "Hidden unread"):
+    /// `3 unread pull requests hidden by the filter`, `1 unread pull
+    /// request hidden by the filter`.
+    public static func hiddenUnread(_ count: Int) -> String {
+        count == 1 ? "1 unread pull request hidden by the filter" : "\(count) unread pull requests hidden by the filter"
+    }
     /// The search field's clear button: its tooltip and its name for
     /// assistive apps.
     public static let clearSearch = "Clear"
@@ -43,16 +47,10 @@ public enum FilterControl: Hashable {
         }
     }
 
-    /// The tooltip with the unread mark's line under it when `marked`.
-    public func toolTip(groupBy: GroupBy = .none, marked: Bool) -> String {
-        marked ? toolTip(groupBy: groupBy) + "\n" + FilterText.markTip : toolTip(groupBy: groupBy)
-    }
-
     /// The name assistive apps read: the tooltip with the state (`, on` or
     /// `, off` for a toggle, `, selected` for the chosen part of the Muted
-    /// segment, nothing for the others) and, with the unread mark,
-    /// `, unread pull requests hidden`.
-    public func accessibilityName(filter: ListFilter, groupBy: GroupBy = .none, marked: Bool = false) -> String {
+    /// segment, nothing for the others).
+    public func accessibilityName(filter: ListFilter, groupBy: GroupBy = .none) -> String {
         var name = toolTip(groupBy: groupBy)
         switch self {
         case .status(let status): name += filter.shows(status) ? ", on" : ", off"
@@ -60,7 +58,7 @@ public enum FilterControl: Hashable {
         case .unreadOnly: name += filter.unreadOnly ? ", on" : ", off"
         case .reset, .group: break
         }
-        return marked ? name + FilterText.markName : name
+        return name
     }
 
     /// Drawn on: a status shown, the chosen part, Unread only on.
@@ -85,22 +83,50 @@ public enum FilterControl: Hashable {
         }
         return next
     }
+}
 
-    /// The controls whose current setting hides a card with a colored
-    /// unread row of `cards` (the tab's cards, not dismissed): an off
-    /// status toggle hides its status, the chosen part of the Muted
-    /// segment hides the muted cards (`Hide`) or the others (`Only`). A
-    /// card hidden by two controls marks both. `Unread only` never hides
-    /// such a card. The search does not count (DESIGN.md, "Filter",
-    /// "Unread mark").
-    public static func marks(_ cards: [Card], filter: ListFilter) -> Set<FilterControl> {
-        var out: Set<FilterControl> = []
-        for card in cards where card.hasBlueUnread {
-            if filter.hidesByStatus(card) { out.insert(.status(Listing.status(card))) }
-            if filter.hidesByMute(card) { out.insert(.muted(filter.muted)) }
-        }
-        return out
+/// The line under the Filter row (DESIGN.md, "Filter", "Hidden unread"):
+/// how many of the tab's cards (not dismissed) with a colored unread row the
+/// Filter hides, and what hides them. An off status toggle hides its
+/// status, the chosen part of the Muted segment hides the muted cards
+/// (`Hide`) or the others (`Only`); `Unread only` never hides such a card.
+/// Gray unread rows of a muted card do not count, its mentions do (they are
+/// colored). The search does not count.
+public struct HiddenUnread: Equatable {
+    public var count: Int
+    /// What hides them, in the order of the Filter row: the statuses'
+    /// names, then `Muted` (Hide) or `Only muted` (Only).
+    public var hiders: [String]
+
+    public init(count: Int, hiders: [String]) {
+        self.count = count
+        self.hiders = hiders
     }
+
+    public static let none = HiddenUnread(count: 0, hiders: [])
+
+    public static func of(_ cards: [Card], filter: ListFilter) -> HiddenUnread {
+        var count = 0
+        var statuses: Set<PRStatus> = []
+        var byMute = false
+        for card in cards where card.hasBlueUnread {
+            let status = filter.hidesByStatus(card)
+            let mute = filter.hidesByMute(card)
+            guard status || mute else { continue }
+            count += 1
+            if status { statuses.insert(Listing.status(card)) }
+            if mute { byMute = true }
+        }
+        var hiders = PRStatus.allCases.filter(statuses.contains).map(\.title)
+        if byMute { hiders.append(filter.muted == .only ? "Only muted" : "Muted") }
+        return HiddenUnread(count: count, hiders: hiders)
+    }
+
+    /// The line's text, nil while nothing is hidden (the line does not show).
+    public var text: String? { count > 0 ? FilterText.hiddenUnread(count) : nil }
+
+    /// The tooltip: `Hidden by: Closed, Muted`.
+    public var toolTip: String { "Hidden by: " + hiders.joined(separator: ", ") }
 }
 
 /// Whose search text: a tab's, or the Dismissed list's (DESIGN.md, "Search
@@ -163,7 +189,8 @@ public enum PRStatus: String, Equatable, Codable, CaseIterable {
 /// only.
 public struct ListFilter: Equatable, Codable {
     public var muted: MuteChoice
-    /// The statuses shown; never empty.
+    /// The statuses shown; empty when every status toggle is off (the list
+    /// is then empty, DESIGN.md, "Filter").
     public private(set) var statuses: Set<PRStatus>
     /// Hide the cards without a colored unread row.
     public var unreadOnly: Bool
@@ -172,19 +199,25 @@ public struct ListFilter: Equatable, Codable {
 
     public init(muted: MuteChoice = .hide, statuses: Set<PRStatus> = ListFilter.allStatuses, unreadOnly: Bool = false) {
         self.muted = muted
-        self.statuses = statuses.isEmpty ? Self.allStatuses : statuses
+        self.statuses = statuses
         self.unreadOnly = unreadOnly
     }
 
     enum CodingKeys: String, CodingKey { case muted, statuses, unreadOnly }
 
-    /// Values it does not know are left at their defaults.
+    /// Values it does not know are left at their defaults; statuses of
+    /// which none is known read as every status, an empty list as none.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let names = (try? c.decodeIfPresent([String].self, forKey: .statuses)) ?? nil
+        var statuses = Self.allStatuses
+        if let names {
+            let known = Set(names.compactMap(PRStatus.init(rawValue:)))
+            if names.isEmpty || !known.isEmpty { statuses = known }
+        }
         self.init(
             muted: (try? c.decodeIfPresent(MuteChoice.self, forKey: .muted)) ?? .hide,
-            statuses: names.map { Set($0.compactMap(PRStatus.init(rawValue:))) } ?? Self.allStatuses,
+            statuses: statuses,
             unreadOnly: (try? c.decodeIfPresent(Bool.self, forKey: .unreadOnly)) ?? false
         )
     }
@@ -200,20 +233,17 @@ public struct ListFilter: Equatable, Codable {
         statuses.contains(status)
     }
 
-    /// A status on or off. The last one on stays on (DESIGN.md, "Filter":
-    /// pressing it does nothing).
+    /// A status on or off; every status may be off.
     public mutating func setStatus(_ status: PRStatus, _ on: Bool) {
         if on {
             statuses.insert(status)
-        } else if statuses != [status] {
+        } else {
             statuses.remove(status)
         }
     }
 
-    /// Whether pressing the status turns it off: not the last one on.
-    public func canTurnOff(_ status: PRStatus) -> Bool {
-        statuses.contains(status) && statuses.count > 1
-    }
+    /// Every status toggle is off: the Filter hides every card.
+    public var hidesEveryStatus: Bool { statuses.isEmpty }
 
     /// Nothing changed from the defaults (Muted Hide, every status, not
     /// Unread only): an empty tab reads its own text, not `Nothing matches`,

@@ -191,8 +191,6 @@ final class NamesAndKeysTests: XCTestCase {
         XCTAssertEqual(KeyRules.decide(r, inSearch: true, hasSearchText: true), .refresh)
         XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, inDismissed: true), .refresh)
         XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, confirming: true), .ignore)
-        XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, sheet: true), .ignore, "the Grouping window")
-        XCTAssertEqual(KeyRules.decide(r, inSearch: true, hasSearchText: false, sheet: true), .ignore)
         XCTAssertEqual(KeyRules.decide(KeyPress(characters: "R", modifiers: [.shift]), inSearch: false, hasSearchText: false), .key(.markAllRead))
     }
 
@@ -204,23 +202,14 @@ final class NamesAndKeysTests: XCTestCase {
         XCTAssertFalse(SurfaceRules.closesPopoverOnResign(shown: false, measuring: false))
     }
 
-    /// The popover's own close is refused while Settings or the Grouping
-    /// window is key, and during the switch to a regular app; the app's
-    /// own closes always go ahead.
-    func testThePopoverStaysOpenOverSettingsAndGrouping() {
-        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: false, keyIsSettingsOrGrouping: false, switching: false), "another window of the app")
-        XCTAssertFalse(SurfaceRules.allowsPopoverClose(inCode: false, keyIsSettingsOrGrouping: true, switching: false))
-        XCTAssertFalse(SurfaceRules.allowsPopoverClose(inCode: false, keyIsSettingsOrGrouping: false, switching: true))
-        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: true, keyIsSettingsOrGrouping: true, switching: false), "the icon or a shortcut")
-        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: true, keyIsSettingsOrGrouping: false, switching: true))
-    }
-
-    /// The Grouping window gives the key back only when the user closed it
-    /// and its surface still shows.
-    func testClosingTheGroupingWindowReturnsTheKey() {
-        XCTAssertTrue(SurfaceRules.groupingCloseReturnsKey(byUser: true, surfaceVisible: true))
-        XCTAssertFalse(SurfaceRules.groupingCloseReturnsKey(byUser: false, surfaceVisible: true), "a notification or the surface closing")
-        XCTAssertFalse(SurfaceRules.groupingCloseReturnsKey(byUser: true, surfaceVisible: false))
+    /// The popover's own close goes ahead (another window of the app,
+    /// Settings among them) but during the switch to a regular app; the
+    /// app's own closes always go ahead.
+    func testThePopoverClosesButDuringTheActivationSwitch() {
+        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: false, switching: false), "another window of the app")
+        XCTAssertFalse(SurfaceRules.allowsPopoverClose(inCode: false, switching: true))
+        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: true, switching: false), "the icon, a shortcut, Settings")
+        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: true, switching: true))
     }
 
     /// The Dock bounce: the resign it causes is dropped once the app is
@@ -260,14 +249,28 @@ final class NamesAndKeysTests: XCTestCase {
         XCTAssertFalse(s.deadline(active: false), "no resign happened")
     }
 
-    /// The always-on-top window stays open while its Grouping window or
-    /// Settings opened from it has the focus, and back on the window; it
-    /// closes when another app is used.
-    func testTheWindowStaysOpenOnItsGroupingWindowAndSettings() {
+    /// The always-on-top window stays open while Settings opened from it
+    /// has the focus, and back on the window; it closes when another app is
+    /// used.
+    /// A menu's window taking the key (the Group menu) moves nothing,
+    /// before or after the menu's tracking is reported: the window stays
+    /// open, and a closed one stays closed.
+    func testAMenuWindowDoesNotMoveTheFocus() {
+        var f = WindowFocus()
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, "a"))
+        XCTAssertTrue(f.moved(to: .menu) == (nil, nil), "the Group menu over the window")
+        XCTAssertEqual(f.account, "a")
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, nil), "the menu closed")
+        XCTAssertTrue(f.moved(to: .other) == ("a", nil))
+        XCTAssertTrue(f.moved(to: .menu) == (nil, nil), "a popover's menu")
+        XCTAssertNil(f.account)
+    }
+
+    func testTheWindowStaysOpenOnSettings() {
         var f = WindowFocus()
         XCTAssertTrue(f.moved(to: .window("a")) == (nil, "a"))
         XCTAssertEqual(f.account, "a")
-        XCTAssertTrue(f.moved(to: .window("a")) == (nil, nil), "its Grouping window")
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, nil), "the window again")
         XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "Settings")
         XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "a sheet on Settings")
         XCTAssertTrue(f.moved(to: .window("a")) == (nil, nil), "Settings closed, back on the window")

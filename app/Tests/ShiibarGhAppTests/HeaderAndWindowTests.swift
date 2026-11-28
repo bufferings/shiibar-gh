@@ -410,8 +410,7 @@ final class HeaderAndWindowTests: XCTestCase {
     }
 
     /// ⌘R through the surface's key handling: Refresh in the list, the
-    /// search field and the Dismissed list; nothing while the Grouping window
-    /// or the × confirmation shows (DESIGN.md, "Keyboard").
+    /// search field and the Dismissed list (DESIGN.md, "Keyboard").
     func testCommandRThroughTheSurfacesKeys() {
         let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
         let app = AppModel(
@@ -426,10 +425,6 @@ final class HeaderAndWindowTests: XCTestCase {
             Self.kept.append(list)
             XCTAssertEqual(SurfaceController.decide(r, model: list, typing: false), .refresh, "\(surface)")
             XCTAssertEqual(SurfaceController.decide(r, model: list, typing: true), .refresh, "\(surface): the search field")
-            list.showsGrouping = true
-            XCTAssertEqual(SurfaceController.decide(r, model: list, typing: false), .ignore, "\(surface): the Grouping window")
-            XCTAssertEqual(SurfaceController.decide(r, model: list, typing: true), .ignore)
-            list.showsGrouping = false
         }
         XCTAssertEqual(SurfaceController.decide(r, model: nil, typing: false), .refresh, "no account: the handler does nothing with it")
     }

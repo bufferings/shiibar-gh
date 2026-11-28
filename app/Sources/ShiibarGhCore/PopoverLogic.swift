@@ -568,22 +568,26 @@ public struct OpenSurfaces: Equatable {
 }
 
 /// DESIGN.md, "How unread clears": the always-on-top window counts as open
-/// while the focus is on it or on a screen opened from it: its Grouping
-/// window, and Settings, which counts for the window that had the focus
-/// right before Settings got it (none when the focus came from elsewhere).
-/// Its confirmation sheets are drawn inside the window and take no focus.
-/// The focus on any other window of the app (another account's window, a
-/// popover, About), the app no longer active, or the window closing makes
-/// it closed, and so does minimizing it; this matches the popover, which
-/// stays open while Settings or its Grouping window shows and closes when
-/// another app is used.
+/// while the focus is on it or on Settings opened from it, which counts for
+/// the window that had the focus right before Settings got it (none when
+/// the focus came from elsewhere). Its confirmation sheets are drawn inside
+/// the window and take no focus, and so is the Group menu's (the focus on a
+/// menu does not move the window's state). The focus on any other window
+/// of the app (another account's window, a popover, About), the app no
+/// longer active, or the window closing makes it closed, and so does
+/// minimizing it.
 public struct WindowFocus: Equatable {
     /// Where the focus is now.
     public enum Key: Equatable {
-        /// An account's window, or the Grouping window over it.
+        /// An account's window.
         case window(String)
         /// Settings, or a sheet on it.
         case settings
+        /// A menu's window (at the pop-up menu level): a menu with view
+        /// items, the Group menu, takes the key while it shows. Not a move
+        /// of the focus, whichever comes first, the menu's tracking or its
+        /// window's key.
+        case menu
         /// Any other window of the app, or no window.
         case other
         /// The app is no longer active.
@@ -601,7 +605,7 @@ public struct WindowFocus: Equatable {
         let next: String?
         switch key {
         case .window(let id): next = id
-        case .settings: next = account
+        case .settings, .menu: next = account
         case .other, .inactive: next = nil
         }
         defer { account = next }
@@ -646,6 +650,9 @@ public enum SettingsDestination: Equatable {
     /// Accounts with the Add account sheet shown (`Add account…` of `No
     /// accounts yet`).
     case addAccount
+    /// Accounts with this account selected and its Group order in view
+    /// (`Group Order…` of the Group menu).
+    case groupOrder(String)
 }
 
 public enum SurfaceRules {
@@ -689,23 +696,15 @@ public enum SurfaceRules {
         shown && !measuring
     }
 
-    /// DESIGN.md, "Grouping settings": closed by `Done`, Esc, ⌘W or its
-    /// close button, the Grouping window gives the key back to the surface
-    /// it was opened from. Closed because the surface closes or for a
-    /// notification, it does not (those rules decide what comes forward).
-    public static func groupingCloseReturnsKey(byUser: Bool, surfaceVisible: Bool) -> Bool {
-        byUser && surfaceVisible
-    }
-
-    /// DESIGN.md, "Screens" and "UI": `popoverShouldClose`. A `.transient`
-    /// popover closes by itself when another window of the app becomes key
-    /// or is pressed. That close is refused while the key window is
-    /// Settings (or a sheet on it) or the Grouping window over the popover,
-    /// and while the switch to a regular app is in progress
+    /// DESIGN.md, "UI": `popoverShouldClose`. A `.transient` popover
+    /// closes by itself when another window of the app becomes key or is
+    /// pressed (Settings closes it in code before it opens). That close is
+    /// refused while the switch to a regular app is in progress
     /// (`ActivationSwitch`). A close the app asks for itself (`inCode`: the
-    /// icon, a global shortcut, the app resigning) always goes ahead.
-    public static func allowsPopoverClose(inCode: Bool, keyIsSettingsOrGrouping: Bool, switching: Bool) -> Bool {
-        inCode || (!keyIsSettingsOrGrouping && !switching)
+    /// icon, a global shortcut, Settings, the app resigning) always goes
+    /// ahead.
+    public static func allowsPopoverClose(inCode: Bool, switching: Bool) -> Bool {
+        inCode || !switching
     }
 }
 

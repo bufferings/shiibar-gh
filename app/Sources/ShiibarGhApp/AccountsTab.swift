@@ -1,6 +1,6 @@
 // Settings › Accounts: the sidebar of accounts and owners, the account pane
-// with its API usage and Muted lists, the owner pane on one page without
-// tabs, and the sheets (Settings.html,
+// with its Group order, API usage and Muted lists, the owner pane on one
+// page without tabs, and the sheets (Settings.html,
 // SettingsOwner.html, Sheets.html, Keychain.html; DESIGN.md, "Settings ›
 // Accounts" and "Settings rules").
 
@@ -38,28 +38,33 @@ struct AccountsTab: View {
             }
             HStack(spacing: 0) {
                 Sidebar(model: model, app: app) { sheet = .addAccount }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if let owner = model.selectedOwner, let account = model.selectedAccount {
-                            OwnerPane(model: model, app: app, account: account, owner: owner) {
-                                sheet = .copy(account: account.id, owner: owner.id)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if let owner = model.selectedOwner, let account = model.selectedAccount {
+                                OwnerPane(model: model, app: app, account: account, owner: owner) {
+                                    sheet = .copy(account: account.id, owner: owner.id)
+                                }
+                            } else if let account = model.selectedAccount {
+                                AccountPane(model: model, app: app, shortcuts: shortcuts, account: account) { sheet = $0 }
+                            } else {
+                                // No account: the message and Add account… on
+                                // the right (DESIGN.md, "Settings › Accounts").
+                                VStack(spacing: 10) {
+                                    Text(EmptyState.noAccountsTitle).font(.system(size: 13, weight: .semibold))
+                                    SettingsButton(title: "Add account…", enabled: model.canAddAccount) { sheet = .addAccount }
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 60)
                             }
-                        } else if let account = model.selectedAccount {
-                            AccountPane(model: model, app: app, shortcuts: shortcuts, account: account) { sheet = $0 }
-                        } else {
-                            // No account: the message and Add account… on
-                            // the right (DESIGN.md, "Settings › Accounts").
-                            VStack(spacing: 10) {
-                                Text(EmptyState.noAccountsTitle).font(.system(size: 13, weight: .semibold))
-                                SettingsButton(title: "Add account…", enabled: model.canAddAccount) { sheet = .addAccount }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 60)
                         }
+                        .padding(EdgeInsets(top: 14, leading: 16, bottom: 16, trailing: 16))
                     }
-                    .padding(EdgeInsets(top: 14, leading: 16, bottom: 16, trailing: 16))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // `Group Order…` of the Group menu: Group order in view.
+                    .onAppear { scrollToGroupOrder(proxy) }
+                    .onChange(of: model.groupOrderRequest) { _, _ in scrollToGroupOrder(proxy) }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         // Another row selected: a recording ends (DESIGN.md, "Global
@@ -88,6 +93,15 @@ struct AccountsTab: View {
             guard request == .addAccount else { return }
             model.requestedSheet = nil
             if model.canAddAccount { sheet = .addAccount }
+        }
+    }
+
+    /// Once the account pane is laid out.
+    private func scrollToGroupOrder(_ proxy: ScrollViewProxy) {
+        guard model.groupOrderRequest > model.groupOrderScrolled else { return }
+        model.groupOrderScrolled = model.groupOrderRequest
+        DispatchQueue.main.async {
+            proxy.scrollTo(GroupOrderBox.anchor, anchor: .top)
         }
     }
 }
@@ -250,6 +264,11 @@ struct AccountPane: View {
                 if !account.owners.isEmpty { Rectangle().fill(Palette.border.color).frame(height: 1) }
             }
         }
+        Section2(title: GroupOrderBox.title, detail: GroupOrderBox.detail) {
+            GroupOrderBox(settings: model, model: app.viewModel(account.id))
+                .id(account.id)
+        }
+        .id(GroupOrderBox.anchor)
         Section2(title: "API usage") {
             ForEach(Array(ApiUsageLine.lines(account.rateLimit).enumerated()), id: \.offset) { index, line in
                 Item(first: index == 0) {
@@ -281,6 +300,87 @@ struct AccountPane: View {
         } message: {
             Text(SettingsText.removeAccountDetail)
         }
+    }
+}
+
+/// Group order (DESIGN.md, "Settings › Accounts", "Group order"): the order
+/// of the groups of All for each value of Group by. At the left Owner,
+/// Repository, Status and Involvement; at the right that value's groups,
+/// dragged to reorder. It shows the current Group by first (Owner while it
+/// is None), on every opening, for another account and on every `Group
+/// Order…` (`SettingsModel.groupOrderPicked`). The account's
+/// changes (owners, new repositories) show at once. Settings follows macOS:
+/// the selected value is in the accent color.
+struct GroupOrderBox: View {
+    static let title = "Group order"
+    static let detail = "The order of the groups in All. Drag to reorder."
+    /// The scroll target of `Group Order…`.
+    static let anchor = "group-order"
+    static let sideWidth: CGFloat = 150
+    static let rowHeight: CGFloat = 24
+    /// The right list shows this many rows at most and scrolls past them.
+    static let visibleRows = 8
+
+    @ObservedObject var settings: SettingsModel
+    @ObservedObject var model: AccountViewModel
+
+    private var value: GroupBy { settings.groupOrderValue(groupBy: model.options.groupBy) }
+
+    var body: some View {
+        let groups = model.groups(value)
+        let listHeight = CGFloat(min(max(groups.count, 1), Self.visibleRows)) * Self.rowHeight + 2
+        let sideHeight = CGFloat(GroupMenuRules.ordered.count) * (Self.rowHeight + 2) + 16
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(GroupMenuRules.ordered, id: \.self) { item in
+                    Button { settings.pickGroupOrder(item) } label: {
+                        Text(item.title)
+                            .font(.system(size: 12, weight: value == item ? .semibold : .regular))
+                            .foregroundColor(value == item ? Palette.accent.color : Palette.text.color)
+                            .padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(value == item ? Palette.selection.color : .clear))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(value == item ? .isSelected : [])
+                }
+            }
+            .padding(8)
+            .frame(width: Self.sideWidth, alignment: .topLeading)
+            .overlay(alignment: .trailing) { Rectangle().fill(Palette.border.color).frame(width: 1) }
+            GroupOrderList(model: model, by: value, groups: groups)
+                .frame(height: listHeight)
+                .padding(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+        }
+        .frame(minHeight: sideHeight, alignment: .top)
+    }
+}
+
+/// One group order, its rows moved by dragging (List `onMove`), in a
+/// rounded box.
+struct GroupOrderList: View {
+    @ObservedObject var model: AccountViewModel
+    var by: GroupBy
+    var groups: [GroupItem]
+
+    var body: some View {
+        List {
+            ForEach(groups) { group in
+                HStack(spacing: 8) {
+                    Text("\u{2261}").foregroundColor(Palette.tertiary.color)
+                    Text(group.title).lineLimit(1)
+                }
+                .font(.system(size: 12))
+                .frame(height: GroupOrderBox.rowHeight - 4)
+            }
+            .onMove { source, destination in model.moveGroups(by, from: source, to: destination) }
+        }
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, GroupOrderBox.rowHeight)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.border.color, lineWidth: 1))
+        .accessibilityLabel("Order of " + by.title)
     }
 }
 

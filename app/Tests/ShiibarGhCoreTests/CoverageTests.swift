@@ -139,11 +139,15 @@ final class StoreTests: XCTestCase {
             let band = Palette.band.resolved(dark: dark)
             XCTAssertEqual(band.redComponent, gray.resolved(dark: dark).redComponent, accuracy: 0.001, "dark=\(dark)")
         }
-        // The ground of a button that is on (DESIGN.md, "Colors"): system
-        // gray at 0.16; a card's outer border black at 0.20 on light, white
-        // at 0.24 on dark.
+        // The hover ground (DESIGN.md, "Colors"): system gray at 0.16; the
+        // ground of a button that is on at 0.32; a card's outer border
+        // black at 0.20 on light, white at 0.24 on dark.
         XCTAssertEqual(Palette.fill.resolved(dark: false).alphaComponent, 0.16, accuracy: 0.001)
         XCTAssertEqual(Palette.fill.resolved(dark: false).redComponent, gray.resolved(dark: false).redComponent, accuracy: 0.001)
+        for dark in [false, true] {
+            XCTAssertEqual(Palette.onFill.resolved(dark: dark).alphaComponent, 0.32, accuracy: 0.001, "dark=\(dark)")
+            XCTAssertEqual(Palette.onFill.resolved(dark: dark).redComponent, gray.resolved(dark: dark).redComponent, accuracy: 0.001)
+        }
         let lightBorder = Palette.cardBorder.resolved(dark: false)
         XCTAssertEqual(lightBorder.alphaComponent, 0.20, accuracy: 0.001)
         XCTAssertEqual(lightBorder.redComponent, 0, accuracy: 0.001)
@@ -153,9 +157,8 @@ final class StoreTests: XCTestCase {
     }
 
     /// Text grays are the label colors. The list's selection is the label
-    /// color: the outline and the left line in it (at 0.35 without the
-    /// keys), the veils in it at 0.06 and 0.10, black on light and white on
-    /// dark. The unread marks are systemBlue; only Settings is in the accent color.
+    /// color: the ring and the left line in it (with or without the keys),
+    /// the veils in it at 0.06 and 0.10, black on light and white on dark. The unread marks are systemBlue; only Settings is in the accent color.
     func testTextAndSelectionFollowTheSystemColors() {
         for dark in [false, true] {
             XCTAssertEqual(Palette.text.resolved(dark: dark), Tone(.labelColor).resolved(dark: dark), "dark=\(dark)")
@@ -172,7 +175,7 @@ final class StoreTests: XCTestCase {
             let label = Palette.text.resolved(dark: dark)
             XCTAssertEqual(Palette.selectionLine.resolved(dark: dark), label)
             for (tone, alpha) in [
-                (Palette.selectionLineInactive, 0.35), (Palette.cardSelection, 0.06), (Palette.rowSelection, 0.10),
+                (Palette.cardSelection, 0.06), (Palette.rowSelection, 0.10),
             ] {
                 let color = tone.resolved(dark: dark)
                 XCTAssertEqual(color.alphaComponent, CGFloat(alpha), accuracy: 0.001, "dark=\(dark)")
@@ -379,6 +382,43 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(settings.tab, .accounts)
         XCTAssertEqual(settings.requestedSheet, .addAccount)
         XCTAssertEqual(SettingsModel.keys.suffix(4), ["auto_dismiss_after_days", "dismissed_keep_days", "confirm_dismiss", "show_labels"])
+    }
+
+    /// `Group Order…` of the Group menu: Accounts with the account selected
+    /// and a request to bring Group order into view, once per press.
+    func testGroupOrderOpensTheAccountWithItsGroupOrder() {
+        let settings = SettingsModel(app: app, launch: nil)
+        settings.show(.groupOrder("1000001"))
+        XCTAssertEqual(settings.tab, .accounts)
+        XCTAssertEqual(settings.selection, .account("1000001"))
+        XCTAssertEqual(settings.groupOrderRequest, 1)
+        settings.show(.groupOrder("1000001"))
+        XCTAssertEqual(settings.groupOrderRequest, 2, "every press asks again")
+        settings.show(.general)
+        XCTAssertEqual(settings.groupOrderRequest, 2)
+    }
+
+    /// Group order shows the current Group by (Owner while None) until a
+    /// value is picked, and again on every opening of Settings, another
+    /// account and `Group Order…`.
+    func testGroupOrderStartsOnTheCurrentGroupBy() {
+        let settings = SettingsModel(app: app, launch: nil)
+        settings.show(.account("1000001"))
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .none), .owner)
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .status), .status)
+        settings.pickGroupOrder(.involvement)
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .status), .involvement)
+        settings.windowClosed()
+        settings.windowOpened()
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .status), .status, "the window opened again")
+        settings.pickGroupOrder(.involvement)
+        settings.show(.groupOrder("1000001"))
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .repository), .repository, "Group Order… again")
+        settings.pickGroupOrder(.involvement)
+        settings.select(.owner(account: "1000001", owner: "o"))
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .repository), .involvement, "the same account")
+        settings.select(.account("2000002"))
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .repository), .repository, "another account")
     }
 
     func testAddAccountAndRemoveNeedTheKeychain() {

@@ -59,6 +59,9 @@ final class ListContent: ObservableObject {
     /// The warning and failure bands while they show: left out of the
     /// surface's least height.
     weak var bandsAnchor: FrameAnchor?
+    /// The line of hidden unread pull requests under the Filter row while it
+    /// shows: left out of the least height too.
+    weak var noticeAnchor: FrameAnchor?
     var onSlot: (() -> Void)?
     /// The time and the text scale from the surface.
     var environment: (Int64, CGFloat)? { didSet { onEnvironment?() } }
@@ -96,8 +99,10 @@ final class ListContent: ObservableObject {
     // MARK: The order
 
     var entries: [ListEntry] {
-        var out: [ListEntry] = []
-        if let text = list.emptyText { out.append(.message(text)) }
+        // The tabs' lists start with the room of a selected card's ring;
+        // the Dismissed list starts after its heading, with a band.
+        var out: [ListEntry] = list.showingDismissed ? [] : [.top]
+        if let text = list.emptyText { out.append(.message(text, reset: list.offersFilterReset)) }
         // The search of what shows (a tab's, or the Dismissed list's).
         let words = Search.words(list.search)
         if list.showingDismissed {
@@ -117,7 +122,7 @@ final class ListContent: ObservableObject {
                 var heading = HeadingLine(section)
                 // The first line: the 6 points under the Filter row are the
                 // room above it (DESIGN.md, "Filter", "Filter row").
-                if out.isEmpty { heading.gap = 0 }
+                if out == [.top] { heading.gap = 0 }
                 out.append(.heading(heading))
             }
             for card in section.cards {

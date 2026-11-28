@@ -333,7 +333,7 @@ public final class AppModel: ObservableObject {
     }
 
     /// The popover opened, or the window counts as open now (`WindowFocus`:
-    /// the focus on it, its Grouping window or Settings opened from it).
+    /// the focus on it or on Settings opened from it).
     public func surfaceOpened(_ surface: Surface, account: String) {
         if surfaces.isOpen(surface, account: account) { return }
         let first = surfaces.opened(surface, account: account)
@@ -491,10 +491,8 @@ public final class AppModel: ObservableObject {
     /// without one) and selects the card, unfolding it. Rows are not read.
     public func notificationClicked(type: NotificationType?, account: String, url: String?, pr: String? = nil) {
         guard self.account(account) != nil else { return }
-        // The Grouping window over a surface of the account closes first,
-        // and a confirmation sheet ends as Cancel does, for a summary too
-        // (DESIGN.md, "All", "Grouping settings", "Surface form").
-        viewModels[account]?.closeGrouping()
+        // A confirmation sheet ends as Cancel does first, for a summary too
+        // (DESIGN.md, "Surface form").
         viewModels[account]?.endConfirmations()
         let surface = notificationSurface(account)
         onShowAccount?(account, surface)
@@ -644,11 +642,6 @@ public final class AccountViewModel: ObservableObject {
 
     public var usage: ApiUsage { ApiUsage(account?.rateLimit) }
 
-    /// Closes the Grouping window over either surface.
-    func closeGrouping() {
-        lists.values.forEach { $0.closeGrouping() }
-    }
-
     /// The × / `Dismiss all` / Remove confirmation of each surface ends as
     /// `Cancel` does: nothing is dismissed or removed.
     func endConfirmations() {
@@ -686,14 +679,14 @@ public final class AccountViewModel: ObservableObject {
         surfacesKeepSelection()
     }
 
-    /// The groups of a Group by value in the user's order, for the Order
-    /// tab of the Grouping window.
+    /// The groups of a Group by value in the user's order, for Group order
+    /// in Settings › Accounts.
     public func groups(_ by: GroupBy) -> [GroupItem] {
         guard let account else { return [] }
         return Listing.orderedGroups(by, account: account, repositories: repositories, orders: groupOrders)
     }
 
-    /// The Order tab of the Grouping window moved a group.
+    /// Group order in Settings › Accounts moved a group.
     public func moveGroups(_ by: GroupBy, from source: IndexSet, to destination: Int) {
         var keys = groups(by).map(\.key)
         let moving = source.sorted().map { keys[$0] }

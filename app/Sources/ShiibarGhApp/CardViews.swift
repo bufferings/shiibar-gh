@@ -110,8 +110,9 @@ struct FoldValues: Equatable {
 
 /// One line of the list (ListTable.swift): one table row.
 enum ListEntry: Equatable {
-    /// The text of an empty list, above everything.
-    case message(String)
+    /// The text of an empty list, above everything; `reset`: with the
+    /// `Reset` text button under it (every status of the Filter off).
+    case message(String, reset: Bool)
     case heading(HeadingLine)
     case card(CardLine)
     /// The room under the heading of an empty Review or Mine section.
@@ -121,6 +122,9 @@ enum ListEntry: Equatable {
     case dismissed(Card, search: [String])
     /// The space under the last line.
     case end
+    /// The space over the first line: the ring of a selected first card
+    /// (`CardRing`) shows inside the list.
+    case top
 
     var id: String {
         switch self {
@@ -131,6 +135,7 @@ enum ListEntry: Equatable {
         case .empty(let key): return "empty:" + key
         case .fold(let fold): return "more:" + fold.key
         case .end: return "end"
+        case .top: return "top"
         }
     }
 

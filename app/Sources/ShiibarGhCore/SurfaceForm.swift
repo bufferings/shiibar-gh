@@ -37,7 +37,7 @@ public enum SurfaceToggle: Equatable, Sendable {
     ///   - windowOpen: the account's window is open (minimized included).
     ///   - windowFront: the window is in front (`WindowFront.isFront`),
     ///     read before the press acted on anything.
-    ///   - sheetShown: the window shows a sheet (Grouping, a Dismiss
+    ///   - sheetShown: the window shows a sheet (a Dismiss or Remove
     ///     confirmation).
     ///   - blocked: an app-modal dialog or a menu is open: nothing happens.
     ///

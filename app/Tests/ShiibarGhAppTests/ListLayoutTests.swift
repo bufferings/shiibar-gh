@@ -229,6 +229,19 @@ final class ListLayoutTests: XCTestCase {
         XCTAssertNil(LineLayout.dismissed(Card(id: "p"), width: 460, k: 1, now: 0).muted)
     }
 
+    /// A Dismissed card's × sits where a tab card's × does: the same frame
+    /// at the right end of line 1; owner/repo #number stays clear of it.
+    func testADismissedCardsXSitsAsATabCards() {
+        for k: CGFloat in [0.75, 1, 1.5] {
+            let card = Card(id: "x", pr: "example-org/a-very-long-repository-name-for-the-test#12345", dismissedAt: 1)
+            let dismissed = LineLayout.dismissed(card, width: 460 * k, k: k, now: 0)
+            let tab = LineLayout.card(line(card), width: 460 * k, k: k, now: 0)
+            XCTAssertEqual(dismissed.remove.maxX, tab.dismiss.maxX, accuracy: 0.001, "k \(k)")
+            XCTAssertEqual(dismissed.remove.size, tab.dismiss.size, "k \(k)")
+            XCTAssertLessThanOrEqual(dismissed.chain.maxX, dismissed.remove.minX, "k \(k)")
+        }
+    }
+
     /// The labels go under line 4.
     func testTheLabelsGoUnderLineFour() {
         let card = Card(id: "c", rows: [comment("r")], labels: [PRLabel(name: "bug", color: "d73a4a")])
@@ -581,10 +594,11 @@ final class HeadingBandTests: XCTestCase {
         return LineEnvironment(k: k, now: 0, autoDismissDays: 3, context: CardContext.of(list, avatars: AvatarStore(loader: DismissedBandPressTests.NoImages())))
     }
 
-    /// DESIGN.md, "Colors", "Selection": a selected card's heading takes the
-    /// label-colored 1.5-point outline as the card's border (gray while
-    /// the list does not have the keys) and the veil; a selected row the
-    /// veil and a 2.5-point line on its left edge, and no outline.
+    /// DESIGN.md, "Colors", "Selection": a selected card keeps its 1-point
+    /// border and takes the ring outside it (a 1.5-point gap, a 1.5-point
+    /// ring in the label color, shown by its cell) and the veil over its
+    /// heading; a selected row in it takes the veil alone (no left line)
+    /// and the card the same ring.
     func testTheSelectionIsInTheLabelColor() throws {
         let card = Card(id: "c", author: "al", updatedAt: 0, rows: [
             Row(id: "r1", kind: .comment, text: "pushed a fix", actor: "al", occurredAt: 0, unread: false),
@@ -594,12 +608,16 @@ final class HeadingBandTests: XCTestCase {
         let shape = LineLayout.card(cardLine, width: 460, k: 1, now: 600)
         for dark in [false, true] {
             let view = CardLineView(frame: NSRect(origin: .zero, size: shape.size))
-            view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let cell = LineCell(view, identifier: NSUserInterfaceItemIdentifier("line.card"))
+            cell.frame = NSRect(x: 0, y: 0, width: 460, height: shape.size.height + 8)
+            cell.contentFrame = CGRect(x: 12, y: 0, width: shape.size.width, height: shape.size.height)
+            cell.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             view.wantsLayer = true
             let plain = ItemState()
             view.configure(cardLine, geometry: shape, env: env(k: 1), state: plain)
             view.updateLayer()
             XCTAssertEqual(view.layer?.borderWidth, 1, "dark \(dark)")
+            XCTAssertNil(cell.ringView.flatMap { $0.isHidden ? nil : $0 }, "dark \(dark): no ring")
             let idle = try XCTUnwrap(view.renderImage())
             let scale = CGFloat(idle.width) / shape.size.width
 
@@ -607,12 +625,17 @@ final class HeadingBandTests: XCTestCase {
             header.selected = .header(card: "c")
             view.configure(cardLine, geometry: shape, env: env(k: 1), state: header)
             view.updateLayer()
-            XCTAssertEqual(view.layer?.borderWidth, Palette.cardOutlineWidth, "dark \(dark): the outline")
-            var border = NSColor.clear
-            view.effectiveAppearance.performAsCurrentDrawingAppearance {
-                border = Palette.selectionLine.nsColor.usingColorSpace(.sRGB)!
+            XCTAssertEqual(view.layer?.borderWidth, 1, "dark \(dark): the card keeps its border")
+            let ring = try XCTUnwrap(cell.ringView)
+            XCTAssertFalse(ring.isHidden, "dark \(dark): the ring")
+            XCTAssertEqual(ring.frame, cell.contentFrame.insetBy(dx: -3, dy: -3), "dark \(dark): 1.5 of gap and 1.5 of ring outside the card")
+            ring.updateLayer()
+            XCTAssertEqual(ring.layer?.borderWidth, 1.5)
+            var label = NSColor.clear
+            ring.effectiveAppearance.performAsCurrentDrawingAppearance {
+                label = Palette.selectionLine.nsColor.usingColorSpace(.sRGB)!
             }
-            XCTAssertEqual(view.layer?.borderColor.flatMap { NSColor(cgColor: $0) }?.usingColorSpace(.sRGB), border, "dark \(dark)")
+            XCTAssertEqual(ring.layer?.borderColor.flatMap { NSColor(cgColor: $0) }?.usingColorSpace(.sRGB), label, "dark \(dark)")
             let veiled = try XCTUnwrap(view.renderImage())
             let spot = CGPoint(x: shape.header.maxX - 30, y: shape.header.maxY - 3)
             XCTAssertNotEqual(pixel(veiled, x: spot.x, y: spot.y, scale: scale), pixel(idle, x: spot.x, y: spot.y, scale: scale), "dark \(dark): the veil")
@@ -621,17 +644,18 @@ final class HeadingBandTests: XCTestCase {
             row.selected = .row(id: "r2", card: "c")
             view.configure(cardLine, geometry: shape, env: env(k: 1), state: row)
             view.updateLayer()
-            XCTAssertEqual(view.layer?.borderWidth, 1, "dark \(dark): no outline for a row")
+            XCTAssertEqual(view.layer?.borderWidth, 1, "dark \(dark)")
+            XCTAssertFalse(ring.isHidden, "dark \(dark): a row selected rings its card")
             let rowImage = try XCTUnwrap(view.renderImage())
             let frame = try XCTUnwrap(shape.rows.last?.frame)
             let y = frame.maxY - 3
-            // Right of the card's 1-point border, 2.5 points wide.
-            let line = pixel(rowImage, x: 3, y: y, scale: scale)
             let veil = pixel(rowImage, x: frame.maxX - 4, y: y, scale: scale)
             XCTAssertNotEqual(veil, pixel(idle, x: frame.maxX - 4, y: y, scale: scale), "dark \(dark): the row's veil")
-            XCTAssertNotEqual(line, veil, "dark \(dark): the left line")
-            XCTAssertEqual(pixel(rowImage, x: 1.5, y: y, scale: scale), line, "dark \(dark): from the border on")
-            XCTAssertEqual(pixel(rowImage, x: 4, y: y, scale: scale), veil, "dark \(dark): 2.5 points wide")
+            XCTAssertEqual(pixel(rowImage, x: 3, y: y, scale: scale), veil, "dark \(dark): no left line")
+
+            view.configure(cardLine, geometry: shape, env: env(k: 1), state: ItemState())
+            view.updateLayer()
+            XCTAssertTrue(ring.isHidden, "dark \(dark): not selected, no ring")
         }
     }
 

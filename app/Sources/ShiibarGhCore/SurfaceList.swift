@@ -74,9 +74,6 @@ public final class SurfaceListModel: ObservableObject {
     /// card of the selected item, or several with ⌘-click, ⇧-click, ⇧↑↓ and
     /// ⌘A. Not kept.
     @Quiet public private(set) var selectedCards = CardSelection() { didSet { refreshChrome(); selectionMoved() } }
-    /// The Grouping window shows over this surface (DESIGN.md, "All",
-    /// "Grouping settings"): the surface takes no input meanwhile.
-    @Published public var showsGrouping = false
     /// What the Dismiss confirmation sheet asks about while it shows (a
     /// card's ×, or `Dismiss all`; DESIGN.md, "Confirming ×", "`Dismiss
     /// all`"): the list takes no input meanwhile.
@@ -209,30 +206,23 @@ public final class SurfaceListModel: ObservableObject {
     /// ↺ Reset shows: a setting of what shows differs from its default.
     public var showsReset: Bool { !rowFilter.isDefault }
 
-    /// The controls with the unread mark: the tab's cards a control's
-    /// setting hides have a colored unread row. None in the Dismissed list
-    /// (DESIGN.md, "Filter", "Unread mark").
-    public var filterMarks: Set<FilterControl> {
-        showingDismissed ? [] : Listing.filterMarks(data.cards, tab: tab, filter: filter)
+    /// The line under the Filter row: the tab's cards with a colored
+    /// unread row its Filter hides. Not in the Dismissed list (DESIGN.md,
+    /// "Filter", "Hidden unread").
+    public var hiddenUnread: HiddenUnread {
+        showingDismissed ? .none : Listing.hiddenUnread(data.cards, tab: tab, filter: filter)
     }
+
+    /// Every status toggle of the Filter that shows is off: the list is
+    /// empty and its `Nothing matches` offers `Reset` (DESIGN.md, "Filter",
+    /// "First run, failure and empty"). An empty Dismissed list says `No
+    /// dismissed pull requests`, without `Reset`.
+    public var offersFilterReset: Bool { rowFilter.hidesEveryStatus && emptyText == EmptyState.nothingMatches }
 
     /// The Group button at the right end of the Filter row: All only, not
-    /// while the Dismissed list shows (DESIGN.md, "All", "Grouping
-    /// settings").
+    /// while the Dismissed list shows (DESIGN.md, "All", "Group menu"). It
+    /// opens the Group menu, which the row shows itself.
     public var showsGroupButton: Bool { tab == .all && !showingDismissed }
-
-    /// The Group button pressed: the Grouping window opens over this
-    /// surface.
-    public func openGrouping() {
-        guard showsGroupButton, !confirming else { return }
-        showsGrouping = true
-    }
-
-    /// The Grouping window closed (`Done`, Esc, its close button, ⌘W, or
-    /// its surface closing).
-    public func closeGrouping() {
-        if showsGrouping { showsGrouping = false }
-    }
 
     /// A confirmation sheet ends as `Cancel` does (a notification clicked).
     func endConfirmation() {
@@ -241,9 +231,10 @@ public final class SurfaceListModel: ObservableObject {
     }
 
     /// A control of the Filter row pressed: a change of the settings of
-    /// what shows (↺ back to the defaults), or the Grouping window.
+    /// what shows (↺ back to the defaults). The Group button changes none
+    /// (it opens the Group menu).
     public func pressFilter(_ control: FilterControl) {
-        if control == .group { return openGrouping() }
+        if control == .group { return }
         if control == .reset, !showsReset { return }
         if showingDismissed {
             data.setDismissedFilter(control.pressed(data.dismissedFilter))
@@ -262,7 +253,7 @@ public final class SurfaceListModel: ObservableObject {
         pressFilter(.muted(choice))
     }
 
-    /// A status toggle pressed: the last one on stays on.
+    /// A status toggle pressed: on or off (every status may be off).
     public func toggleStatus(_ status: PRStatus) {
         pressFilter(.status(status))
     }
@@ -841,9 +832,8 @@ public final class SurfaceListModel: ObservableObject {
 
     /// A key while the surface has the focus and the search field does not.
     public func press(_ key: Key) {
-        // A confirmation sheet or the Grouping window shows: the list takes
-        // no input.
-        guard !confirming, !showsGrouping else { return }
+        // A confirmation sheet shows: the list takes no input.
+        guard !confirming else { return }
         switch key {
         case .up, .down:
             // With several cards: from the edge of the selection, to the
@@ -1086,7 +1076,6 @@ public final class SurfaceListModel: ObservableObject {
     /// shown (dismissed, gone) only opens the tab (DESIGN.md, "macOS
     /// notifications").
     public func reveal(pr: String, waitForList: Bool = true) {
-        closeGrouping()
         confirmingDismiss = nil
         confirmingRemove = nil
         closeDismissedList()
@@ -1257,16 +1246,14 @@ public final class SurfaceListModel: ObservableObject {
     }
 
     /// The surface closed: a Dismiss or Remove confirmation ends as
-    /// `Cancel` does (nothing is dismissed or removed) and the Grouping
-    /// window closes (its changes were applied as they were made;
-    /// DESIGN.md, "Surface form").
+    /// `Cancel` does (nothing is dismissed or removed; DESIGN.md, "Surface
+    /// form").
     private func end() {
         openings += 1
         showingDismissed = false
         searchFocused = false
         confirmingDismiss = nil
         confirmingRemove = nil
-        showsGrouping = false
         clearSelectedCards()
         resetLinger()
     }

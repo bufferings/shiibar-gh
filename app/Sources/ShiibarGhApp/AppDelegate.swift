@@ -267,11 +267,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func showSettings(_ destination: SettingsDestination) {
-        // Settings keeps the app regular before anything else (a popover
-        // `Open in popover` opened never lets the app become an accessory
-        // app in between). The popover stays open (DESIGN.md, "Screens",
-        // "UI"; `SurfaceController.popoverShouldClose`).
+        // Settings keeps the app regular before the popover closes (a
+        // popover `Open in popover` opened goes without the app becoming an
+        // accessory app in between). The popover closes; a window stays
+        // open (DESIGN.md, "Screens").
         regularWindowOpened("settings")
+        surfaces.closePopover()
         settings.show(destination)
         if settingsWindow == nil {
             let window = NSWindow(

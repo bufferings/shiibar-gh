@@ -3,10 +3,12 @@
 // of icon controls drawn by the app: the four status toggles, a separator,
 // the Muted segment (Hide, Show, Only), a separator, Unread only, ↺ Reset
 // while a setting differs from its default, and in All the Group button at
-// the right end, which opens the Grouping window. While the Dismissed list
-// shows, its own row: no Unread only, no Group, no unread marks. The
-// controls scale with the text size and never take the keyboard focus, so
-// the keys keep working on the list and the search field.
+// the right end, which opens the Group menu (GroupMenu.swift). While the
+// Filter hides a card with a colored unread row, one line under the row
+// says how many (`HiddenUnread`). While the Dismissed list shows, its own
+// row: no Unread only, no Group, no such line. The controls scale with the
+// text size and never take the keyboard focus, so the keys keep working on
+// the list and the search field.
 //
 // AppKit API used, as declared in the SDK headers (NSControl.h, NSView.h,
 // NSResponder.h, NSButton.h): `refusesFirstResponder` (NSControl),
@@ -50,20 +52,34 @@ enum FilterRowLayout {
     /// ↺ Reset after Unread only, and the least room before Group.
     static let resetSpace: CGFloat = 6
     static let groupSpace: CGFloat = 6
-    /// The unread mark: 6 across, 1 from the top and 2 from the right of a
-    /// toggle, 2 and 3 of a part of the segment, ringed 1.5 points in the
-    /// list's ground.
-    static let mark: CGFloat = 6
-    static let markRing: CGFloat = 1.5
+    /// The line under the row while the Filter hides unread pull requests
+    /// (`HiddenUnread`): 20 high, the unread dot 7 across, 6 between the dot
+    /// and the 11-point text, inset as the row.
+    static let noticeHeight: CGFloat = 20
+    static let noticeDot: CGFloat = 7
+    static let noticeGap: CGFloat = 6
+    static let noticeFont: CGFloat = 11
 }
 
-/// The Filter row: its controls, their settings and marks.
+/// The Filter row: its controls and their settings, and the line under it.
 struct FilterRowState: Equatable {
     var controls: [FilterControl]
     var filter: ListFilter
-    var marks: Set<FilterControl>
     /// All's Group by, for the Group button's tooltip.
     var groupBy: GroupBy
+    /// The unread pull requests the Filter hides (none in the Dismissed
+    /// list).
+    var hidden: HiddenUnread = .none
+    /// The Dismissed list's row: its heading comes between the row and the
+    /// list, so the row keeps the whole room under it.
+    var dismissed = false
+
+    /// The room under the row (and its line), at the text scale `k`: 6k;
+    /// in a tab less the ring's room the list keeps over its first line
+    /// (`ListEntry.top`).
+    func bottom(k: CGFloat) -> CGFloat {
+        FilterRowLayout.bottom * k - (dismissed ? 0 : CardRing.room)
+    }
 }
 
 /// Where each control of the Filter row goes at text scale `k` in a row
@@ -152,30 +168,57 @@ struct FilterRowGeometry: Equatable {
         return nil
     }
 
-    /// The unread mark's circle of a control.
-    func markFrame(_ control: FilterControl) -> CGRect? {
-        guard let part = part(control) else { return nil }
-        let L = FilterRowLayout.self
-        let inSegment: Bool
-        if case .muted = control { inSegment = true } else { inSegment = false }
-        let top = (inSegment ? 2 : 1) * k
-        let right = (inSegment ? 3 : 2) * k
-        let side = L.mark * k
-        let frame = inSegment ? part.frame.insetBy(dx: 0, dy: -1) : part.frame
-        return CGRect(x: frame.maxX - right - side, y: frame.minY + top, width: side, height: side)
-    }
 }
 
-/// The Filter row of the surface: the tab's, or the Dismissed list's.
+/// The Filter row of the surface: the tab's, or the Dismissed list's; the
+/// line of hidden unread pull requests under it; then the room before the
+/// list (`FilterRowState.bottom`).
 struct FilterRowSlot: View {
     var list: SurfaceListModel
     @ObservedObject var state: Derived<FilterRowState>
+    /// The list's content, whose anchor tells the surface's least height
+    /// the line's height.
+    var content: ListContent
+    /// `Group Order…` of the Group menu.
+    var openGroupOrder: () -> Void
     @Environment(\.textScale) var k
 
     var body: some View {
-        FilterRowControl(state: state.value) { [list] control in list.pressFilter(control) }
-            .frame(height: FilterRowLayout.height * k)
-            .padding(.bottom, FilterRowLayout.bottom * k)
+        VStack(spacing: 0) {
+            FilterRowControl(state: state.value, list: list, openGroupOrder: openGroupOrder) { [list] control in list.pressFilter(control) }
+                .frame(height: FilterRowLayout.height * k)
+            if let text = state.value.hidden.text {
+                HiddenUnreadLine(text: text, toolTip: state.value.hidden.toolTip)
+                    .background(SurfaceAnchor(content: content, part: .notice))
+            }
+        }
+        .padding(.bottom, state.value.bottom(k: k))
+    }
+}
+
+/// The line under the Filter row while the Filter hides a card with a
+/// colored unread row (DESIGN.md, "Filter", "Hidden unread"): the unread
+/// dot and `N unread pull requests hidden by the filter`. No button and no
+/// action; its tooltip names what hides them. Like the bands, the
+/// surface's least height leaves it out (the list gets less room).
+struct HiddenUnreadLine: View {
+    var text: String
+    var toolTip: String
+    @Environment(\.textScale) var k
+
+    var body: some View {
+        let L = FilterRowLayout.self
+        HStack(spacing: L.noticeGap * k) {
+            Circle().fill(Palette.unread.color).frame(width: L.noticeDot * k, height: L.noticeDot * k)
+            Text(text).font(.system(size: L.noticeFont * k)).foregroundColor(Palette.secondary.color).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, FilterRowLayout.inset + 2)
+        .frame(height: L.noticeHeight * k)
+        .contentShape(Rectangle())
+        .quickHelp(toolTip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
     }
 }
 
@@ -183,11 +226,19 @@ struct FilterRowSlot: View {
 /// controls keep their size whatever the text size. Mouse only; assistive
 /// apps see one element per control, named as its tooltip with its state.
 final class FilterRowView: NSView {
-    var state = FilterRowState(controls: [], filter: ListFilter(), marks: [], groupBy: .none) {
+    var state = FilterRowState(controls: [], filter: ListFilter(), groupBy: .none) {
         didSet { if state != oldValue { relayout() } }
     }
     var k: CGFloat = 1 { didSet { if k != oldValue { relayout() } } }
     var press: (FilterControl) -> Void = { _ in }
+    /// The Group menu, opened by the Group button (GroupMenu.swift).
+    var groupMenu: GroupMenuController? {
+        didSet {
+            groupMenu?.onOpenChange = { [weak self] open in self?.groupMenuOpen = open }
+        }
+    }
+    /// The Group menu shows: the Group button is drawn on.
+    private(set) var groupMenuOpen = false { didSet { if groupMenuOpen != oldValue { needsDisplay = true; updateAccessibility() } } }
 
     private var hovered: FilterControl? { didSet { if hovered != oldValue { needsDisplay = true } } }
     private var pressed: FilterControl? { didSet { if pressed != oldValue { needsDisplay = true } } }
@@ -232,12 +283,26 @@ final class FilterRowView: NSView {
     }
 
     func act(_ control: FilterControl) {
+        if control == .group, let groupMenu, let part = geometry.part(.group) {
+            // The menu shows the button on, without the hover or press
+            // shade over it until the menu closes (popUp returns then).
+            hovered = nil
+            pressed = nil
+            groupMenu.popUp(under: part.frame, in: self)
+            return
+        }
         press(control)
     }
 
-    /// The tooltip of a control: its text, and the mark's line under it.
+    /// Drawn on: the setting's state, and the Group button while its menu
+    /// shows.
+    func isOn(_ control: FilterControl) -> Bool {
+        control == .group ? groupMenuOpen : control.isOn(state.filter)
+    }
+
+    /// The tooltip of a control.
     func toolTip(_ control: FilterControl) -> String {
-        control.toolTip(groupBy: state.groupBy, marked: state.marks.contains(control))
+        control.toolTip(groupBy: state.groupBy)
     }
 
     // MARK: Drawing
@@ -266,7 +331,7 @@ final class FilterRowView: NSView {
             for part in geometry.parts {
                 guard case .muted = part.control else { continue }
                 if part.control.isOn(state.filter) {
-                    Palette.fill.nsColor.setFill()
+                    Palette.onFill.nsColor.setFill()
                     part.frame.fill(using: .sourceOver)
                 }
                 if hovered == part.control || pressed == part.control {
@@ -286,11 +351,11 @@ final class FilterRowView: NSView {
             outline.stroke()
         }
         for part in geometry.parts {
-            let on = part.control.isOn(state.filter)
+            let on = isOn(part.control)
             if case .muted = part.control {} else {
                 let path = NSBezierPath(roundedRect: part.frame, xRadius: L.toggleRadius * k, yRadius: L.toggleRadius * k)
                 if on {
-                    Palette.fill.nsColor.setFill()
+                    Palette.onFill.nsColor.setFill()
                     path.fill()
                 }
                 if hovered == part.control || pressed == part.control {
@@ -303,14 +368,18 @@ final class FilterRowView: NSView {
             let square = CGRect(x: part.frame.midX - glyph / 2, y: part.frame.midY - glyph / 2, width: glyph, height: glyph)
             // The lines keep their width at every text size (DESIGN.md,
             // "Constants").
-            Shapes.icon(icon.withLineWidth(icon.lineWidth / k), in: square, color: on ? Palette.text.nsColor : Palette.secondary.nsColor)
+            Shapes.icon(icon.withLineWidth(icon.lineWidth / k), in: square, color: Self.ink(part.control, on: on))
         }
-        for control in state.marks {
-            guard let frame = geometry.markFrame(control) else { continue }
-            Palette.background.nsColor.setFill()
-            NSBezierPath(ovalIn: frame.insetBy(dx: -L.markRing, dy: -L.markRing)).fill()
-            Palette.unread.nsColor.setFill()
-            NSBezierPath(ovalIn: frame).fill()
+    }
+
+    /// A glyph's color (DESIGN.md, "Colors", "On and selected buttons"): on,
+    /// the label color; an off toggle or part, the tertiary label color; ↺
+    /// and the Group button are buttons, in the secondary label color.
+    static func ink(_ control: FilterControl, on: Bool) -> NSColor {
+        if on { return Palette.text.nsColor }
+        switch control {
+        case .reset, .group: return Palette.secondary.nsColor
+        case .status, .muted, .unreadOnly: return Palette.tertiary.nsColor
         }
     }
 
@@ -393,7 +462,7 @@ final class FilterRowView: NSView {
         }
         for (element, part) in zip(elements, parts) {
             element.update(
-                name: part.control.accessibilityName(filter: state.filter, groupBy: state.groupBy, marked: state.marks.contains(part.control)),
+                name: part.control.accessibilityName(filter: state.filter, groupBy: state.groupBy),
                 on: part.control.isOn(state.filter), frame: part.frame
             )
         }
@@ -418,7 +487,8 @@ final class FilterControlElement: NSAccessibilityElement {
         switch control {
         case .status, .unreadOnly: setAccessibilityRole(.checkBox)
         case .muted: setAccessibilityRole(.radioButton)
-        case .reset, .group: setAccessibilityRole(.button)
+        case .reset: setAccessibilityRole(.button)
+        case .group: setAccessibilityRole(.menuButton)
         }
         setAccessibilityParent(owner)
     }
@@ -440,6 +510,8 @@ final class FilterControlElement: NSAccessibilityElement {
 
 struct FilterRowControl: NSViewRepresentable {
     var state: FilterRowState
+    var list: SurfaceListModel
+    var openGroupOrder: () -> Void
     var press: (FilterControl) -> Void
     @Environment(\.textScale) var k
 
@@ -447,6 +519,7 @@ struct FilterRowControl: NSViewRepresentable {
         let view = FilterRowView(frame: .zero)
         view.setContentHuggingPriority(.required, for: .vertical)
         view.setContentCompressionResistancePriority(.required, for: .vertical)
+        view.groupMenu = GroupMenuController(list: list)
         update(view)
         return view
     }
@@ -457,6 +530,7 @@ struct FilterRowControl: NSViewRepresentable {
 
     private func update(_ view: FilterRowView) {
         view.press = press
+        view.groupMenu?.openGroupOrder = openGroupOrder
         view.k = k
         view.state = state
     }
@@ -725,15 +799,16 @@ final class ModeSwitchView: NSView {
             path.addLine(to: CGPoint(x: box.minX, y: box.minY))
         }
         path.closeSubpath()
-        // On: the gray ground and the label color (DESIGN.md, "Colors",
-        // "On and selected buttons"); the border stays the separator.
-        let ink = on ? Palette.text.nsColor : Palette.secondary.nsColor
+        // On: the gray ground and the label color; off, the tertiary label
+        // color (DESIGN.md, "Colors", "On and selected buttons"); the
+        // border stays the separator.
+        let ink = on ? Palette.text.nsColor : Palette.tertiary.nsColor
         context.addPath(path)
         context.setFillColor(Palette.surface.nsColor.cgColor)
         context.fillPath()
         if on {
             context.addPath(path)
-            context.setFillColor(Palette.fill.nsColor.cgColor)
+            context.setFillColor(Palette.onFill.nsColor.cgColor)
             context.fillPath()
         }
         let stroke = Palette.border.nsColor
