@@ -203,4 +203,60 @@ final class NamesAndKeysTests: XCTestCase {
         XCTAssertFalse(SurfaceRules.closesPopoverOnResign(shown: true, measuring: true))
         XCTAssertFalse(SurfaceRules.closesPopoverOnResign(shown: false, measuring: false))
     }
+
+    /// The popover's own close is refused while Settings or the Grouping
+    /// window is key, and during the switch to a regular app; the app's
+    /// own closes always go ahead.
+    func testThePopoverStaysOpenOverSettingsAndGrouping() {
+        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: false, keyIsSettingsOrGrouping: false, switching: false), "another window of the app")
+        XCTAssertFalse(SurfaceRules.allowsPopoverClose(inCode: false, keyIsSettingsOrGrouping: true, switching: false))
+        XCTAssertFalse(SurfaceRules.allowsPopoverClose(inCode: false, keyIsSettingsOrGrouping: false, switching: true))
+        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: true, keyIsSettingsOrGrouping: true, switching: false), "the icon or a shortcut")
+        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: true, keyIsSettingsOrGrouping: false, switching: true))
+    }
+
+    /// The Grouping window gives the key back only when the user closed it
+    /// and its surface still shows.
+    func testClosingTheGroupingWindowReturnsTheKey() {
+        XCTAssertTrue(SurfaceRules.groupingCloseReturnsKey(byUser: true, surfaceVisible: true))
+        XCTAssertFalse(SurfaceRules.groupingCloseReturnsKey(byUser: false, surfaceVisible: true), "a notification or the surface closing")
+        XCTAssertFalse(SurfaceRules.groupingCloseReturnsKey(byUser: true, surfaceVisible: false))
+    }
+
+    /// The Dock bounce: the resign it causes is dropped once the app is
+    /// active again.
+    func testTheResignDuringTheActivationSwitchIsDropped() {
+        var s = ActivationSwitch()
+        XCTAssertTrue(s.resigned(), "no switch: applies now")
+        s.began()
+        XCTAssertFalse(s.resigned())
+        s.becameActive()
+        XCTAssertTrue(s.inProgress, "before the app's own activation call")
+        s.reactivating()
+        s.becameActive()
+        XCTAssertFalse(s.inProgress)
+        XCTAssertFalse(s.deadline(active: true))
+        XCTAssertFalse(s.deadline(active: false), "already ended")
+        XCTAssertTrue(s.resigned(), "after the switch: applies now")
+    }
+
+    /// The app is still not active at the deadline: the deferred resign
+    /// applies then.
+    func testTheDeferredResignAppliesAtTheDeadline() {
+        var s = ActivationSwitch()
+        s.began()
+        XCTAssertFalse(s.resigned())
+        s.reactivating()
+        XCTAssertTrue(s.deadline(active: false))
+        XCTAssertFalse(s.inProgress)
+
+        s.began()
+        XCTAssertFalse(s.resigned())
+        s.reactivating()
+        XCTAssertFalse(s.deadline(active: true), "active again")
+
+        s.began()
+        s.reactivating()
+        XCTAssertFalse(s.deadline(active: false), "no resign happened")
+    }
 }

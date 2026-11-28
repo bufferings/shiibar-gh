@@ -133,7 +133,10 @@ final class GroupingWindowController: NSObject, NSWindowDelegate {
     let list: SurfaceListModel
     private let state: GroupingState
     private let host: NSHostingView<GroupingView>
-    private weak var surface: NSWindow?
+    private(set) weak var surface: NSWindow?
+    /// Closed by `Done`, Esc, ⌘W or its close button (not by its surface
+    /// closing or a notification): the surface becomes key again.
+    private(set) var closedByUser = false
     private var cancellables: Set<AnyCancellable> = []
 
     init(list: SurfaceListModel, over surface: NSWindow, appearance: NSAppearance?) {
@@ -154,11 +157,11 @@ final class GroupingWindowController: NSObject, NSWindowDelegate {
         self.panel = panel
         host = NSHostingView(rootView: GroupingView(model: list.data, state: state, done: {}))
         super.init()
-        host.rootView = GroupingView(model: list.data, state: state) { [weak list] in list?.closeGrouping() }
+        host.rootView = GroupingView(model: list.data, state: state) { [weak self] in self?.userClosed() }
         host.sizingOptions = []
         panel.contentView = host
         panel.delegate = self
-        panel.onDone = { [weak list] in list?.closeGrouping() }
+        panel.onDone = { [weak self] in self?.userClosed() }
         // The height follows the tab and the Order tab's list.
         Publishers.Merge(state.objectWillChange.map { _ in () }, list.data.objectWillChange.map { _ in () })
             .sink { [weak self] in DispatchQueue.main.async { self?.fit(keepingTop: true) } }
@@ -209,6 +212,11 @@ final class GroupingWindowController: NSObject, NSWindowDelegate {
         panel.setFrame(frame, display: true)
     }
 
+    private func userClosed() {
+        closedByUser = true
+        list.closeGrouping()
+    }
+
     func close() {
         cancellables = []
         panel.parent?.removeChildWindow(panel)
@@ -219,7 +227,7 @@ final class GroupingWindowController: NSObject, NSWindowDelegate {
 
     /// The close button.
     nonisolated func windowWillClose(_ notification: Notification) {
-        MainActor.assumeIsolated { list.closeGrouping() }
+        MainActor.assumeIsolated { userClosed() }
     }
 }
 

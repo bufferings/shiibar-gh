@@ -86,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
         }
         surfaces.onQuit = { [weak self] in self?.quit() }
+        surfaces.isSettings = { [weak self] window in window === self?.settingsWindow }
         surfaces.onWindowOpened = { [weak self] account in self?.regularWindowOpened("window:" + account) }
         surfaces.onWindowClosed = { [weak self] account in self?.regularWindowClosed("window:" + account) }
         surfaces.onHoldPopover = { [weak self] in self?.regularWindows.holdPopover() }
@@ -213,9 +214,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // an app already active keeps the previous app's menu bar after the
         // switch until activation leaves and comes back, so it bounces
         // through the Dock, which has no menu bar of its own.
+        // The popover stays open through the bounce: its resign is deferred
+        // (DESIGN.md, "UI"; `ActivationSwitch`).
         if let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first {
+            surfaces.activationSwitchBegan()
             dock.activate(options: [])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                self?.surfaces.activationSwitchReactivating()
                 NSApp.activate(ignoringOtherApps: true)
             }
         } else {
@@ -262,11 +267,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func showSettings(_ destination: SettingsDestination) {
-        // Settings keeps the app regular before the popover closes (a
-        // popover `Open in popover` opened goes without the app becoming an
-        // accessory app in between).
+        // Settings keeps the app regular before anything else (a popover
+        // `Open in popover` opened never lets the app become an accessory
+        // app in between). The popover stays open (DESIGN.md, "Screens",
+        // "UI"; `SurfaceController.popoverShouldClose`).
         regularWindowOpened("settings")
-        surfaces.closePopover()
         settings.show(destination)
         if settingsWindow == nil {
             let window = NSWindow(

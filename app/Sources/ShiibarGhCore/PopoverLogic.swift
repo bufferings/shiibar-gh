@@ -637,6 +637,81 @@ public enum SurfaceRules {
         shown && !measuring
     }
 
+    /// DESIGN.md, "Screens" and "UI": `popoverShouldClose`. A `.transient`
+    /// popover closes by itself when another window of the app becomes key
+    /// or is pressed. That close is refused while the key window is
+    /// Settings (or a sheet on it) or the Grouping window over the popover,
+    /// and while the switch to a regular app is in progress
+    /// (`ActivationSwitch`). A close the app asks for itself (`inCode`: the
+    /// icon, a global shortcut, the app resigning) always goes ahead.
+    /// DESIGN.md, "Grouping settings": closed by `Done`, Esc, ⌘W or its
+    /// close button, the Grouping window gives the key back to the surface
+    /// it was opened from. Closed because the surface closes or for a
+    /// notification, it does not (those rules decide what comes forward).
+    public static func groupingCloseReturnsKey(byUser: Bool, surfaceVisible: Bool) -> Bool {
+        byUser && surfaceVisible
+    }
+
+    public static func allowsPopoverClose(inCode: Bool, keyIsSettingsOrGrouping: Bool, switching: Bool) -> Bool {
+        inCode || (!keyIsSettingsOrGrouping && !switching)
+    }
+}
+
+/// DESIGN.md, "UI" and "Switching to a regular app": becoming a regular
+/// app bounces activation through the Dock, so the app resigns and becomes
+/// active again right away. The switch runs from before the Dock is
+/// activated until the first `didBecomeActive` after the app's own
+/// activation call, or until the deadline. A `didResignActive` meanwhile is
+/// deferred: when the switch ends at the deadline with the app not active,
+/// it applies then; when the app became active again, it is dropped.
+public struct ActivationSwitch: Equatable {
+    public enum Phase: Equatable { case idle, bouncing, reactivating }
+    public private(set) var phase: Phase = .idle
+    public private(set) var resignDeferred = false
+
+    public init() {}
+
+    public var inProgress: Bool { phase != .idle }
+
+    /// Before the Dock is activated.
+    public mutating func began() {
+        phase = .bouncing
+        resignDeferred = false
+    }
+
+    /// The app's own activation call after the bounce.
+    public mutating func reactivating() {
+        if phase == .bouncing { phase = .reactivating }
+    }
+
+    /// `didResignActive`: true when it applies now (no switch in progress).
+    public mutating func resigned() -> Bool {
+        guard inProgress else { return true }
+        resignDeferred = true
+        return false
+    }
+
+    /// `didBecomeActive`: ends the switch once the app's own activation
+    /// call was made; the deferred resign is dropped.
+    public mutating func becameActive() {
+        guard phase == .reactivating else { return }
+        phase = .idle
+        resignDeferred = false
+    }
+
+    /// The deadline: ends a switch still in progress. True when a deferred
+    /// resign applies now (the app is not active).
+    public mutating func deadline(active: Bool) -> Bool {
+        guard inProgress else { return false }
+        let applies = resignDeferred && !active
+        phase = .idle
+        resignDeferred = false
+        return applies
+    }
+}
+
+extension SurfaceRules {
+
     /// The app's icon shows when there is no account (DESIGN.md,
     /// "Screens").
     public static func showsAppIcon(_ accounts: [Account]) -> Bool {

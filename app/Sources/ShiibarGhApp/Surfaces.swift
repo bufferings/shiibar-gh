@@ -51,6 +51,12 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     var onPinsChanged: ((_ closing: String?) -> Void)?
     /// A popover is being replaced by another one (`toggle`).
     private var replacingPopover = false
+    /// The app is closing the popover itself (`closePopoverInCode`).
+    private var closingInCode = false
+    /// The switch to a regular app in progress (`ActivationSwitch`).
+    private var activationSwitch = ActivationSwitch()
+    /// Whether a window is the Settings window (set by the app delegate).
+    var isSettings: ((NSWindow) -> Bool)?
     /// The popover closed on the press of a menu bar icon and its close is
     /// reported after that icon's action (`SurfaceRules.popoverCloseWaitsForIcon`).
     private var closeAwaitsIcon = false
@@ -128,10 +134,21 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         // app stops being active, and `popoverShouldClose` is not called;
         // this notification is still sent.
         NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.appResignedActive() } }
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    // Deferred during the switch to a regular app (`ActivationSwitch`).
+                    guard let self, self.activationSwitch.resigned() else { return }
+                    self.appResignedActive()
+                }
+            }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.becameActiveAt = ProcessInfo.processInfo.systemUptime } }
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.becameActiveAt = ProcessInfo.processInfo.systemUptime
+                    self?.activationSwitch.becameActive()
+                }
+            }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.menusTracking += 1 } }
@@ -169,7 +186,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// (`.applicationDefined`) stays; a window is not a popover and stays.
     func appResignedActive() {
         guard SurfaceRules.closesPopoverOnResign(shown: popover.isShown, measuring: popover.behavior == .applicationDefined) else { return }
-        popover.performClose(nil)
+        closePopoverInCode()
     }
 
     func applyAppearance(_ name: NSAppearance.Name) {
@@ -215,7 +232,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         let ids = accounts.map(\.id)
         for id in items.keys where !ids.contains(id) {
             if let item = items.removeValue(forKey: id) { remove(item) }
-            if popoverAccount == id { popover.performClose(nil) }
+            if popoverAccount == id { closePopoverInCode() }
         }
         for id in panels.keys where !ids.contains(id) {
             panels[id]?.close()
@@ -255,7 +272,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         } else if let fallback {
             remove(fallback)
             self.fallback = nil
-            if popoverAccount == nil { popover.performClose(nil) }
+            if popoverAccount == nil { closePopoverInCode() }
         }
     }
 
@@ -320,11 +337,11 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         guard !blocked else { return }
         if popover.isShown {
             if popoverAccount == nil {
-                popover.performClose(nil)
+                closePopoverInCode()
                 return
             }
             replacingPopover = true
-            popover.performClose(nil)
+            closePopoverInCode()
         }
         present(account: nil, from: sender)
         replacingPopover = false
@@ -465,7 +482,56 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     }
 
     func closePopover() {
+        closePopoverInCode()
+    }
+
+    /// Every close the app asks for itself goes through here, so that
+    /// `popoverShouldClose` lets it go ahead (`SurfaceRules.allowsPopoverClose`).
+    private func closePopoverInCode() {
+        closingInCode = true
+        defer { closingInCode = false }
         popover.performClose(nil)
+    }
+
+    /// DESIGN.md, "Screens" and "UI": a `.transient` popover closes by
+    /// itself when another window of the app becomes key or is pressed.
+    /// Settings and the Grouping window over the popover leave it open.
+    nonisolated func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        MainActor.assumeIsolated {
+            SurfaceRules.allowsPopoverClose(
+                inCode: closingInCode, keyIsSettingsOrGrouping: NSApp.keyWindow.map(isSettingsOrGrouping) ?? false,
+                switching: activationSwitch.inProgress
+            )
+        }
+    }
+
+    /// Settings (or a sheet on it), or the Grouping window over the popover.
+    private func isSettingsOrGrouping(_ window: NSWindow) -> Bool {
+        if let isSettings, isSettings(window) || window.sheetParent.map(isSettings) == true { return true }
+        guard let account = popoverAccount, let grouping = groupings[Self.groupingKey(account, .popover)]?.panel else { return false }
+        return window === grouping || window.sheetParent === grouping
+    }
+
+    // MARK: - Switching to a regular app
+
+    /// Becoming a regular app bounces activation through the Dock
+    /// (`AppDelegate.regularWindowOpened`): before the Dock is activated.
+    func activationSwitchBegan() {
+        activationSwitch.began()
+    }
+
+    /// The app's own activation call after the bounce. The switch ends at
+    /// the next `didBecomeActive`, or 1 second later at the latest: then a
+    /// resign deferred meanwhile closes the popover if the app is not
+    /// active.
+    func activationSwitchReactivating() {
+        activationSwitch.reactivating()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.activationSwitch.deadline(active: NSApp.isActive) else { return }
+                self.appResignedActive()
+            }
+        }
     }
 
     nonisolated func popoverDidClose(_ notification: Notification) {
@@ -590,7 +656,14 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     private func grouping(_ shows: Bool, account: String, surface: Surface) {
         let key = Self.groupingKey(account, surface)
         if !shows {
-            groupings.removeValue(forKey: key)?.close()
+            guard let controller = groupings.removeValue(forKey: key) else { return }
+            let window = controller.surface
+            controller.close()
+            // Keyboard input goes back to the surface's list (DESIGN.md,
+            // "Grouping settings").
+            if SurfaceRules.groupingCloseReturnsKey(byUser: controller.closedByUser, surfaceVisible: window?.isVisible == true) {
+                window?.makeKey()
+            }
             return
         }
         guard groupings[key] == nil else { return }
@@ -613,7 +686,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         guard let button = items[account]?.button else { return false }
         if popover.isShown {
             replacingPopover = true
-            popover.performClose(nil)
+            closePopoverInCode()
         }
         present(account: account, from: button)
         replacingPopover = false
