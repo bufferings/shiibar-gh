@@ -104,8 +104,8 @@ enum PerfMode {
     }
 
     /// A window the snapshots draw as if it were key: a hidden window of an
-    /// app that is not active never is, and the selection's accent tint
-    /// shows only in a key window (ListTable.swift, `ListLook`).
+    /// app that is not active never is, and the selection's label-colored
+    /// lines show only in a key window (ListTable.swift, `ListLook`).
     @MainActor static weak var assumedKeyWindow: NSWindow?
 
     /// The name of the measurement mode's scratch defaults. The values are
@@ -1958,7 +1958,7 @@ final class PerfRunner: NSObject {
             snapshot(holder, directory + "/bands\(suffix).png")
         }
         // The menu bar image with the dot and the triangle, on a light and a
-        // dark menu bar strip, in the accent color of this run.
+        // dark menu bar strip.
         for barDark in [false, true] {
             let appearance = NSAppearance(named: barDark ? .darkAqua : .aqua)!
             let image = MenuBarImage.make(color: .none, marks: MenuBarMarks(dot: true, triangle: true), appearance: appearance)

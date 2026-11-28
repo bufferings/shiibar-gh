@@ -13,8 +13,7 @@
 // `acceptsFirstResponder` (NSResponder) and `canBecomeKeyView` (NSView),
 // overridden to NO here, and `becomeFirstResponder` (NSResponder) too,
 // because `makeFirstResponder:` does not ask `acceptsFirstResponder` before
-// it and would otherwise give a control the focus;
-// `NSButton(checkboxWithTitle:target:action:)`. A test (ShiibarGhAppTests,
+// it and would otherwise give a control the focus. A test (ShiibarGhAppTests,
 // FilterControlsTests) checks that none of the controls becomes the first
 // responder, asked in code or by Tab.
 
@@ -251,14 +250,19 @@ final class FilterRowView: NSView {
             Palette.border.nsColor.setFill()
             line.fill()
         }
-        // The Muted segment: the chosen part's ground, the lines between the
-        // parts inside them, the outer border; all clipped to its outline.
+        // The Muted segment: the card's color under every part, the gray
+        // ground over the chosen part (DESIGN.md, "Colors", "On and
+        // selected buttons", as the display-mode switch), the lines between
+        // the parts inside them, the outer border; all clipped to its
+        // outline.
         if geometry.segment != .zero {
             let outline = NSBezierPath(
                 roundedRect: geometry.segment.insetBy(dx: 0.5, dy: 0.5), xRadius: L.segmentRadius * k - 0.5, yRadius: L.segmentRadius * k - 0.5
             )
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(roundedRect: geometry.segment, xRadius: L.segmentRadius * k, yRadius: L.segmentRadius * k).addClip()
+            Palette.surface.nsColor.setFill()
+            geometry.segment.fill()
             for part in geometry.parts {
                 guard case .muted = part.control else { continue }
                 if part.control.isOn(state.filter) {
@@ -305,7 +309,7 @@ final class FilterRowView: NSView {
             guard let frame = geometry.markFrame(control) else { continue }
             Palette.background.nsColor.setFill()
             NSBezierPath(ovalIn: frame.insetBy(dx: -L.markRing, dy: -L.markRing)).fill()
-            Palette.accent.nsColor.setFill()
+            Palette.unread.nsColor.setFill()
             NSBezierPath(ovalIn: frame).fill()
         }
     }
@@ -465,54 +469,142 @@ struct FilterRowControl: NSViewRepresentable {
 
 // MARK: - Controls that never take the keyboard focus
 
-/// A checkbox (NSButton) for the mouse only.
-final class NoFocusCheckbox: NSButton {
+/// The `Don't ask again` checkbox of the × and `Dismiss all` confirmation
+/// (DESIGN.md, "Confirming ×", "Colors"), drawn by the app in the label
+/// color, as the rest of the list's sheets, with the layout of a standard
+/// checkbox (`NSButton` with `checkboxWithTitle:`, measured on macOS 27.2):
+/// a 16 × 16 box frame, the title 22 points from the left edge, 16 points
+/// high or the title's height; mouse only (it never takes the keyboard focus, so Space does
+/// not reach it); for VoiceOver a checkbox named by its title, valued 0 or
+/// 1, pressed to toggle.
+final class LabelCheckbox: NSView {
+    static let box: CGFloat = 16
+    static let titleX: CGFloat = 22
+
+    var title = "" { didSet { if title != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true; setAccessibilityLabel(title) } } }
+    var font = NSFont.systemFont(ofSize: 12) { didSet { if font != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    var isOn = false { didSet { if isOn != oldValue { needsDisplay = true } } }
+    /// Makes the change and returns the value the box then shows.
+    var press: () -> Bool = { false }
+    private var pressing = false { didSet { if pressing != oldValue { needsDisplay = true } } }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.checkBox)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
     override var canBecomeKeyView: Bool { false }
     override func becomeFirstResponder() -> Bool { false }
+
+    override var intrinsicContentSize: NSSize {
+        let text = (title as NSString).size(withAttributes: [.font: font])
+        return NSSize(width: Self.titleX + ceil(text.width), height: max(Self.box, ceil(text.height)))
+    }
+
+    override func accessibilityValue() -> Any? { NSNumber(value: isOn ? 1 : 0) }
+
+    override func accessibilityPerformPress() -> Bool {
+        toggle()
+        return true
+    }
+
+    private func toggle() {
+        isOn = press()
+        NSAccessibility.post(element: self, notification: .valueChanged)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        pressing = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        pressing = bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressing = false
+        if inside { toggle() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    /// The box, 14 points in its 16-point frame, vertically centered: on,
+    /// filled in the label color with the ✓ in the card's color; off, the
+    /// card's color with a gray border. Pressed, a light shade over it.
+    override func draw(_ dirtyRect: NSRect) {
+        let frame = CGRect(x: 0, y: (bounds.height - Self.box) / 2, width: Self.box, height: Self.box)
+        let box = frame.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5)
+        if isOn {
+            Palette.control.nsColor.setFill()
+            path.fill()
+            let check = NSBezierPath()
+            check.move(to: CGPoint(x: box.minX + 3.2, y: box.midY + 0.2))
+            check.line(to: CGPoint(x: box.minX + 5.8, y: box.maxY - 3.4))
+            check.line(to: CGPoint(x: box.maxX - 3, y: box.minY + 3.4))
+            check.lineWidth = 1.8
+            check.lineCapStyle = .round
+            check.lineJoinStyle = .round
+            Palette.surface.nsColor.setStroke()
+            check.stroke()
+        } else {
+            Palette.surface.nsColor.setFill()
+            path.fill()
+            let edge = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
+            edge.lineWidth = 1
+            Palette.secondary.nsColor.setStroke()
+            edge.stroke()
+        }
+        if pressing {
+            Palette.hoverShade.nsColor.setFill()
+            path.fill()
+        }
+        let text = (title as NSString).size(withAttributes: [.font: font])
+        (title as NSString).draw(
+            at: CGPoint(x: Self.titleX, y: (bounds.height - text.height) / 2),
+            withAttributes: [.font: font, .foregroundColor: Palette.text.nsColor]
+        )
+    }
 }
 
-/// A standard checkbox. `press` makes the change and returns the value the
-/// box then shows.
+/// The app-drawn checkbox in SwiftUI. `press` makes the change and returns
+/// the value the box then shows.
 struct CheckBox: NSViewRepresentable {
     var title: String
     var on: Bool
     var press: () -> Bool
     @Environment(\.textScale) var k
 
-    final class Coordinator: NSObject {
-        var press: () -> Bool = { false }
-
-        @objc func pressed(_ sender: NSButton) {
-            sender.state = press() ? .on : .off
-        }
+    func makeNSView(context: Context) -> LabelCheckbox {
+        let box = LabelCheckbox(frame: .zero)
+        box.setContentHuggingPriority(.required, for: .horizontal)
+        box.setContentCompressionResistancePriority(.required, for: .horizontal)
+        update(box)
+        return box
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NoFocusCheckbox {
-        let button = NoFocusCheckbox(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.pressed(_:)))
-        button.refusesFirstResponder = true
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        update(button, context: context)
-        return button
+    func updateNSView(_ box: LabelCheckbox, context: Context) {
+        update(box)
     }
 
-    func updateNSView(_ button: NoFocusCheckbox, context: Context) {
-        update(button, context: context)
+    private func update(_ box: LabelCheckbox) {
+        box.press = press
+        box.font = NSFont.systemFont(ofSize: 12 * k)
+        box.title = title
+        box.isOn = on
     }
 
-    private func update(_ button: NoFocusCheckbox, context: Context) {
-        context.coordinator.press = press
-        let font = NSFont.systemFont(ofSize: 12 * k)
-        if button.font != font { button.font = font }
-        if button.title != title { button.title = title }
-        let state: NSControl.StateValue = on ? .on : .off
-        if button.state != state { button.state = state }
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoFocusCheckbox, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LabelCheckbox, context: Context) -> CGSize? {
         nsView.intrinsicContentSize
     }
 }

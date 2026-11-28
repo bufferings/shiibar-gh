@@ -66,7 +66,7 @@ final class HighlightTests: XCTestCase {
         let comment = row("c", pr: "p#1", kind: .comment, text: "Mini  change\nfor all", actor: "alice", at: 0)
         let p = RowPresentation(comment, now: 120)
         XCTAssertEqual(p.actor, "alice")
-        XCTAssertEqual(p.time, "2 min ago")
+        XCTAssertEqual(p.time, "2m ago")
         XCTAssertEqual(Highlight.row(words, comment, p), Highlight.RowMatches(actor: [0..<2], body: [0..<3, 16..<18]),
                        "not the `min` of the time; the body as normalized")
         let merged = row("m", pr: "p#1", kind: .merged, actor: "alice")
@@ -75,8 +75,8 @@ final class HighlightTests: XCTestCase {
         XCTAssertEqual(Highlight.row(words, merged, mp), Highlight.RowMatches(actor: [0..<2]), "the name on line 1")
         let checks = row("k", pr: "p#1", kind: .checksFailed, text: "build", actor: "alice")
         XCTAssertEqual(Highlight.row(words, checks, RowPresentation(checks, now: 0)).actor, [], "no name on a state change")
-        let author = Highlight.author(words, author: "alice", times: "opened 3 days ago by alice · updated 2 min ago")
-        XCTAssertEqual(author, [21..<23], "the login only")
+        let author = Highlight.author(words, author: "alice", times: "opened 3d ago by alice · updated 2m ago")
+        XCTAssertEqual(author, [17..<19], "the login only")
     }
 
     /// A match in a hidden part marks what hides it, whether or not another

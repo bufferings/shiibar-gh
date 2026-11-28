@@ -523,7 +523,8 @@ public enum PopoverLogic {
 
 // MARK: - Open surfaces
 
-/// The popover, or the always-on-top window while it has the focus.
+/// The popover, or the always-on-top window while it counts as open
+/// (`WindowFocus`).
 public enum Surface: String, Hashable {
     case popover
     case window
@@ -563,6 +564,57 @@ public struct OpenSurfaces: Equatable {
 
     public var openAccounts: [String] {
         open.keys.sorted()
+    }
+}
+
+/// DESIGN.md, "How unread clears": the always-on-top window counts as open
+/// while the focus is on it or on a screen opened from it: its Grouping
+/// window, and Settings, which counts for the window that had the focus
+/// right before Settings got it (none when the focus came from elsewhere).
+/// Its confirmation sheets are drawn inside the window and take no focus.
+/// The focus on any other window of the app (another account's window, a
+/// popover, About), the app no longer active, or the window closing makes
+/// it closed, and so does minimizing it; this matches the popover, which
+/// stays open while Settings or its Grouping window shows and closes when
+/// another app is used.
+public struct WindowFocus: Equatable {
+    /// Where the focus is now.
+    public enum Key: Equatable {
+        /// An account's window, or the Grouping window over it.
+        case window(String)
+        /// Settings, or a sheet on it.
+        case settings
+        /// Any other window of the app, or no window.
+        case other
+        /// The app is no longer active.
+        case inactive
+    }
+
+    /// The account whose window counts as open.
+    public private(set) var account: String?
+
+    public init() {}
+
+    /// The focus moved: the account whose window closes and the one whose
+    /// window opens (nil when none).
+    public mutating func moved(to key: Key) -> (closed: String?, opened: String?) {
+        let next: String?
+        switch key {
+        case .window(let id): next = id
+        case .settings: next = account
+        case .other, .inactive: next = nil
+        }
+        defer { account = next }
+        return next == account ? (nil, nil) : (account, next)
+    }
+
+    /// The window closed or was minimized: true when it counted as open
+    /// (the caller reports its close).
+    @discardableResult
+    public mutating func closed(_ id: String) -> Bool {
+        guard account == id else { return false }
+        account = nil
+        return true
     }
 }
 
@@ -637,13 +689,6 @@ public enum SurfaceRules {
         shown && !measuring
     }
 
-    /// DESIGN.md, "Screens" and "UI": `popoverShouldClose`. A `.transient`
-    /// popover closes by itself when another window of the app becomes key
-    /// or is pressed. That close is refused while the key window is
-    /// Settings (or a sheet on it) or the Grouping window over the popover,
-    /// and while the switch to a regular app is in progress
-    /// (`ActivationSwitch`). A close the app asks for itself (`inCode`: the
-    /// icon, a global shortcut, the app resigning) always goes ahead.
     /// DESIGN.md, "Grouping settings": closed by `Done`, Esc, ⌘W or its
     /// close button, the Grouping window gives the key back to the surface
     /// it was opened from. Closed because the surface closes or for a
@@ -652,6 +697,13 @@ public enum SurfaceRules {
         byUser && surfaceVisible
     }
 
+    /// DESIGN.md, "Screens" and "UI": `popoverShouldClose`. A `.transient`
+    /// popover closes by itself when another window of the app becomes key
+    /// or is pressed. That close is refused while the key window is
+    /// Settings (or a sheet on it) or the Grouping window over the popover,
+    /// and while the switch to a regular app is in progress
+    /// (`ActivationSwitch`). A close the app asks for itself (`inCode`: the
+    /// icon, a global shortcut, the app resigning) always goes ahead.
     public static func allowsPopoverClose(inCode: Bool, keyIsSettingsOrGrouping: Bool, switching: Bool) -> Bool {
         inCode || (!keyIsSettingsOrGrouping && !switching)
     }

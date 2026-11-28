@@ -152,21 +152,33 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(darkBorder.redComponent, 1, accuracy: 0.001)
     }
 
-    /// Text grays are the label colors; the selection is the accent color
-    /// at 0.16, and gray while the list does not have the keys.
+    /// Text grays are the label colors. The list's selection is the label
+    /// color: the outline and the left line in it (at 0.35 without the
+    /// keys), the veils in it at 0.06 and 0.10, black on light and white on
+    /// dark. The unread marks are systemBlue; only Settings is in the accent color.
     func testTextAndSelectionFollowTheSystemColors() {
         for dark in [false, true] {
             XCTAssertEqual(Palette.text.resolved(dark: dark), Tone(.labelColor).resolved(dark: dark), "dark=\(dark)")
             XCTAssertEqual(Palette.secondary.resolved(dark: dark), Tone(.secondaryLabelColor).resolved(dark: dark))
             XCTAssertEqual(Palette.border.resolved(dark: dark), Tone(.separatorColor).resolved(dark: dark))
+            // The unread marks are systemBlue, the app's controls the label
+            // color; Settings alone takes the user's accent color.
             let accent = Tone(.controlAccentColor).resolved(dark: dark)
-            let selection = Palette.selection.resolved(dark: dark)
-            XCTAssertEqual(selection.alphaComponent, 0.16, accuracy: 0.001)
-            XCTAssertEqual(selection.redComponent, accent.redComponent, accuracy: 0.001)
-            XCTAssertEqual(
-                Palette.inactiveSelection.resolved(dark: dark),
-                Tone(.unemphasizedSelectedContentBackgroundColor).resolved(dark: dark)
-            )
+            XCTAssertEqual(Palette.accent.resolved(dark: dark), accent)
+            XCTAssertEqual(Palette.selection.resolved(dark: dark).alphaComponent, 0.16, accuracy: 0.001)
+            XCTAssertEqual(Palette.selection.resolved(dark: dark).redComponent, accent.redComponent, accuracy: 0.001)
+            XCTAssertEqual(Palette.unread.resolved(dark: dark), Tone(.systemBlue).resolved(dark: dark))
+            XCTAssertEqual(Palette.control.resolved(dark: dark), Tone(.labelColor).resolved(dark: dark))
+            let label = Palette.text.resolved(dark: dark)
+            XCTAssertEqual(Palette.selectionLine.resolved(dark: dark), label)
+            for (tone, alpha) in [
+                (Palette.selectionLineInactive, 0.35), (Palette.cardSelection, 0.06), (Palette.rowSelection, 0.10),
+            ] {
+                let color = tone.resolved(dark: dark)
+                XCTAssertEqual(color.alphaComponent, CGFloat(alpha), accuracy: 0.001, "dark=\(dark)")
+                XCTAssertEqual(color.redComponent, dark ? 1 : 0, accuracy: 0.001, "the label color of the appearance, dark=\(dark)")
+                XCTAssertEqual(color.redComponent, label.redComponent, accuracy: 0.001)
+            }
         }
     }
 }

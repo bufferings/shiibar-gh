@@ -173,7 +173,9 @@ final class SurfaceRoot: NSView {
     private var cancellables: Set<AnyCancellable> = []
 
     init<Content: View, Overlay: View>(content view: Content, overlay over: Overlay, list: ListContent) {
-        host = NSHostingView(rootView: AnyView(view))
+        // Standard controls take the label color where they accept a tint
+        // (DESIGN.md, "Colors").
+        host = NSHostingView(rootView: AnyView(view.tint(Palette.control.color)))
         overlay = NSHostingView(rootView: AnyView(over))
         content = list
         controller = ListTableController(content: list)
@@ -478,14 +480,15 @@ final class DropLineView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let accent = Palette.accent.nsColor
+        // The label color (DESIGN.md, "Colors").
+        let ink = Palette.text.nsColor
         let line = NSRect(x: 4, y: bounds.midY - 1, width: bounds.width - 4, height: 2)
-        accent.setFill()
+        ink.setFill()
         line.fill()
         let circle = NSBezierPath(ovalIn: NSRect(x: 1, y: bounds.midY - 3, width: 6, height: 6))
         Palette.background.nsColor.setFill()
         circle.fill()
-        accent.setStroke()
+        ink.setStroke()
         circle.lineWidth = 2
         circle.stroke()
     }
@@ -693,7 +696,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private func refreshLook() {
         let window = table.window
         let next = ListLook(
-            colors: SystemColors.epoch, accent: SystemColors.accent,
+            colors: SystemColors.epoch,
             selectionActive: ((window?.isKeyWindow ?? false) || (window != nil && window === PerfMode.assumedKeyWindow))
                 && !content.list.searchFocused
         )

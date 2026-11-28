@@ -259,4 +259,49 @@ final class NamesAndKeysTests: XCTestCase {
         s.reactivating()
         XCTAssertFalse(s.deadline(active: false), "no resign happened")
     }
+
+    /// The always-on-top window stays open while its Grouping window or
+    /// Settings opened from it has the focus, and back on the window; it
+    /// closes when another app is used.
+    func testTheWindowStaysOpenOnItsGroupingWindowAndSettings() {
+        var f = WindowFocus()
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, "a"))
+        XCTAssertEqual(f.account, "a")
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, nil), "its Grouping window")
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "Settings")
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "a sheet on Settings")
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, nil), "Settings closed, back on the window")
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil))
+        XCTAssertTrue(f.moved(to: .inactive) == ("a", nil), "another app while Settings has the focus")
+        XCTAssertNil(f.account)
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "back on Settings: no window had the focus right before")
+        XCTAssertNil(f.account)
+    }
+
+    /// Two accounts' windows: the one losing the focus to the other closes.
+    /// Settings counts for the window that had the focus right before it.
+    func testTheFocusMovesBetweenTwoWindows() {
+        var f = WindowFocus()
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, "a"))
+        XCTAssertTrue(f.moved(to: .window("b")) == ("a", "b"))
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil))
+        XCTAssertEqual(f.account, "b", "Settings opened from b")
+        XCTAssertTrue(f.moved(to: .window("a")) == ("b", "a"))
+        XCTAssertTrue(f.moved(to: .other) == ("a", nil), "a popover or About")
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "Settings after a popover: no window")
+        XCTAssertNil(f.account)
+    }
+
+    /// Closed or minimized, the window no longer counts as open; another
+    /// window's close changes nothing.
+    func testClosingOrMinimizingTheWindowEndsIt() {
+        var f = WindowFocus()
+        _ = f.moved(to: .window("a"))
+        XCTAssertFalse(f.closed("b"))
+        XCTAssertEqual(f.account, "a")
+        XCTAssertTrue(f.closed("a"))
+        XCTAssertNil(f.account)
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "Settings takes the key after it: no window")
+        XCTAssertFalse(f.closed("a"))
+    }
 }

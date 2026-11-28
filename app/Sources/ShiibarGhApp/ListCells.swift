@@ -375,6 +375,20 @@ enum Ink {
         let height = lineHeight(font)
         draw(text, font, color, in: CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height))
     }
+
+    /// The underline of a text button drawn by `drawLine` (DESIGN.md,
+    /// "Colors": `more`, `less`, `Show less`, "+ N more"): under the text's
+    /// width, at the font's underline position and thickness.
+    static func underline(_ text: String, _ font: NSFont, _ color: NSColor, in rect: CGRect) {
+        let height = lineHeight(font)
+        let top = rect.midY - height / 2
+        let baseline = top + (height - fragmentHeight(font)) / 2 + font.ascender
+        let thickness = max(1, font.underlineThickness)
+        let y = baseline - font.underlinePosition
+        let width = min(self.width(text, font), rect.width)
+        color.setFill()
+        CGRect(x: rect.minX, y: y.rounded(), width: width, height: thickness).fill()
+    }
 }
 
 // MARK: - Labels
@@ -571,11 +585,11 @@ enum Shapes {
         }
     }
 
-    /// The accent-colored dot, the gray ring, or nothing (7k across).
+    /// The unread blue dot, the gray ring, or nothing (7k across).
     static func dot(_ mark: UnreadMark, in rect: CGRect) {
         switch mark {
         case .blue:
-            Palette.accent.nsColor.setFill()
+            Palette.unread.nsColor.setFill()
             NSBezierPath(ovalIn: rect).fill()
         case .ring:
             let path = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
@@ -649,7 +663,8 @@ final class ListButton: NSView {
     enum Look: Equatable {
         case icon(BoardIcon, size: CGFloat, color: Tone)
         case status(StatusLook)
-        /// Plain text in the accent color (`Show less`, `more`, `less`);
+        /// Underlined text in the label color (`Show less`, `more`, `less`,
+        /// `Dismiss all`);
         /// `marked`: on the yellow background of a search match (a `more`
         /// that hides a match of its row body).
         case text(String, size: CGFloat, marked: Bool = false)
@@ -833,7 +848,8 @@ final class ListButton: NSView {
         case .text(let text, let size, let marked):
             let font = Ink.font(size)
             if marked { Ink.drawLineMatches(text, font, [0..<(text as NSString).length], in: bounds) }
-            Ink.drawLine(text, font, Palette.accent.nsColor, in: bounds)
+            Ink.drawLine(text, font, Palette.text.nsColor, in: bounds)
+            Ink.underline(text, font, Palette.text.nsColor, in: bounds)
         case .tag(let text):
             let capsule = bounds.insetBy(dx: 0.5, dy: 0.5)
             // A neutral chip: the placement is not a state or a mark.
@@ -1383,14 +1399,14 @@ enum LineLayout {
     struct TimesLine: Equatable {
         /// Where the times are drawn (the band's end clips them).
         var frame: CGRect
-        /// `opened 3 days ago by ` (or `opened 3 days ago ` without the
+        /// `opened 3d ago by ` (or `opened 3d ago ` without the
         /// author, nothing without `created_at`).
         var head: String
         /// The login and the width it is shown in; nil when `by …` is left
         /// out or there is no author.
         var login: String?
         var loginWidth: CGFloat
-        /// `· updated 2 hr ago` (with its leading space).
+        /// `· updated 2h ago` (with its leading space).
         var tail: String
         var clipped: Bool
     }
@@ -1643,15 +1659,13 @@ struct LineEnvironment {
 }
 
 /// What a line's colors depend on besides its appearance: the system
-/// colors (an accent color change resolves the same appearance to other
-/// colors) and whether the list has the keys (the selection's tint).
+/// colors (a change resolves the same appearance to other colors) and
+/// whether the list has the keys (the selection's lines).
 struct ListLook: Equatable {
     /// `SystemColors.epoch` when the line was configured.
     var colors = 0
-    /// `SystemColors.accent` when the line was configured.
-    var accent: [CGFloat] = []
     /// The list's window is key and the search field does not have the
-    /// keys: the selection is in the accent color, gray otherwise.
+    /// keys: the selection's lines are in the label color, gray otherwise.
     var selectionActive = true
 }
 
@@ -1669,11 +1683,29 @@ class LineView: PressView {
         }
     }
 
-    /// The fill of a selected item: the accent tint while the list has the
-    /// keys, a neutral gray otherwise (DESIGN.md, "Colors").
-    var selectionFill: NSColor {
-        env?.look.selectionActive ?? true ? Palette.selection.nsColor : Palette.inactiveSelection.nsColor
+    /// The outline of a selected card and the left line of a selected row:
+    /// the label color while the list has the keys, a gray otherwise
+    /// (DESIGN.md, "Colors", "Selection"). The veils are the same in both.
+    var selectionLine: NSColor {
+        env?.look.selectionActive ?? true ? Palette.selectionLine.nsColor : Palette.selectionLineInactive.nsColor
     }
+
+    /// A selected row, heading, item of a card or `+ N more PRs`: the veil
+    /// and a line on its left edge, inside `rect` (rounded by `radius`).
+    /// `inset`: where the line starts, right of a card's state stripe.
+    func drawRowSelection(in rect: CGRect, radius: CGFloat = 0, inset: CGFloat = 0) {
+        NSGraphicsContext.saveGraphicsState()
+        if radius > 0 { NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip() }
+        Palette.rowSelection.nsColor.setFill()
+        rect.fill(using: .sourceOver)
+        selectionLine.setFill()
+        CGRect(x: rect.minX + inset, y: rect.minY, width: Palette.rowLineWidth, height: rect.height).fill(using: .sourceOver)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// A card drawn as selected: its outer border is the selection's
+    /// outline (`updateLayer`).
+    var cardOutlined: Bool { false }
     /// The control views, by their control id.
     private var controls: [String: ListButton] = [:]
     private var used: Set<String> = []
@@ -1766,12 +1798,15 @@ class LineView: PressView {
 
     override func updateLayer() {
         if cardShape, let layer {
+            let outlined = cardOutlined
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 layer.backgroundColor = Palette.surface.nsColor.cgColor
-                layer.borderColor = Palette.cardBorder.nsColor.cgColor
+                layer.borderColor = (outlined ? selectionLine : Palette.cardBorder.nsColor).cgColor
             }
             layer.cornerRadius = 10
-            layer.borderWidth = 1
+            // Selected: the outline takes the place of the 1-point border
+            // (DESIGN.md, "Colors", "Selection").
+            layer.borderWidth = outlined ? Palette.cardOutlineWidth : 1
             layer.masksToBounds = true
         }
         let key = currentDrawKey()
@@ -2114,22 +2149,30 @@ final class HeadingLineView: LineView {
     override func draw(_ dirtyRect: NSRect) {
         guard let heading, let parts = parts() else { return }
         let state = snapshot
-        let highlighted = state.selected != nil || state.over
-        // A drop target takes the accent tint whatever has the keys.
-        let highlight = state.over ? Palette.selection.nsColor : selectionFill
+        let selected = state.selected != nil
         if heading.level == 1 {
             // The whole band, square, a 1-point line on its top and bottom
-            // edges in every state.
-            (highlighted ? highlight : Palette.band.nsColor).setFill()
+            // edges in every state; selected, the row's veil and left line
+            // over it; a drop target, the veil and a label-colored frame.
+            Palette.band.nsColor.setFill()
             bounds.fill()
+            if selected && !state.over { drawRowSelection(in: bounds) }
+            if state.over {
+                Palette.rowSelection.nsColor.setFill()
+                bounds.fill(using: .sourceOver)
+            }
             Palette.border.nsColor.setFill()
             CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 1).fill()
             CGRect(x: bounds.minX, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
-            if state.over { Shapes.rounded(bounds.insetBy(dx: 1, dy: 1), radius: 0, stroke: Palette.accent.nsColor, lineWidth: 2) }
+            if state.over { Shapes.rounded(bounds.insetBy(dx: 1, dy: 1), radius: 0, stroke: Palette.text.nsColor, lineWidth: 2) }
             Ink.draw(heading.title, Ink.font(12 * k, .semibold), heading.collapsed ? Palette.secondary.nsColor : Palette.text.nsColor, in: parts.title)
             Ink.draw(heading.detail, Ink.font(11 * k), Palette.secondary.nsColor, in: parts.detail)
         } else {
-            if highlighted { Shapes.rounded(bounds, radius: 6, fill: highlight) }
+            if state.over {
+                Shapes.rounded(bounds, radius: 6, fill: Palette.rowSelection.nsColor)
+            } else if selected {
+                drawRowSelection(in: bounds, radius: 6)
+            }
             if let rule = parts.rule {
                 Palette.border.nsColor.setFill()
                 rule.fill()
@@ -2172,7 +2215,9 @@ final class FoldLineView: LineView {
     override func draw(_ dirtyRect: NSRect) {
         guard let fold else { return }
         let k = env?.k ?? 1
-        if snapshot.selected != nil { Shapes.rounded(bounds, radius: 6, fill: selectionFill) }
+        // Selected as a row: the veil and the left line (DESIGN.md,
+        // "Colors", "Selection").
+        if snapshot.selected != nil { drawRowSelection(in: bounds, radius: 6) }
         let line = CGRect(x: 0, y: 2 * k, width: bounds.width, height: bounds.height - 4 * k)
         Shapes.dot(fold.mark, in: CGRect(x: 16, y: LineLayout.center(7 * k, in: line), width: 7 * k, height: 7 * k))
         let x = 16 + 7 * k + 8
@@ -2199,9 +2244,9 @@ final class EmptyLineView: LineView {
         let k = env?.k ?? 1
         let over = snapshot.over
         let box = bounds
-        if over { Shapes.rounded(box, radius: 10, fill: Palette.selection.nsColor) }
+        if over { Shapes.rounded(box, radius: 10, fill: Palette.rowSelection.nsColor) }
         Shapes.rounded(
-            box, radius: 10, stroke: over ? Palette.accent.nsColor : Palette.border.nsColor, lineWidth: over ? 2 : 1, inset: true, dash: [4, 3]
+            box, radius: 10, stroke: over ? Palette.text.nsColor : Palette.border.nsColor, lineWidth: over ? 2 : 1, inset: true, dash: [4, 3]
         )
         let font = Ink.font(11 * k)
         let width = Ink.width("No pull requests", font)
@@ -2213,6 +2258,16 @@ final class EmptyLineView: LineView {
 /// under them.
 final class CardLineView: LineView {
     private(set) var line: CardLine?
+
+    /// The state stripe on the card's left edge (Mergeable, Draft, Merged,
+    /// Closed), in points.
+    static let stripeWidth: CGFloat = 4
+
+    /// The heading selected, or one of several selected cards.
+    override var cardOutlined: Bool {
+        guard let id = line?.card.id else { return false }
+        return snapshot.selected == .header(card: id) || snapshot.marked
+    }
     private var geometry: CardGeometry?
     /// What the search matched in the card (DESIGN.md, "Showing what
     /// matched"), worked out from `line` and the geometry when configured;
@@ -2568,17 +2623,22 @@ final class CardLineView: LineView {
         // as on an opaque card.
         Palette.surface.nsColor.setFill()
         bounds.intersection(dirty).fill()
-        // The selected heading, or one of several selected cards.
+        // The selected heading, or one of several selected cards: the veil
+        // over the heading; the outline is the layer's border
+        // (`cardOutlined`).
         if state.selected == .header(card: card.id) || state.marked {
-            selectionFill.setFill()
-            geometry.header.intersection(dirty).fill()
+            Palette.cardSelection.nsColor.setFill()
+            geometry.header.intersection(dirty).fill(using: .sourceOver)
         }
         if geometry.header.intersects(dirty) {
             if let rect = geometry.unreadDot { Shapes.dot(line.unread, in: rect) }
             drawHeader(card, geometry, k: k, now: now, muted: muted)
         }
 
-        // Rows.
+        // Rows. A selected row's left line starts right of the state
+        // stripe, which is drawn over the rows, or right of the card's
+        // 1-point border, which the layer draws over the image.
+        let stripe: CGFloat = Shapes.stateColor(card.stateLabel) == nil ? 1 : Self.stripeWidth
         let f11 = Ink.font(11 * k)
         let f11b = Ink.font(11 * k, .semibold)
         let f12 = Ink.font(12 * k)
@@ -2587,8 +2647,7 @@ final class CardLineView: LineView {
             let p = RowPresentation(row, now: now, cardMuted: muted, expanded: line.expandedBodies.contains(row.id))
             // The card is filled with the surface color already.
             if state.selected == .row(id: row.id, card: card.id) {
-                selectionFill.setFill()
-                frame.frame.fill()
+                drawRowSelection(in: frame.frame, inset: stripe)
             }
             Palette.border.nsColor.setFill()
             CGRect(x: frame.frame.minX, y: frame.frame.minY, width: frame.frame.width, height: 1).fill()
@@ -2618,8 +2677,7 @@ final class CardLineView: LineView {
         }
         for foot in geometry.feet where foot.frame.intersects(dirty) {
             if state.selected == foot.item {
-                selectionFill.setFill()
-                foot.frame.fill()
+                drawRowSelection(in: foot.frame, inset: stripe)
             }
             Palette.border.nsColor.setFill()
             CGRect(x: foot.frame.minX, y: foot.frame.minY, width: foot.frame.width, height: 1).fill()
@@ -2631,12 +2689,20 @@ final class CardLineView: LineView {
             if case .moreRows = foot.item, matches?.moreRows == true {
                 Ink.drawLineMatches(foot.text, f12, [0..<(foot.text as NSString).length], in: textRect)
             }
-            Ink.drawLine(foot.text, f12, Palette.secondary.nsColor, in: textRect)
+            // "+ N more" and `Show less` are text buttons: underlined in the
+            // label color; `Older activity on GitHub` stays secondary.
+            switch foot.item {
+            case .moreRows, .lessRows:
+                Ink.drawLine(foot.text, f12, Palette.text.nsColor, in: textRect)
+                Ink.underline(foot.text, f12, Palette.text.nsColor, in: textRect)
+            default:
+                Ink.drawLine(foot.text, f12, Palette.secondary.nsColor, in: textRect)
+            }
         }
 
         if let bar = Shapes.stateColor(card.stateLabel) {
             bar.setFill()
-            CGRect(x: 0, y: 0, width: 4, height: bounds.height).intersection(dirty).fill()
+            CGRect(x: 0, y: 0, width: Self.stripeWidth, height: bounds.height).intersection(dirty).fill()
         }
     }
 
@@ -2748,6 +2814,9 @@ final class CardLineView: LineView {
 /// labels, no times.
 final class DismissedLineView: LineView {
     private(set) var card: Card?
+
+    /// Selected alone, or one of several selected cards.
+    override var cardOutlined: Bool { snapshot.selected != nil || snapshot.marked }
     private var search: [String] = []
     private var geometry: DismissedGeometry?
 
@@ -2824,10 +2893,12 @@ final class DismissedLineView: LineView {
         let k = env.k
         Palette.surface.nsColor.setFill()
         bounds.fill()
-        // Selected alone, or one of several selected cards.
+        // Selected alone, or one of several selected cards: the veil over
+        // the whole card (it is all heading); the outline is the layer's
+        // border (`cardOutlined`).
         if snapshot.selected != nil || snapshot.marked {
-            selectionFill.setFill()
-            bounds.fill()
+            Palette.cardSelection.nsColor.setFill()
+            bounds.fill(using: .sourceOver)
         }
         if let rect = geometry.stateLabel, let style = StateStyle.of(card.stateLabel) {
             Shapes.rounded(rect, radius: 4, fill: style.background.nsColor)

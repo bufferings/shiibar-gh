@@ -234,6 +234,12 @@ public final class SurfaceListModel: ObservableObject {
         if showsGrouping { showsGrouping = false }
     }
 
+    /// A confirmation sheet ends as `Cancel` does (a notification clicked).
+    func endConfirmation() {
+        if confirmingDismiss != nil { confirmingDismiss = nil }
+        if confirmingRemove != nil { confirmingRemove = nil }
+    }
+
     /// A control of the Filter row pressed: a change of the settings of
     /// what shows (↺ back to the defaults), or the Grouping window.
     public func pressFilter(_ control: FilterControl) {
@@ -732,7 +738,45 @@ public final class SurfaceListModel: ObservableObject {
         guard confirmed else { return }
         let still = Set(Listing.dismissed(data.cards).map(\.id))
         let taken = asked.cards.filter(still.contains)
-        if !taken.isEmpty { data.removeAllFromDismissed(taken, failed: { _ in }) }
+        // A card the daemon refused comes back selected (DESIGN.md,
+        // "Selection and operations on several cards").
+        if !taken.isEmpty { data.removeAllFromDismissed(taken, failed: reselectRefused()) }
+    }
+
+    /// Cards a move of the selected cards could not make stay selected with
+    /// the moved ones (they all stay in the list).
+    private var reselect: ([String]) -> Void {
+        { [weak self] failed in
+            guard let self else { return }
+            var cards = self.selectedCards
+            cards.add(failed)
+            if cards != self.selectedCards { self.selectedCards = cards }
+        }
+    }
+
+    /// Cards an operation that takes the selected cards out of the list
+    /// (Dismiss, Restore, Remove from Dismissed) could not take come back
+    /// as the whole selection (DESIGN.md, "Selection and operations on
+    /// several cards"): the others left the list. One card is selected as a
+    /// click selects it, so it shows selected and the keys act on it.
+    /// `keeping`: cards the operation skipped, which stay selected too.
+    /// Cards not shown when it answers are left out; with none shown, the
+    /// selection stays as it is.
+    private func reselectRefused(keeping: [String] = []) -> ([String]) -> Void {
+        { [weak self] failed in
+            guard let self, !failed.isEmpty else { return }
+            let shown = self.shownCards
+            // Only shown cards: a card no longer shown (hidden by the
+            // Filter, the search, Unread only) leaves the selection.
+            let all = failed + keeping.filter { !failed.contains($0) }
+            let ordered = shown.filter(all.contains)
+            guard !ordered.isEmpty else { return }
+            var cards = CardSelection()
+            cards.set(ordered)
+            if cards != self.selectedCards { self.selectedCards = cards }
+            let head = SelectionItem.header(card: ordered[0])
+            if self.selection != head { self.selection = head }
+        }
     }
 
     /// ⏎ or Esc on whichever confirmation sheet shows.
@@ -920,13 +964,7 @@ public final class SurfaceListModel: ObservableObject {
             data.restore(card)
         case .restoreSelected:
             let ids = dismissedTargets
-            let reselect: ([String]) -> Void = { [weak self] failed in
-                guard let self else { return }
-                var cards = self.selectedCards
-                cards.add(failed)
-                if cards != self.selectedCards { self.selectedCards = cards }
-            }
-            if ids.count == 1 { data.restore(ids[0]) } else if !ids.isEmpty { data.restoreAll(ids, failed: reselect) }
+            if ids.count == 1 { data.restore(ids[0]) } else if !ids.isEmpty { data.restoreAll(ids, failed: reselectRefused()) }
         case .confirmRemove(let cards):
             askRemove(cards)
         case .toggleOpen(let id):
@@ -1038,13 +1076,7 @@ public final class SurfaceListModel: ObservableObject {
 
     private func apply(_ plan: MultiPlan) {
         // A card the daemon refused to dismiss comes back selected.
-        let reselect: ([String]) -> Void = { [weak self] failed in
-            guard let self else { return }
-            var cards = self.selectedCards
-            cards.add(failed)
-            if cards != self.selectedCards { self.selectedCards = cards }
-        }
-        if !plan.dismiss.isEmpty { data.dismissAll(plan.dismiss, failed: reselect) }
+        if !plan.dismiss.isEmpty { data.dismissAll(plan.dismiss, failed: reselectRefused(keeping: plan.skipped)) }
         if !plan.moves.isEmpty { data.placeAll(plan.moves, failed: reselect) }
     }
 
@@ -1207,10 +1239,11 @@ public final class SurfaceListModel: ObservableObject {
     /// same (DESIGN.md, "Scroll position").
     public private(set) var openings = 0
 
-    /// The popover closed (`ends`), or the window lost the focus. The
-    /// popover drops its selected cards and the Dismissed list. The search
-    /// texts stay (DESIGN.md, "Search field"); the expanded rows stay until
-    /// `Show less` (DESIGN.md, "Rows in a card").
+    /// The popover closed (`ends`), or the window no longer counts as open
+    /// (`WindowFocus`). The popover drops its selected cards and the
+    /// Dismissed list. The search texts stay (DESIGN.md, "Search field");
+    /// the expanded rows stay until `Show less` (DESIGN.md, "Rows in a
+    /// card").
     func closed(ends: Bool) {
         if ends { end() }
         keepSelection()

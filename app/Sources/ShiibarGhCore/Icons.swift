@@ -269,8 +269,9 @@ public enum IconMenu {
 
 /// The menu bar image of one account (docs/design/MenuBarIcon.html): the
 /// glyph in the account color at the image's full height, the dot in the
-/// accent color with a light ring on the arrow's corner and the warning sign (a round-cornered
-/// yellow triangle with an exclamation mark) on the lower ring. The marks lie
+/// unread blue (systemBlue) with a light ring on the arrow's corner and the
+/// warning sign (a round-cornered yellow triangle with an exclamation mark)
+/// on the lower ring. The marks lie
 /// on the glyph, inside its height, and each is cut out of it so it reads on
 /// any menu bar.
 ///
@@ -284,7 +285,7 @@ public enum IconMenu {
 /// only then, or when the color or the marks change: `StatusItemLook`).
 /// The image is not a template: a template image "should consist of only
 /// black and clear colors" (NSImage.isTemplate), which would lose the tint
-/// and the dot's accent color.
+/// and the dot's blue.
 public enum MenuBarImage {
     public static let width: CGFloat = 26
     public static let height: CGFloat = 18
@@ -293,13 +294,13 @@ public enum MenuBarImage {
     static let warningYellow = CGColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 1)
     static let warningInk = CGColor(srgbRed: 0.106, green: 0.106, blue: 0.118, alpha: 1)
 
-    /// The accent color of the dot as drawn for `appearance`, in sRGB: the
+    /// The unread blue of the dot as drawn for `appearance`, in sRGB: the
     /// image is drawn with it, and the status item's look keeps it
-    /// (`StatusItemLook.accent`), so the image changes only with it.
+    /// (`StatusItemLook.dotColor`), so the image changes only with it.
     public static func dotColor(for appearance: NSAppearance) -> NSColor {
-        var color = NSColor.controlAccentColor
+        var color = NSColor.systemBlue
         appearance.performAsCurrentDrawingAppearance {
-            color = Palette.accent.nsColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+            color = Palette.unread.nsColor.usingColorSpace(.sRGB) ?? .systemBlue
         }
         return color
     }

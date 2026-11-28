@@ -153,6 +153,71 @@ final class CardOpenTests: XCTestCase {
         XCTAssertEqual(UIStateStore(defaults: defaults).cardToggles(account: "1000001"), ["R1"])
     }
 
+    /// A card the daemon keeps but does not list (`hidden`: a disabled
+    /// owner's PR, an unreadable PR) keeps its open or closed state, its
+    /// `+ N more` and its row bodies; they go only once the PR is in
+    /// neither `cards` nor `hidden`.
+    func testTheMemoriesStayWhileTheCardIsHidden() async {
+        let list = await loaded(.review)
+        let data = list.data
+        list.perform(.toggleOpen(card: "T1"))
+        data.setRowsExpanded("T1", true)
+        data.setBodyExpanded("A", true)
+        let store = UIStateStore(defaults: defaults)
+        func check(_ toggles: Set<String>, _ rows: Set<String>, _ bodies: Set<String>, _ message: String) {
+            XCTAssertEqual(data.cardToggles, toggles, message)
+            XCTAssertEqual(data.expandedRows, rows, message)
+            XCTAssertEqual(data.expandedBodies, bodies, message)
+            XCTAssertEqual(store.cardToggles(account: "1000001"), toggles, message)
+            XCTAssertEqual(store.expandedRows(account: "1000001"), rows, message)
+            XCTAssertEqual(store.expandedBodies(account: "1000001"), bodies, message)
+        }
+        check(["T1"], ["T1"], ["A"], "set")
+        // The owner disabled, or the PR unreadable: not listed, in `hidden`.
+        api.cards = sampleCards().filter { $0.id != "T1" }
+        api.hidden = [HiddenCard(id: "T1", rowIds: ["A", "B", "C", "D", "E"])]
+        data.reload()
+        await settle()
+        check(["T1"], ["T1"], ["A"], "hidden: kept")
+        // Listed again: the same state.
+        api.cards = sampleCards()
+        api.hidden = []
+        data.reload()
+        await settle()
+        check(["T1"], ["T1"], ["A"], "listed again: kept")
+        XCTAssertFalse(list.isOpen(data.cards.first { $0.id == "T1" }!), "still closed")
+        // A hidden PR's row deleted: its body memory goes.
+        api.cards = sampleCards().filter { $0.id != "T1" }
+        api.hidden = [HiddenCard(id: "T1", rowIds: ["B", "C", "D", "E"])]
+        data.reload()
+        await settle()
+        check(["T1"], ["T1"], [], "a deleted row of a hidden PR: forgotten")
+        // Listed again with row A's kind's List off: A is not in the card's
+        // rows but still held (`held_rows`), so its body memory stays.
+        api.hidden = [HiddenCard(id: "T1", rowIds: ["A", "B", "C", "D", "E"])]
+        data.reload()
+        await settle()
+        data.setBodyExpanded("A", true)
+        var listOff = sampleCards()
+        if let i = listOff.firstIndex(where: { $0.id == "T1" }) { listOff[i].rows.removeAll { $0.id == "A" } }
+        api.cards = listOff
+        api.hidden = []
+        api.heldRows = ["A", "B", "C", "D", "E"]
+        data.reload()
+        await settle()
+        check(["T1"], ["T1"], ["A"], "a List-off row of a listed card: kept")
+        api.heldRows = []
+        data.reload()
+        await settle()
+        check(["T1"], ["T1"], [], "the row no longer held: forgotten")
+        // Gone from both (the owner removed): all go.
+        api.cards = sampleCards().filter { $0.id != "T1" }
+        api.hidden = []
+        data.reload()
+        await settle()
+        check([], [], [], "gone: forgotten")
+    }
+
     /// A new row does not open a closed card; the closed card's mark shows
     /// in the list's line (`CardLine.unread`, not tested here).
     func testANewRowDoesNotOpenAClosedCard() async {
@@ -249,6 +314,42 @@ final class CardOpenTests: XCTestCase {
         XCTAssertEqual(api.calls.filter { $0.hasPrefix("restore") }, ["restore example-work acme-corp/infra#55"], "the button: that card only")
     }
 
+    /// A refused card the search hides by the time the daemon answers is not
+    /// selected again: cards no longer shown leave the selection.
+    func testARefusedCardHiddenMeanwhileIsNotSelectedAgain() async {
+        let list = await loaded(.review, cards: dismissedCards())
+        api.refuseContaining = ["example-org/api#300": DaemonError(code: .internal, message: "disk full")]
+        api.operationDelay = 100_000_000
+        list.openDismissedList()
+        list.select(.header(card: "X1"))
+        list.click(card: "X3", extent: .toggle)
+        list.press(.delete)
+        // The search hides X3 while the requests are on their way.
+        list.data.setSearch("infra", .dismissed)
+        await settle()
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        await settle()
+        XCTAssertNotNil(list.data.failure, "refused")
+        XCTAssertFalse(list.dismissedCards.contains { $0.id == "X3" }, "hidden by the search")
+        XCTAssertFalse(list.selectedCards.contains("X3"))
+        XCTAssertNotEqual(list.selection, .header(card: "X3"))
+    }
+
+    /// A Restore of several cards the daemon refuses for one: that card is
+    /// the whole selection again, shown selected.
+    func testARefusedRestoreComesBackAsTheSelection() async {
+        let list = await loaded(.review, cards: dismissedCards())
+        api.refuseContaining = ["example-org/api#300": DaemonError(code: .internal, message: "disk full")]
+        list.openDismissedList()
+        list.select(.header(card: "X1"))
+        list.click(card: "X3", extent: .toggle)
+        list.press(.delete)
+        await settle()
+        await settle()
+        XCTAssertEqual(list.selectedCards.cards, ["X3"])
+        XCTAssertEqual(list.selection, .header(card: "X3"))
+    }
+
     /// The menus: one card `Open on GitHub`, `Copy link`, `Restore`, a
     /// separator, `Remove from Dismissed…`; several `Copy link`, `Restore`, a
     /// separator, `Remove from Dismissed…`.
@@ -300,7 +401,7 @@ final class CardOpenTests: XCTestCase {
     }
 
     /// `not_found` counts as done: no failure band. Another refusal takes
-    /// that card back alone, with one band.
+    /// that card back alone, selected, with one band.
     func testNotFoundIsDoneAndAFailureComesBackAlone() async {
         let list = await loaded(.review, cards: dismissedCards())
         api.refuseContaining = [
@@ -314,6 +415,25 @@ final class CardOpenTests: XCTestCase {
         await settle()
         XCTAssertEqual(list.data.failure, "Couldn't remove: disk full")
         XCTAssertTrue(list.dismissedCards.contains { $0.id == "X1" }, "the refused card comes back")
+        XCTAssertEqual(list.selectedCards.cards, ["X1"], "selected; the removed card is not")
+        XCTAssertEqual(list.selection, .header(card: "X1"), "shown selected: the keys act on it")
+        XCTAssertFalse(list.multiple)
+        // One card refused while the selection had moved on to a neighbour:
+        // the refused card alone is the selection again.
+        api.refuseContaining = ["example-org/web#205": DaemonError(code: .internal, message: "disk full")]
+        api.cards = dismissedCards()
+        list.data.reload()
+        await settle()
+        list.select(.header(card: "X1"))
+        list.press(.removeFromDismissed)
+        list.answerConfirmation(true)
+        XCTAssertNotEqual(list.selection, .header(card: "X1"), "moved on while it is gone")
+        await settle()
+        XCTAssertEqual(list.selectedCards.cards, ["X1"])
+        XCTAssertEqual(list.selection, .header(card: "X1"))
+        list.press(.removeFromDismissed)
+        XCTAssertEqual(list.confirmingRemove?.cards, ["X1"], "⌘⌫ acts on it")
+        list.answerConfirmation(false)
         XCTAssertEqual(LocalChange.removeFromDismissed(card: "X1").verb, .remove)
     }
 
@@ -392,6 +512,24 @@ final class CardOpenTests: XCTestCase {
         model.surfaceOpened(.popover, account: "1000001")
         model.surfaceClosed(.popover, account: "1000001")
         XCTAssertFalse(list.showsGrouping, "the popover closing closes it")
+    }
+
+    /// A summary notification, like an individual one, ends a confirmation
+    /// sheet as Cancel: nothing is dismissed or removed.
+    func testASummaryNotificationEndsTheConfirmation() async {
+        let list = await loaded(.review, cards: dismissedCards())
+        list.perform(.confirmDismiss(card: "T1"))
+        XCTAssertNotNil(list.confirmingDismiss, "confirm_dismiss is on by default")
+        model.notificationClicked(type: .summary, account: "1000001", url: nil)
+        XCTAssertNil(list.confirmingDismiss, "ended as Cancel")
+        list.openDismissedList()
+        list.select(.header(card: "X1"))
+        list.press(.removeFromDismissed)
+        XCTAssertNotNil(list.confirmingRemove)
+        model.notificationClicked(type: .summary, account: "1000001", url: nil)
+        XCTAssertNil(list.confirmingRemove)
+        await settle()
+        XCTAssertTrue(api.calls.filter { $0.hasPrefix("dismiss") }.isEmpty, "nothing dismissed or removed")
     }
 
     /// The Group tab's lists: every value, ✓ on the current one, Then by's

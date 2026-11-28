@@ -332,7 +332,8 @@ public final class AppModel: ObservableObject {
         displayed[account]?.contains(surface) ?? false
     }
 
-    /// The popover opened, or the window got the focus.
+    /// The popover opened, or the window counts as open now (`WindowFocus`:
+    /// the focus on it, its Grouping window or Settings opened from it).
     public func surfaceOpened(_ surface: Surface, account: String) {
         if surfaces.isOpen(surface, account: account) { return }
         let first = surfaces.opened(surface, account: account)
@@ -363,8 +364,8 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    /// The popover closed, or the window closed or lost the focus. Rows
-    /// stay unread (DESIGN.md, "How unread clears").
+    /// The popover closed, or the window no longer counts as open
+    /// (`WindowFocus`). Rows stay unread (DESIGN.md, "How unread clears").
     public func surfaceClosed(_ surface: Surface, account: String) {
         guard surfaces.isOpen(surface, account: account) else { return }
         viewModels[account]?.list(surface).closed(ends: surface == .popover)
@@ -490,9 +491,11 @@ public final class AppModel: ObservableObject {
     /// without one) and selects the card, unfolding it. Rows are not read.
     public func notificationClicked(type: NotificationType?, account: String, url: String?, pr: String? = nil) {
         guard self.account(account) != nil else { return }
-        // The Grouping window over a surface of the account closes first
-        // (DESIGN.md, "All", "Grouping settings").
+        // The Grouping window over a surface of the account closes first,
+        // and a confirmation sheet ends as Cancel does, for a summary too
+        // (DESIGN.md, "All", "Grouping settings", "Surface form").
         viewModels[account]?.closeGrouping()
+        viewModels[account]?.endConfirmations()
         let surface = notificationSurface(account)
         onShowAccount?(account, surface)
         if type == .summary { return }
@@ -644,6 +647,12 @@ public final class AccountViewModel: ObservableObject {
     /// Closes the Grouping window over either surface.
     func closeGrouping() {
         lists.values.forEach { $0.closeGrouping() }
+    }
+
+    /// The × / `Dismiss all` / Remove confirmation of each surface ends as
+    /// `Cancel` does: nothing is dismissed or removed.
+    func endConfirmations() {
+        lists.values.forEach { $0.endConfirmation() }
     }
 
     private func surfacesKeepSelection() {
@@ -810,11 +819,15 @@ public final class AccountViewModel: ObservableObject {
         app.store.setExpandedBodies(expandedBodies, account: accountId)
     }
 
-    /// The expansions and the open or closed state of cards and rows gone
-    /// from the list are forgotten (DESIGN.md, "Rows in a card", "Row
-    /// body", "Opening and closing a card").
-    private func forgetGone(_ cards: [Card]) {
-        let cardIds = Set(cards.map(\.id))
+    /// The expansions and the open or closed state of cards and rows that
+    /// are gone are forgotten (DESIGN.md, "Rows in a card", "Row body",
+    /// "Opening and closing a card"). A PR the daemon keeps but does not
+    /// list (`hidden`: a disabled owner's PR, an unreadable PR) keeps them,
+    /// so its card shows the same way when it is listed again; a row the
+    /// daemon still holds keeps its body's memory, also while its kind's
+    /// List is off (`heldRows`).
+    private func forgetGone(_ cards: [Card], hidden: [HiddenCard], heldRows: [String]) {
+        let cardIds = Set(cards.map(\.id)).union(hidden.map(\.id))
         let rows = expandedRows.intersection(cardIds)
         if rows != expandedRows {
             expandedRows = rows
@@ -826,7 +839,7 @@ public final class AccountViewModel: ObservableObject {
             cardToggles = toggles
             app.store.setCardToggles(toggles, account: accountId)
         }
-        let rowIds = Set(cards.lazy.flatMap(\.rows).map(\.id))
+        let rowIds = Set(cards.lazy.flatMap(\.rows).map(\.id)).union(hidden.lazy.flatMap(\.rowIds)).union(heldRows)
         let bodies = expandedBodies.intersection(rowIds)
         if bodies != expandedBodies {
             expandedBodies = bodies
@@ -856,8 +869,8 @@ public final class AccountViewModel: ObservableObject {
         let login = account.login
         Task {
             do {
-                let cards = try await api.list(.app(login))
-                arrived(cards, number: number)
+                let list = try await api.appList(login)
+                arrived(list.cards, hidden: list.hidden, heldRows: list.heldRows, number: number)
             } catch {
                 app.lastError = "\(error)"
             }
@@ -869,9 +882,9 @@ public final class AccountViewModel: ObservableObject {
         }
     }
 
-    func arrived(_ cards: [Card], number: Int) {
+    func arrived(_ cards: [Card], hidden: [HiddenCard] = [], heldRows: [String] = [], number: Int) {
         received = cards
-        forgetGone(cards)
+        forgetGone(cards, hidden: hidden, heldRows: heldRows)
         pending.removeAll { $0.dropAfter.map { number > $0 } ?? false }
         let known = Listing.knownRepositories(repositories, cards: cards)
         if known != repositories {

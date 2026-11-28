@@ -240,8 +240,6 @@ public enum BoardIcons {
     public static let statusNone = BoardIcon([.path("M5 8h6")], lineWidth: 1.6, roundCaps: true)
 
     // Row icons, 11 points in an 18 point tile.
-    public static let rowCross = BoardIcon([.path("M4.5 4.5l7 7M11.5 4.5l-7 7")], lineWidth: 1.8, roundCaps: true)
-    public static let rowCheck = BoardIcon([.path("M3.5 8.5l3 3 6-7")], lineWidth: 1.8, roundCaps: true, roundJoins: true)
     public static let mergeQueue = BoardIcon([.path("M3 4h10M3 8h6M3 12h4M12 8v5M10 11l2 2 2-2")], lineWidth: 1.6, roundCaps: true)
     public static let reaction = BoardIcon(
         [.circle(cx: 8, cy: 8, r: 6, dash: nil), .path("M5.5 9.5s1 1.5 2.5 1.5 2.5-1.5 2.5-1.5M6 6.3h.1M10 6.3h.1")],
@@ -269,12 +267,15 @@ public enum BoardIcons {
         lineWidth: 1.4, roundCaps: true
     )
     public static let kindComment = BoardIcon([.path("M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z")], lineWidth: 1.4, roundJoins: true)
+    /// Bad news (Changes requested, Closed, Checks failed, Conflicts,
+    /// Removed from merge queue): a × in a circle.
     public static let kindChangesRequested = BoardIcon(
         [.circle(cx: 8, cy: 8, r: 6.5, dash: nil), .path("M5.5 5.5l5 5M10.5 5.5l-5 5")],
         lineWidth: 1.4, roundCaps: true
     )
     public static let kindMerged = BoardIcon([.path("M3 8h10M9 4l4 4-4 4")], lineWidth: 1.4, roundCaps: true, roundJoins: true)
-    /// Approved and Checks passed: a ✓ in a circle.
+    /// Good news (Approved, Checks passed, Mergeable, Conflicts resolved):
+    /// a ✓ in a circle.
     public static let kindPassed = BoardIcon(
         [.circle(cx: 8, cy: 8, r: 6.5, dash: nil), .path("M5 8.3l2 2 4-4.3")], lineWidth: 1.4, roundCaps: true, roundJoins: true
     )
@@ -362,9 +363,9 @@ public enum BoardIcons {
 }
 
 extension BoardIcons {
-    /// The kind icon of a row (Main.html `.ki`). Kinds without an icon on a
-    /// board use the closest one: ✓ for Mergeable, × for Checks failed,
-    /// Conflicts and Removed from merge queue.
+    /// The kind icon of a row (Main.html `.ki`). Every ✓ and × is circled:
+    /// good news the circled ✓, bad news the circled × (DESIGN.md, "State
+    /// change rows"); the label tells which event it is.
     public static func row(_ kind: Lenient<RowKind>) -> BoardIcon {
         switch kind.value {
         // GitHub's icons (DESIGN.md, "Card", "My review mark"): the eye
@@ -374,14 +375,11 @@ extension BoardIcons {
         case .mentioned, .teamMentioned: return kindMention
         // Main.html draws Reaction with the comment icon too.
         case .comment, .commentOther, .reply, .replyMentioned, .reaction, nil: return kindComment
-        case .changesRequested, .closed, .myReviewChangesRequested: return kindChangesRequested
+        case .changesRequested, .closed, .myReviewChangesRequested, .checksFailed, .conflicts, .mergeQueueRemoved:
+            return kindChangesRequested
         case .merged: return kindMerged
-        // Conflicts resolved: the ✓ in a circle of the board (DESIGN.md,
-        // "State change rows": Mergeable's ✓, as Conflicts has the ×).
-        case .approved, .checksPassed, .myReviewApproved, .conflictsResolved: return kindPassed
+        case .approved, .checksPassed, .myReviewApproved, .conflictsResolved, .mergeable: return kindPassed
         case .reopened: return kindReopened
-        case .checksFailed, .conflicts, .mergeQueueRemoved: return rowCross
-        case .mergeable: return rowCheck
         case .mergeQueueAdded: return mergeQueue
         case .convertedToDraft: return kindConvertedToDraft
         case .autoMergeEnabled, .autoMergeDisabled: return kindAutoMerge
@@ -390,8 +388,8 @@ extension BoardIcons {
 }
 
 /// The marks on an account's menu bar icon (DESIGN.md, "Screens";
-/// MenuBarIcon.html): the dot in the accent color top right and the
-/// triangle bottom left.
+/// MenuBarIcon.html): the dot in the unread blue top right and the triangle
+/// bottom left.
 /// There is no number.
 public struct MenuBarMarks: Equatable {
     public var dot: Bool
@@ -423,35 +421,36 @@ public struct MenuBarMarks: Equatable {
 
 /// What a status item shows. The image is set again only when this changes
 /// (DESIGN.md, "UI": the appearance, the account color, the dot and its
-/// accent color, the triangle), and the label and tooltip only when they
+/// color, the triangle), and the label and tooltip only when they
 /// change: setting the image of a status button redraws it and notifies its
 /// effective appearance, which made 0.3.0 redraw in a loop.
 public struct StatusItemLook: Equatable {
     public var dark: Bool
     public var color: AccountColor
     public var marks: MenuBarMarks
-    /// The accent color the dot is drawn in, as sRGB components.
-    public var accent: [CGFloat]
+    /// The unread blue the dot is drawn in, as sRGB components (it changes
+    /// with the system colors, such as Increase contrast).
+    public var dotColor: [CGFloat]
     public var accessibilityLabel: String
     public var toolTip: String
 
     public init(
-        dark: Bool, color: AccountColor, marks: MenuBarMarks, accent: [CGFloat] = [], accessibilityLabel: String, toolTip: String
+        dark: Bool, color: AccountColor, marks: MenuBarMarks, dotColor: [CGFloat] = [], accessibilityLabel: String, toolTip: String
     ) {
         self.dark = dark
         self.color = color
         self.marks = marks
-        self.accent = accent
+        self.dotColor = dotColor
         self.accessibilityLabel = accessibilityLabel
         self.toolTip = toolTip
     }
 
-    /// The parts of the look the image is drawn from. The accent color
+    /// The parts of the look the image is drawn from. The dot's color
     /// counts only while the dot shows.
     public func sameImage(as other: StatusItemLook?) -> Bool {
         guard let other else { return false }
         return dark == other.dark && color == other.color && marks == other.marks
-            && (!marks.dot || accent == other.accent)
+            && (!marks.dot || dotColor == other.dotColor)
     }
 }
 

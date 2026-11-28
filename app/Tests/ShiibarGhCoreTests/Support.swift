@@ -270,6 +270,15 @@ final class FakeAPI: DaemonAPI, @unchecked Sendable {
         try record("list \(query.account ?? "") dismissed=\(query.dismissed?.rawValue ?? "-")")
         return cards
     }
+    /// The PRs `list`'s `hidden` names: kept by the daemon, not listed.
+    var hidden: [HiddenCard] = []
+    /// `list`'s `held_rows`: rows held besides the cards' (List off).
+    var heldRows: [String] = []
+    func appList(_ account: String) async throws -> AppList {
+        let query = ListQuery.app(account)
+        try record("list \(query.account ?? "") dismissed=\(query.dismissed?.rawValue ?? "-")")
+        return AppList(cards: cards, hidden: hidden, heldRows: heldRows)
+    }
 
     /// How long a request of an operation takes to reach the fake daemon,
     /// by command name, in nanoseconds: a slow connection.

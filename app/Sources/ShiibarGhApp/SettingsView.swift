@@ -11,6 +11,8 @@ struct SettingsView: View {
     @ObservedObject var app: AppModel
     var shortcuts: GlobalShortcutCenter
 
+    /// Settings follows macOS: no tint, so its standard controls take the
+    /// user's accent color (DESIGN.md, "Colors").
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
@@ -198,15 +200,19 @@ struct StateText: View {
     }
 }
 
-/// The board's `.btn`; `primary` is the default button in the accent color of a sheet.
+/// The board's `.btn`; `primary` is the default button of a sheet. In
+/// Settings it is filled in the accent color with white text; over the
+/// list and in the Grouping window (`labelControls`) in the label color
+/// with its text in the card's color (DESIGN.md, "Colors").
 struct SettingsButton: View {
+    @Environment(\.labelControls) private var labelControls
     var title: String
     var primary = false
     var enabled = true
     /// The board's `.btn.sm` (Restore in the Dismissed list).
     var small = false
     /// A destructive default button (`Remove` of the Remove confirmation):
-    /// system red in place of the accent color, white text.
+    /// system red, white text.
     var destructive = false
     var action: () -> Void
 
@@ -215,7 +221,7 @@ struct SettingsButton: View {
             Text(title)
                 .font(.system(size: small ? 11 : 12))
                 .lineLimit(1)
-                .foregroundColor(primary ? Palette.onColor.color : Palette.text.color)
+                .foregroundColor(primary ? (labelControls && !destructive ? Palette.surface.color : Palette.onColor.color) : Palette.text.color)
                 .padding(small ? EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8) : EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
                 .background(RoundedRectangle(cornerRadius: 6).fill(primary ? fill : Palette.surface.color))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(primary ? fill : Palette.border.color, lineWidth: 1))
@@ -227,7 +233,10 @@ struct SettingsButton: View {
         .opacity(enabled ? 1 : 0.45)
     }
 
-    private var fill: Color { destructive ? Palette.destructive.color : Palette.accent.color }
+    private var fill: Color {
+        if destructive { return Palette.destructive.color }
+        return labelControls ? Palette.control.color : Palette.accent.color
+    }
 }
 
 /// A number field saved on Return or when it loses the focus.
@@ -375,5 +384,19 @@ struct DismissedTab: View {
                 .toggleStyle(.switch).labelsHidden().controlSize(.small)
             }
         }
+    }
+}
+
+/// The surfaces the app draws in the label color rather than the user's
+/// accent color: the list's confirmation sheets and the Grouping window
+/// (DESIGN.md, "Colors"). Settings leaves it off and follows macOS.
+private struct LabelControlsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var labelControls: Bool {
+        get { self[LabelControlsKey.self] }
+        set { self[LabelControlsKey.self] = newValue }
     }
 }

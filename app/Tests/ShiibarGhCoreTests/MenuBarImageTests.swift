@@ -4,8 +4,8 @@ import XCTest
 
 /// The menu bar image drawn into a bitmap for the light and the dark menu
 /// bar: the glyph takes the account's system color resolved for that
-/// appearance, None takes black or white, the dot takes the accent color it
-/// is given, and the marks are cut out of the glyph.
+/// appearance, None takes black or white, the dot takes the color it is
+/// given (the unread blue), and the marks are cut out of the glyph.
 @MainActor
 final class MenuBarImageTests: XCTestCase {
     func render(_ image: NSImage, dark: Bool) throws -> NSBitmapImageRep {
@@ -70,8 +70,10 @@ final class MenuBarImageTests: XCTestCase {
         let appearance = NSAppearance(named: .aqua)!
         let plain = inks(try render(MenuBarImage.make(color: .blue, marks: MenuBarMarks(dot: false, triangle: false), appearance: appearance), dark: false))
         let marked = inks(try render(MenuBarImage.make(color: .blue, marks: MenuBarMarks(dot: true, triangle: true), appearance: appearance), dark: false))
-        let dot = Palette.accent.resolved(dark: false)
-        XCTAssertFalse(plain.contains { close($0, dot) && !close($0, resolved(.systemBlue, dark: false)) })
+        // The dot is the fixed unread blue (systemBlue), the same as the
+        // blue account color, so only the marked image has it in quantity.
+        let dot = MenuBarImage.dotColor(for: appearance)
+        XCTAssertTrue(close(dot, resolved(.systemBlue, dark: false)), "systemBlue, not the accent color")
         XCTAssertFalse(marked.contains { close($0, .black.usingColorSpace(.sRGB)!) }, "no number in the menu bar text color")
         let yellow = NSColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 1)
         XCTAssertFalse(plain.contains { close($0, yellow) })
@@ -79,9 +81,9 @@ final class MenuBarImageTests: XCTestCase {
         XCTAssertGreaterThan(marked.filter { close($0, dot) }.count, 10, "the dot")
     }
 
-    /// The dot is drawn in the accent color the image is made with (the
-    /// status item's look keeps the same color).
-    func testTheDotTakesTheAccentColorGiven() throws {
+    /// The dot is drawn in the color the image is made with (the status
+    /// item's look keeps the same color).
+    func testTheDotTakesTheColorGiven() throws {
         let appearance = NSAppearance(named: .aqua)!
         let purple = NSColor(srgbRed: 0.584, green: 0.239, blue: 0.588, alpha: 1)
         let orange = NSColor(srgbRed: 0.969, green: 0.510, blue: 0.106, alpha: 1)

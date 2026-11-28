@@ -21,8 +21,8 @@ final class FilterControlsTests: XCTestCase {
     ]
 
     func controls() -> [NSView] {
-        let checkbox = NoFocusCheckbox(checkboxWithTitle: "Skip", target: nil, action: nil)
-        checkbox.refusesFirstResponder = true
+        let checkbox = LabelCheckbox(frame: .zero)
+        checkbox.title = "Skip"
         let row = FilterRowView(frame: .zero)
         row.state = FilterRowState(controls: Self.all, filter: ListFilter(), marks: [], groupBy: .none)
         return [checkbox, row]
@@ -53,6 +53,41 @@ final class FilterControlsTests: XCTestCase {
         for _ in 0..<6 {
             window.selectPreviousKeyView(nil)
             XCTAssertFalse(controls.contains { $0 === window.firstResponder })
+        }
+    }
+
+    /// `Don't ask again` (DESIGN.md, "Confirming ×", "Colors"): the
+    /// standard checkbox's layout (a 16-point box frame, the title at 22),
+    /// a checkbox for VoiceOver named by its title and valued 0 or 1, a
+    /// press toggling through `press`, and the box in the label color when
+    /// on.
+    func testTheConfirmationCheckboxIsDrawnInTheLabelColor() throws {
+        let box = LabelCheckbox(frame: .zero)
+        box.title = "Don't ask again"
+        box.font = .systemFont(ofSize: 12)
+        let text = ("Don't ask again" as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)])
+        XCTAssertEqual(box.intrinsicContentSize.width, 22 + ceil(text.width))
+        XCTAssertEqual(box.intrinsicContentSize.height, 16)
+        XCTAssertEqual(box.accessibilityRole(), .checkBox)
+        XCTAssertEqual(box.accessibilityLabel(), "Don't ask again")
+        XCTAssertEqual(box.accessibilityValue() as? NSNumber, 0)
+        var value = false
+        box.press = { value.toggle(); return value }
+        XCTAssertTrue(box.accessibilityPerformPress())
+        XCTAssertTrue(box.isOn)
+        XCTAssertEqual(box.accessibilityValue() as? NSNumber, 1)
+        for dark in [false, true] {
+            box.frame = NSRect(origin: .zero, size: box.intrinsicContentSize)
+            box.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            let rep = try XCTUnwrap(box.bitmapImageRepForCachingDisplay(in: box.bounds))
+            box.cacheDisplay(in: box.bounds, to: rep)
+            let scale = CGFloat(rep.pixelsWide) / box.bounds.width
+            // The box's fill, away from the ✓: the label color.
+            let fill = try XCTUnwrap(rep.colorAt(x: Int(11 * scale), y: Int(12 * scale))?.usingColorSpace(.sRGB))
+            var label = NSColor.clear
+            box.effectiveAppearance.performAsCurrentDrawingAppearance { label = NSColor.labelColor.usingColorSpace(.sRGB)! }
+            XCTAssertEqual(fill.redComponent, label.redComponent, accuracy: 0.05, "dark \(dark)")
+            XCTAssertLessThan(abs(fill.blueComponent - fill.redComponent), 0.05, "dark \(dark): gray, not blue")
         }
     }
 

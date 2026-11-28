@@ -245,10 +245,10 @@ struct CardDragPreview: View {
                 if count > 1 {
                     Text("\(count)")
                         .font(.system(size: 11 * k, weight: .bold))
-                        .foregroundColor(Palette.onColor.color)
+                        .foregroundColor(Palette.surface.color)
                         .padding(.horizontal, 6 * k)
                         .frame(height: 16 * k)
-                        .background(Capsule().fill(Palette.accent.color))
+                        .background(Capsule().fill(Palette.text.color))
                 }
             }
             Text(card.title)

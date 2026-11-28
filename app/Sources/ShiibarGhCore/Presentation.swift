@@ -6,14 +6,14 @@ import Foundation
 // MARK: - Times
 
 public enum RelativeTime {
-    /// "just now", "5 min ago", "1 hr ago", "3 days ago".
+    /// "just now", "5m ago", "2h ago", "3d ago". Days stay days at any age
+    /// ("1200d ago"), and there are no singular forms.
     public static func ago(_ seconds: Int64) -> String {
         let seconds = max(0, seconds)
         if seconds < 60 { return "just now" }
-        if seconds < 3_600 { return "\(seconds / 60) min ago" }
-        if seconds < 86_400 { return "\(seconds / 3_600) hr ago" }
-        let days = seconds / 86_400
-        return days == 1 ? "1 day ago" : "\(days) days ago"
+        if seconds < 3_600 { return "\(seconds / 60)m ago" }
+        if seconds < 86_400 { return "\(seconds / 3_600)h ago" }
+        return "\(seconds / 86_400)d ago"
     }
 
     /// The header line under the account name.
@@ -315,8 +315,8 @@ extension String {
 }
 
 /// The mark at the start of a row, of "+ N more" and of "+ N more PRs"
-/// (DESIGN.md, "How rows look"): a accent-colored dot, a gray ring for muted unread
-/// ones, or nothing.
+/// (DESIGN.md, "How rows look"): the unread blue dot, a gray ring for muted
+/// unread ones, or nothing.
 public enum UnreadMark: Equatable {
     case none, blue, ring
 
@@ -343,7 +343,7 @@ public struct RowPresentation: Equatable {
     /// The actor's avatar, shown before the name; nil shows the name alone
     /// without keeping its room.
     public var actorAvatarUrl: String?
-    /// "9 min ago": at the right end of line 1, before the chain icon, at
+    /// "9m ago": at the right end of line 1, before the chain icon, at
     /// the same place in every row.
     public var time: String
     /// The body under the label line, already normalized.
@@ -389,7 +389,7 @@ public struct RowPresentation: Equatable {
 
     /// `cardMuted`: the row's card is muted. Its rows are gray except a
     /// mention of you or your team, which keeps the normal color and the
-    /// accent-colored dot (DESIGN.md, "Card"). `expanded`: `more` was pressed on the
+    /// blue dot (DESIGN.md, "Card"). `expanded`: `more` was pressed on the
     /// body; it shows up to 5 wrapped lines and `less`.
     public init(_ row: Row, now: Int64, cardMuted: Bool = false, expanded: Bool = false) {
         let kind = row.kind.value
@@ -416,7 +416,7 @@ public struct RowPresentation: Equatable {
 // MARK: - Cards
 
 public enum CardText {
-    /// Line 3 on the right: "opened 3 days ago by alice · updated 2 hr ago"
+    /// Line 4 on the right: "opened 3d ago by alice · updated 2h ago"
     /// (DESIGN.md, "Card header"). Without `created_at` (right after the
     /// move from 0.2) "opened …" is left out, without an author "by …".
     public static func times(_ card: Card, now: Int64) -> String {

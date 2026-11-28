@@ -411,7 +411,7 @@ public struct Row: Equatable, Decodable, Identifiable {
     public var url: String
     public var occurredAt: Int64
     public var unread: Bool
-    /// The row is muted now: a gray ring instead of the accent-colored dot, and no
+    /// The row is muted now: a gray ring instead of the blue dot, and no
     /// notification (DESIGN.md, "Mute").
     public var muted: Bool
 
@@ -469,9 +469,9 @@ public struct Row: Equatable, Decodable, Identifiable {
         kind.value == .mentioned || kind.value == .teamMentioned
     }
 
-    /// An unread row that counts: in the accent color, not gray (DESIGN.md, "How unread
-    /// clears": muted rows count only when they are mentions of you or your
-    /// team).
+    /// An unread row that counts: its dot blue, not gray (DESIGN.md, "How
+    /// unread clears": muted rows count only when they are mentions of you
+    /// or your team).
     public var isBlueUnread: Bool {
         unread && (!muted || isMention)
     }
@@ -826,6 +826,49 @@ struct ErrorResponse: Decodable {
 }
 
 struct ListResponse: Decodable { var cards: [Card] }
+
+/// The app's `list` (with `hidden: true`): the cards; the PRs the daemon
+/// keeps but leaves out (a disabled owner's PR, an unreadable PR) with
+/// every row they hold; and every row the listed cards' PRs hold, those of
+/// kinds whose List is off included. DESIGN.md, "Wire format".
+public struct AppList: Equatable, Decodable {
+    public var cards: [Card]
+    public var hidden: [HiddenCard]
+    public var heldRows: [String]
+
+    public init(cards: [Card], hidden: [HiddenCard] = [], heldRows: [String] = []) {
+        self.cards = cards
+        self.hidden = hidden
+        self.heldRows = heldRows
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cards = try c.decode([Card].self, forKey: .cards)
+        hidden = try c.decodeIfPresent([HiddenCard].self, forKey: .hidden) ?? []
+        heldRows = try c.decodeIfPresent([String].self, forKey: .heldRows) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cards, hidden
+        case heldRows = "held_rows"
+    }
+}
+
+public struct HiddenCard: Equatable, Decodable {
+    public var id: String
+    public var rowIds: [String]
+
+    public init(id: String, rowIds: [String]) {
+        self.id = id
+        self.rowIds = rowIds
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case rowIds = "row_ids"
+    }
+}
 struct AccountsResponse: Decodable { var accounts: [Account] }
 struct AccountResponse: Decodable { var account: Account }
 struct RefreshResponse: Decodable { var warnings: [Warning] }

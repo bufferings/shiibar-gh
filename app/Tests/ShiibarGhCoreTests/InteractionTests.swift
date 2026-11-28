@@ -315,7 +315,8 @@ final class SelectedCardsTests: XCTestCase {
             "dismiss example-work example-org/api#407", "dismiss example-work example-org/web#230",
             "dismiss example-work example-org/docs#88",
         ], "in the order shown, one after another")
-        XCTAssertTrue(list.selectedCards.contains("T2"), "the refused card comes back selected")
+        XCTAssertEqual(list.selectedCards.cards, ["T2"], "the refused card comes back as the selection")
+        XCTAssertEqual(list.selection, .header(card: "T2"), "shown selected")
         XCTAssertEqual(list.data.failure, "Couldn't dismiss: not found: PR example-org/web#230", "one band")
     }
 

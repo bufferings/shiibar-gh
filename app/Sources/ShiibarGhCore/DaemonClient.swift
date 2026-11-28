@@ -115,6 +115,8 @@ public struct OwnerLookup: Equatable, Decodable {
 public protocol DaemonAPI: AnyObject, Sendable {
     func info() async throws -> InfoResponse
     func list(_ query: ListQuery) async throws -> [Card]
+    /// The app's list of an account: `ListQuery.app` with `hidden: true`.
+    func appList(_ account: String) async throws -> AppList
     /// Clears the unread mark of these rows; one unknown id refuses all.
     func read(_ rowIds: [String]) async throws
     /// Every row of the account but the dismissed PRs' (the CLI's `read
@@ -217,6 +219,12 @@ public final class SocketDaemonAPI: DaemonAPI, @unchecked Sendable {
 
     public func list(_ query: ListQuery) async throws -> [Card] {
         try decode(ListResponse.self, try await call(query.fields)).cards
+    }
+
+    public func appList(_ account: String) async throws -> AppList {
+        var fields = ListQuery.app(account).fields
+        fields["hidden"] = true
+        return try decode(AppList.self, try await call(fields))
     }
 
     public func read(_ rowIds: [String]) async throws {

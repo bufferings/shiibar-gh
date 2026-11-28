@@ -150,8 +150,9 @@ final class ListLayoutTests: XCTestCase {
 
     /// Line 4: the toggle 31k × 18k with its lines on the heading's text
     /// edge, over line 4's height; `No activity` in its place without
-    /// rows. At the least width, the times up to 999 days fit after the
-    /// login cut and `by …` left out; 4-digit days at 12 are clipped.
+    /// rows. At the least width, the times fit after the login cut and
+    /// `by …` left out; only a card without rows at 12 with legacy scroll
+    /// bars and 4-digit days is clipped.
     func testLineFourShortensTheTimes() {
         let rows = [comment("r")]
         for size in [9, 12, 18] {
@@ -168,33 +169,44 @@ final class ListLayoutTests: XCTestCase {
             let times = LineLayout.times(card, in: g.timesBand, k: k, now: now)
             XCTAssertFalse(times.clipped, "\(size): 999 days fit")
             XCTAssertLessThan(times.loginWidth, Ink.width(card.author, Ink.font(11 * k)), "\(size): the login cut or left out")
-            XCTAssertTrue(times.head.hasPrefix("opened 999 days ago"))
-            XCTAssertEqual(times.tail, " \u{00B7} updated 999 days ago")
+            XCTAssertTrue(times.head.hasPrefix("opened 999d ago"))
+            XCTAssertEqual(times.tail, " \u{00B7} updated 999d ago")
             // Without room for the login's "…": `by …` left out.
-            let short = CGRect(x: 0, y: 0, width: Ink.width("opened 999 days ago \u{00B7} updated 999 days ago", Ink.font(11 * k)) + 2, height: 13)
+            let short = CGRect(x: 0, y: 0, width: Ink.width("opened 999d ago \u{00B7} updated 999d ago", Ink.font(11 * k)) + 2, height: 13)
             let without = LineLayout.times(card, in: short, k: k, now: now)
             XCTAssertNil(without.login)
-            XCTAssertEqual(without.head, "opened 999 days ago")
+            XCTAssertEqual(without.head, "opened 999d ago")
             XCTAssertFalse(without.clipped)
             // Wide: whole; a bit narrower: the login cut.
             let wide = LineLayout.card(line(card), width: 900, k: k, now: now)
             let full = LineLayout.times(card, in: wide.timesBand, k: k, now: now)
             XCTAssertEqual(full.login, card.author)
             XCTAssertEqual(full.loginWidth, Ink.width(card.author, Ink.font(11 * k)), accuracy: 0.5)
-            let partial = CGRect(x: 0, y: 0, width: Ink.width("opened 999 days ago by abc \u{00B7} updated 999 days ago", Ink.font(11 * k)), height: 13)
+            let partial = CGRect(x: 0, y: 0, width: Ink.width("opened 999d ago by abc \u{00B7} updated 999d ago", Ink.font(11 * k)), height: 13)
             let cut = LineLayout.times(card, in: partial, k: k, now: now)
             XCTAssertEqual(cut.login, card.author, "\(size): the login cut")
             XCTAssertLessThan(cut.loginWidth, full.loginWidth)
             XCTAssertFalse(cut.clipped)
         }
-        // 1000 days and more at 12: drawn from the band's left, clipped.
+        // The short times: 4-digit days fit with the toggle at every size,
+        // also 17 pt narrower (legacy scroll bars).
+        let now: Int64 = 20_000 * 86_400
+        let old = Card(id: "o", author: "al", createdAt: now - 9_999 * 86_400, updatedAt: now - 9_999 * 86_400, rows: rows)
+        for size in [9, 12, 18] {
+            let k = CGFloat(TextSize.ratio(size))
+            let g = LineLayout.card(line(old), width: SurfaceWidth.minimum(k: k) - 17, k: k, now: now)
+            XCTAssertFalse(LineLayout.times(old, in: g.timesBand, k: k, now: now).clipped, "\(size)")
+        }
+        // A card without rows at 12, 4-digit days, legacy scroll bars: drawn
+        // from the band's left, clipped (the last resort).
         let k: CGFloat = 1
-        let now: Int64 = 2_000 * 86_400
-        let old = Card(id: "o", author: "al", createdAt: now - 1_500 * 86_400, updatedAt: now - 1_200 * 86_400, rows: rows)
-        let g = LineLayout.card(line(old), width: SurfaceWidth.minimum(k: k), k: k, now: now)
-        let clipped = LineLayout.times(old, in: g.timesBand, k: k, now: now)
+        let quietOld = Card(id: "q", author: "al", createdAt: now - 9_999 * 86_400, updatedAt: now - 9_999 * 86_400, rows: [])
+        let g = LineLayout.card(line(quietOld), width: SurfaceWidth.minimum(k: k) - 17, k: k, now: now)
+        let clipped = LineLayout.times(quietOld, in: g.timesBand, k: k, now: now)
         XCTAssertTrue(clipped.clipped)
         XCTAssertEqual(clipped.frame.minX, g.timesBand.minX)
+        let wide = LineLayout.card(line(quietOld), width: SurfaceWidth.minimum(k: k), k: k, now: now)
+        XCTAssertFalse(LineLayout.times(quietOld, in: wide.timesBand, k: k, now: now).clipped, "without the scroll bar it fits")
         // Without rows: `No activity`, no toggle.
         let quiet = geometry(line(Card(id: "q", updatedAt: 0)))
         XCTAssertNil(quiet.toggle)
@@ -403,7 +415,7 @@ final class DismissedBandPressTests: XCTestCase {
         XCTAssertLessThan(merged.frame.height, comment.frame.height)
         XCTAssertGreaterThanOrEqual(merged.meta.height, 14)
         let parts = CardLineView.accessibilityParts(rowLine(rowCard()), shape, now: 600)
-        XCTAssertEqual(parts[1].1, "Merged, al, 10 min ago", "the name on line 1, no `by`")
+        XCTAssertEqual(parts[1].1, "Merged, al, 10m ago", "the name on line 1, no `by`")
     }
 
     /// The unread dot and the kind icon are centered on line 1 with the
@@ -569,6 +581,60 @@ final class HeadingBandTests: XCTestCase {
         return LineEnvironment(k: k, now: 0, autoDismissDays: 3, context: CardContext.of(list, avatars: AvatarStore(loader: DismissedBandPressTests.NoImages())))
     }
 
+    /// DESIGN.md, "Colors", "Selection": a selected card's heading takes the
+    /// label-colored 1.5-point outline as the card's border (gray while
+    /// the list does not have the keys) and the veil; a selected row the
+    /// veil and a 2.5-point line on its left edge, and no outline.
+    func testTheSelectionIsInTheLabelColor() throws {
+        let card = Card(id: "c", author: "al", updatedAt: 0, rows: [
+            Row(id: "r1", kind: .comment, text: "pushed a fix", actor: "al", occurredAt: 0, unread: false),
+            Row(id: "r2", kind: .comment, text: "again", actor: "al", occurredAt: 0, unread: false),
+        ])
+        let cardLine = CardLine(card: card, section: "s", showsTag: false, expanded: false, canDrag: true, expandedBodies: [])
+        let shape = LineLayout.card(cardLine, width: 460, k: 1, now: 600)
+        for dark in [false, true] {
+            let view = CardLineView(frame: NSRect(origin: .zero, size: shape.size))
+            view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            view.wantsLayer = true
+            let plain = ItemState()
+            view.configure(cardLine, geometry: shape, env: env(k: 1), state: plain)
+            view.updateLayer()
+            XCTAssertEqual(view.layer?.borderWidth, 1, "dark \(dark)")
+            let idle = try XCTUnwrap(view.renderImage())
+            let scale = CGFloat(idle.width) / shape.size.width
+
+            let header = ItemState()
+            header.selected = .header(card: "c")
+            view.configure(cardLine, geometry: shape, env: env(k: 1), state: header)
+            view.updateLayer()
+            XCTAssertEqual(view.layer?.borderWidth, Palette.cardOutlineWidth, "dark \(dark): the outline")
+            var border = NSColor.clear
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                border = Palette.selectionLine.nsColor.usingColorSpace(.sRGB)!
+            }
+            XCTAssertEqual(view.layer?.borderColor.flatMap { NSColor(cgColor: $0) }?.usingColorSpace(.sRGB), border, "dark \(dark)")
+            let veiled = try XCTUnwrap(view.renderImage())
+            let spot = CGPoint(x: shape.header.maxX - 30, y: shape.header.maxY - 3)
+            XCTAssertNotEqual(pixel(veiled, x: spot.x, y: spot.y, scale: scale), pixel(idle, x: spot.x, y: spot.y, scale: scale), "dark \(dark): the veil")
+
+            let row = ItemState()
+            row.selected = .row(id: "r2", card: "c")
+            view.configure(cardLine, geometry: shape, env: env(k: 1), state: row)
+            view.updateLayer()
+            XCTAssertEqual(view.layer?.borderWidth, 1, "dark \(dark): no outline for a row")
+            let rowImage = try XCTUnwrap(view.renderImage())
+            let frame = try XCTUnwrap(shape.rows.last?.frame)
+            let y = frame.maxY - 3
+            // Right of the card's 1-point border, 2.5 points wide.
+            let line = pixel(rowImage, x: 3, y: y, scale: scale)
+            let veil = pixel(rowImage, x: frame.maxX - 4, y: y, scale: scale)
+            XCTAssertNotEqual(veil, pixel(idle, x: frame.maxX - 4, y: y, scale: scale), "dark \(dark): the row's veil")
+            XCTAssertNotEqual(line, veil, "dark \(dark): the left line")
+            XCTAssertEqual(pixel(rowImage, x: 1.5, y: y, scale: scale), line, "dark \(dark): from the border on")
+            XCTAssertEqual(pixel(rowImage, x: 4, y: y, scale: scale), veil, "dark \(dark): 2.5 points wide")
+        }
+    }
+
     func section(level: Int, collapsed: Bool = false) -> SectionLayout {
         SectionLayout(
             key: level == 1 ? "all|repo" : "all|repo|merged", title: level == 1 ? "example-org/api" : "Merged", level: level, isLeaf: level == 2,
@@ -640,11 +706,16 @@ final class HeadingBandTests: XCTestCase {
             state.selected = .section(HeadingLine(section(level: 1)).key)
             view.configure(HeadingLine(section(level: 1)), env: env(k: 1), state: state)
             let selected = try XCTUnwrap(view.renderImage())
-            let left = pixel(selected, x: 2, y: frame.height / 2, scale: scale)
-            XCTAssertNotEqual(left, middle, "dark \(dark): the selection at the left end")
-            XCTAssertEqual(pixel(selected, x: frame.width - 2, y: frame.height / 2, scale: scale), left, "and at the right end")
+            // Selected as a row (DESIGN.md, "Colors", "Selection"): the
+            // label-colored line on the left edge, the veil across the band.
+            let left = pixel(selected, x: 1, y: frame.height / 2, scale: scale)
+            let veil = pixel(selected, x: frame.width - 2, y: frame.height / 2, scale: scale)
+            XCTAssertNotEqual(veil, middle, "dark \(dark): the veil")
+            XCTAssertEqual(pixel(selected, x: frame.width / 2, y: frame.height / 2 - 6, scale: scale), veil, "dark \(dark): across the band")
+            XCTAssertNotEqual(left, veil, "dark \(dark): the line at the left edge")
+            XCTAssertEqual(pixel(selected, x: 3, y: frame.height / 2, scale: scale), veil, "dark \(dark): 2.5 points wide")
 
-            // A drop target: the accent tint over the whole band, an accent
+            // A drop target: the veil over the whole band, a label-colored
             // frame along its edges, square.
             let over = ItemState()
             over.over = true

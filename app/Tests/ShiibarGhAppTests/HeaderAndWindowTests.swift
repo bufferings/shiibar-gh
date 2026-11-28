@@ -19,7 +19,7 @@ final class HeaderAndWindowTests: XCTestCase {
             actions.openPopover = {}
         }
         return Header(
-            login: "example-user", color: .red, updated: "Updated 1 min ago", usage: usage, keepOnTop: true,
+            login: "example-user", color: .red, updated: "Updated 1m ago", usage: usage, keepOnTop: true,
             toggleKeepOnTop: {}, surface: surface, refreshing: refreshing, actions: actions, refresh: {}
         )
     }
@@ -140,8 +140,8 @@ final class HeaderAndWindowTests: XCTestCase {
         let k: CGFloat = 1.5
         let inner = 300 - Header.rowInsets.leading - Header.rowInsets.trailing
         let value = ApiUsage(RateLimit(graphql: Limit(used: 4000, limit: 5000)))
-        let updated = Ink.width("Updated 1 min ago", Ink.font(11 * k))
-        let usage = Ink.width("Updated 1 min ago · ", Ink.font(11 * k)) + UsageView.width(value, k: k)
+        let updated = Ink.width("Updated 1m ago", Ink.font(11 * k))
+        let usage = Ink.width("Updated 1m ago · ", Ink.font(11 * k)) + UsageView.width(value, k: k)
         let fit = HeaderRowFit.fit(width: inner, k: k, buttons: 5, updated: updated, usage: usage)
         XCTAssertEqual(fit.buttons.count, 5)
         for button in fit.buttons {
@@ -179,8 +179,8 @@ final class HeaderAndWindowTests: XCTestCase {
 
     /// With room, the usage shows.
     func testTheUsageShowsWhenThereIsRoom() {
-        let updated = Ink.width("Updated 1 min ago", Ink.font(11))
-        let usage = Ink.width("Updated 1 min ago · ", Ink.font(11)) + UsageView.width(ApiUsage(nil), k: 1)
+        let updated = Ink.width("Updated 1m ago", Ink.font(11))
+        let usage = Ink.width("Updated 1m ago · ", Ink.font(11)) + UsageView.width(ApiUsage(nil), k: 1)
         let fit = HeaderRowFit.fit(width: 460 - 26, k: 1, buttons: 4, updated: updated, usage: usage)
         XCTAssertTrue(fit.showsUsage)
         XCTAssertEqual(fit.buttons.map(\.width), [24, 24, 24, 24])

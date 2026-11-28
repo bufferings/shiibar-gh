@@ -219,6 +219,30 @@ final class SocketClientTests: XCTestCase {
         XCTAssertEqual(read["row_ids"] as? [String], ["x"])
     }
 
+    /// The app's list asks for `hidden` and reads the PRs the daemon keeps
+    /// but leaves out; an answer without it reads as none (DESIGN.md,
+    /// "Wire format").
+    func testTheAppListAsksForTheHiddenPRs() async throws {
+        fake.respond = { line in
+            line.contains("\"hidden\":true")
+                ? #"{"ok":true,"cards":[],"hidden":[{"id":"1:PR_1","row_ids":["1:E_1","1:E_2"]}],"held_rows":["1:E_3"]}"#
+                : ok(["cards": []])
+        }
+        let api = SocketDaemonAPI(socketPath: fake.path)
+        let list = try await api.appList("me")
+        XCTAssertEqual(list.cards, [])
+        XCTAssertEqual(list.hidden, [HiddenCard(id: "1:PR_1", rowIds: ["1:E_1", "1:E_2"])])
+        XCTAssertEqual(list.heldRows, ["1:E_3"])
+        let sent = try XCTUnwrap(fake.requests.first)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any])
+        XCTAssertEqual(object["account"] as? String, "me")
+        XCTAssertEqual(object["dismissed"] as? String, "include")
+        XCTAssertEqual(object["hidden"] as? Bool, true)
+        let without = try JSONDecoder().decode(AppList.self, from: Data(#"{"ok":true,"cards":[]}"#.utf8))
+        XCTAssertEqual(without.hidden, [])
+        XCTAssertEqual(without.heldRows, [])
+    }
+
     func testTheAppAsksForListsWithTheAccountOnly() throws {
         func object(_ fields: [String: Any]) -> [String: String] {
             fields.mapValues { "\($0)" }

@@ -250,7 +250,13 @@ struct GroupingView: View {
     @ObservedObject var state: GroupingState
     var done: () -> Void
 
+    /// Standard controls (switches, checkboxes, segmented controls) take
+    /// the label color where they accept a tint (DESIGN.md, "Colors").
     var body: some View {
+        main.tint(Palette.control.color).environment(\.labelControls, true)
+    }
+
+    private var main: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 ForEach(GroupingTab.allCases, id: \.self) { tab in
@@ -329,10 +335,10 @@ struct GroupingView: View {
                     Button { state.orderOf = value } label: {
                         Text(value.title)
                             .font(.system(size: 12, weight: state.orderOf == value ? .semibold : .regular))
-                            .foregroundColor(state.orderOf == value ? Palette.accent.color : Palette.text.color)
+                            .foregroundColor(Palette.text.color)
                             .padding(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(state.orderOf == value ? Palette.selection.color : .clear))
+                            .background(RoundedRectangle(cornerRadius: 6).fill(state.orderOf == value ? Palette.rowSelection.color : .clear))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -369,13 +375,13 @@ struct ToolbarTab: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                IconView(icon: icon, size: 18, color: selected ? Palette.accent.color : Palette.text.color)
+                IconView(icon: icon, size: 18, color: Palette.text.color)
                 Text(title).font(.system(size: 11))
             }
-            .foregroundColor(selected ? Palette.accent.color : Palette.text.color)
+            .foregroundColor(Palette.text.color)
             .frame(minWidth: 72)
             .padding(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
-            .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Palette.selection.color : .clear))
+            .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Palette.fill.color : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

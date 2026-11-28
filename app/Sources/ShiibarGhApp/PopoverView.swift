@@ -310,9 +310,15 @@ struct SheetOverlay: View {
     @ObservedObject var confirming: Derived<SurfaceSheet?>
     var list: SurfaceListModel
 
+    /// Standard controls (switches, checkboxes, segmented controls) take
+    /// the label color where they accept a tint (DESIGN.md, "Colors").
     var body: some View {
+        main.tint(Palette.control.color).environment(\.labelControls, true)
+    }
+
+    private var main: some View {
         let k = top.value.k
-        Group {
+        return Group {
             switch confirming.value {
             case .dismiss(let asked)?:
                 DismissConfirmSheet(asked: asked, keepDays: top.value.keepDays, list: list) { list.answerDismiss($0) }
@@ -542,7 +548,7 @@ struct Header: View {
                 Group {
                     if let updated {
                         if fit.showsUsage {
-                            // "Updated 1 min ago · API [25%]" (DESIGN.md,
+                            // "Updated 1m ago · API [25%]" (DESIGN.md,
                             // "Rate limits").
                             HStack(spacing: 0) {
                                 Text(updated + " · ").foregroundColor(Palette.secondary.color)
@@ -938,7 +944,7 @@ struct TabRow: View {
                 if count > 0 {
                     Text("\(count)")
                         .font(.system(size: 10 * k, weight: .bold))
-                        .foregroundColor(Palette.accent.color)
+                        .foregroundColor(Palette.text.color)
                 }
             }
             .padding(EdgeInsets(top: 4 * k, leading: 10, bottom: 6 * k, trailing: 10))

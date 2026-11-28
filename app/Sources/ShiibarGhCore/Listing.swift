@@ -71,7 +71,9 @@ public struct ListOptions: Equatable, Codable {
         if value == .none || value == thenBy { thenBy = .none }
     }
 
-    /// Ignored while Group by is None or for Group by's own value.
+    /// Group by's own value, or any value while Group by is None, sets Then
+    /// by to None; the Grouping window shows those values grayed and does
+    /// not offer them (DESIGN.md, "Grouping settings").
     public mutating func setThenBy(_ value: GroupBy) {
         guard groupBy != .none, value != groupBy else {
             thenBy = .none
@@ -80,13 +82,12 @@ public struct ListOptions: Equatable, Codable {
         thenBy = value
     }
 
-    /// The values the Then by pop-up offers: all but Group by's.
+    /// The values Then by can take: all but Group by's.
     public var thenByChoices: [GroupBy] {
         GroupBy.allCases.filter { $0 != groupBy }
     }
 
-    /// The Then by button shows its value, `None` included (DESIGN.md,
-    /// "All").
+    /// Then by's value as text, `None` included.
     public var thenByTitle: String {
         thenBy.title
     }
@@ -230,8 +231,8 @@ public enum Highlight {
         ranges(words, in: base) + shifted(ranges(words, in: head), by: base.utf16.count + " \u{2190} ".utf16.count)
     }
 
-    /// The author in line 3's times (`opened 3 days ago by alice · updated
-    /// 2 hr ago`, `CardText.times`): the login only.
+    /// The author in line 4's times (`opened 3d ago by alice · updated
+    /// 2h ago`, `CardText.times`): the login only.
     public static func author(_ words: [String], author: String, times: String) -> [Range<Int>] {
         guard !author.isEmpty, let at = times.range(of: "by \(author) \u{00B7} ") else { return [] }
         return shifted(ranges(words, in: author), by: times[..<at.lowerBound].utf16.count + 3)
@@ -815,7 +816,7 @@ public enum Listing {
         )
     }
 
-    /// DESIGN.md, "Section size": a collapsed heading shows the accent-colored
+    /// DESIGN.md, "Section size": a collapsed heading shows the blue
     /// dot when one of its cards has a colored unread row, the gray ring when
     /// only gray unread rows are left, as "+ N more PRs" does; an open
     /// heading shows none (its cards show their own marks). `cards` are the
