@@ -226,7 +226,21 @@ body{margin:0;padding:24px;background:#e9e9ee}
 /* 0.11: the unread marks are the fixed unread blue (systemBlue), never the user's accent color (DESIGN.md, Colors) */
 :root{--unread:#0088FF}
 .dk{--unread:#0091FF}
-.dot,.bdot,.sdot,.fx .bdg2{background:var(--unread)}
+.dot,.bdot,.sdot{background:var(--unread)}
+/* M14: Group order (Settings › Accounts, between Owners and API usage): a short line under the heading; at the left the four
+   values, 150 pt wide, 8 pt inner padding, 24 pt rows 2 pt apart, 8 pt side padding, 6 pt corners, the chosen one in the accent
+   color (semibold, accent at 0.16 like the account list), a separator line at the right edge; at the right 8 pt / 12 pt padding
+   and a rounded bordered list (6 pt corners) of 24 pt rows with a tertiary grip, at most 8 rows shown (more scroll) */
+.gh.gh2{flex-direction:column;align-items:flex-start;gap:2px}
+.gh.gh2 .sub{font-weight:400}
+.gob{display:flex;align-items:flex-start;overflow:hidden}
+.gol{width:150px;flex:0 0 150px;box-sizing:border-box;padding:8px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--separator);align-self:stretch}
+.gor{height:24px;line-height:24px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--label);white-space:nowrap}
+.gor.on{background:var(--selection);color:var(--accent);font-weight:600}
+.gorr{flex:1;min-width:0;padding:8px 12px}
+.golist{border:1px solid var(--separator);border-radius:6px;max-height:192px;overflow-y:auto;background:var(--card)}
+.gorow{height:24px;display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;color:var(--label);white-space:nowrap}
+.gorow .h{color:var(--tertiary)}
 </style>
 </head>
 <body>
@@ -282,7 +296,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
   </section>
 <section class="scene">
     <div class="cap">Settings › Accounts: an account selected</div>
-    <div class="desc" style="width: 760px">Account list: an account whose color is <b>None</b> (here example-user) has no color square before its name and no room kept for one. Muted: a framed list, below it a field with <b>Add</b> and − (removes the selected row). Enter in the field also adds. <b>Add</b> stays off for an empty value, a name already in the list, and (Repositories) a value that is not <b>owner/repo</b>; above, example-org/sandbox is typed and example-bot is selected. Names are compared without case. <b>Pull requests</b> lists single PRs muted from a card (<b>owner/repo#number</b>); removing one there unmutes it, as does <b>Unmute this pull request</b> in the card’s menu (on a PR whose repository or author is muted, that keeps the PR unmuted; such a PR is not listed). Muted PRs are hidden in the popover unless the Filter shows muted pull requests (Muted: <b>Show</b> or <b>Only</b>). <b>Global shortcut</b> (third row of Account): this account&rsquo;s system-wide key combination, empty by default (see the next scene). <b>API usage</b>: GraphQL and REST, each with the usage and limit of the last response (warning color at 80% or more) and the reset time; <b>–</b> before the first value. The popover header shows only the higher rate as a percentage.</div>
+    <div class="desc" style="width: 760px">Account list: an account whose color is <b>None</b> (here example-user) has no color square before its name and no room kept for one. Muted: a framed list, below it a field with <b>Add</b> and − (removes the selected row). Enter in the field also adds. <b>Add</b> stays off for an empty value, a name already in the list, and (Repositories) a value that is not <b>owner/repo</b>; above, example-org/sandbox is typed and example-bot is selected. Names are compared without case. <b>Pull requests</b> lists single PRs muted from a card (<b>owner/repo#number</b>); removing one there unmutes it, as does <b>Unmute this pull request</b> in the card’s menu (on a PR whose repository or author is muted, that keeps the PR unmuted; such a PR is not listed). Muted PRs are hidden in the popover unless the Filter shows muted pull requests (Muted: <b>Show</b> or <b>Only</b>). <b>Global shortcut</b> (third row of Account): this account&rsquo;s system-wide key combination, empty by default (see the next scene). <b>API usage</b>: GraphQL and REST, each with the usage and limit of the last response (warning color at 80% or more) and the reset time; <b>–</b> before the first value. The popover header shows only the higher rate as a percentage. <b>Group order</b> (between Owners and API usage, because both set what All shows): the order of All&rsquo;s groups for each Group by value. At the left <b>Owner</b>, <b>Repository</b>, <b>Status</b>, <b>Involvement</b> (the chosen one in the accent color, like the account list; it starts on the current Group by, Owner while that is None, on every opening, on choosing the account again and on the Group menu&rsquo;s <b>Group Order…</b>, which also scrolls here); at the right that value&rsquo;s groups in their order, a row dragged to move it (the change shows in All at once). All four can be changed whatever Group by and Then by are. Owner lists the enabled owners (registration order, Public last), Repository the repositories that have had cards (by name, new ones at the end), Status starts as Merged, Closed, Open, Draft, Involvement as Review requested, Authored by me, Assigned to me, Others. The list shows at most 8 rows and scrolls beyond; owners added or removed and new repositories show at once.</div>
     <div class="win" style="width: 760px">
       <div class="titlebar">
         <div class="tl"><div class="dots" aria-hidden="true"><span style="background: #EC6A5E"></span><span style="background: #F4BF4F"></span><span style="background: #61C554"></span></div><div class="wt">Accounts</div><div style="width: 50px"></div></div>
@@ -310,6 +324,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
             <div class="item"><div class="lbl"><span style="font-weight: 600">Public</span><span class="sub">Public repositories</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
             <div style="padding: 8px 14px; border-top: 1px solid var(--separator); display: flex; justify-content: flex-end"><button class="btn">Add owner…</button></div>
           </div></div>
+          <div><div class="gh gh2">Group order<span class="sub">The order of the groups in All. Drag to reorder.</span></div><div class="group gob"><div class="gol" role="listbox" aria-label="Group by value"><div class="gor">Owner</div><div class="gor on" aria-selected="true">Repository</div><div class="gor">Status</div><div class="gor">Involvement</div></div><div class="gorr"><div class="golist" role="list" aria-label="Order of Repository"><div class="gorow"><span class="h">≡</span>example-org/api</div><div class="gorow"><span class="h">≡</span>example-org/web</div><div class="gorow"><span class="h">≡</span>example-org/docs</div><div class="gorow"><span class="h">≡</span>acme-corp/infra</div><div class="gorow"><span class="h">≡</span>acme-corp/web</div><div class="gorow"><span class="h">≡</span>rust-lang/cargo</div></div></div></div></div>
           <div><div class="gh">API usage</div><div class="group">
             <div class="item"><div class="lbl"><span style="font-weight: 600">GraphQL API</span><span class="sub">Resets at 14:05</span></div><div class="ctl"><span class="st2 val">1,240 / 5,000</span></div></div>
             <div class="item"><div class="lbl"><span style="font-weight: 600">REST API</span><span class="sub">Resets at 14:12</span></div><div class="ctl"><span class="st2 val">100 / 5,000</span></div></div>
