@@ -126,6 +126,10 @@ public protocol DaemonAPI: AnyObject, Sendable {
     func place(account: String, pr: String, target: PlaceTarget, position: PlacePosition) async throws
     func dismiss(account: String, pr: String) async throws
     func restore(account: String, pr: String) async throws
+    /// `dismissed_remove`: removes these PRs from the Dismissed list, all or
+    /// none; returns the removed PRs (`removed`). A PR not in the list is
+    /// `not_found`.
+    func dismissedRemove(account: String, prs: [String]) async throws -> [String]
     func mute(account: String, kind: MuteKind, name: String) async throws -> Mutes
     func unmute(account: String, kind: MuteKind, name: String) async throws -> Mutes
     func mutes(account: String) async throws -> Mutes
@@ -263,6 +267,10 @@ public final class SocketDaemonAPI: DaemonAPI, @unchecked Sendable {
 
     public func restore(account: String, pr: String) async throws {
         try await ack(["cmd": "restore", "account": account, "pr": pr])
+    }
+
+    public func dismissedRemove(account: String, prs: [String]) async throws -> [String] {
+        try decode(RemovedResponse.self, try await call(["cmd": "dismissed_remove", "account": account, "prs": prs])).removed
     }
 
     public func mute(account: String, kind: MuteKind, name: String) async throws -> Mutes {

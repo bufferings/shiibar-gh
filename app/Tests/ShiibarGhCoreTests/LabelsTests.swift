@@ -176,9 +176,9 @@ final class LabelSearchTests: XCTestCase {
         var dismissed = labelled
         dismissed.dismissedAt = 10
         dismissed.dismissExpiresAt = 1_000
-        XCTAssertEqual(Listing.dismissedGroups([dismissed], search: "good").map(\.repository), [])
-        XCTAssertEqual(Listing.dismissedEmptyText(loaded: true, cards: [dismissed], search: "good"), "Nothing matches")
-        XCTAssertEqual(Listing.dismissedGroups([dismissed], search: "sam").map(\.repository), ["example-org/api"], "the author still matches")
+        XCTAssertEqual(Listing.dismissedGroups([dismissed], filter: ListFilter(), search: "good").map(\.repository), [])
+        XCTAssertEqual(Listing.dismissedEmptyText(loaded: true, cards: [dismissed], filter: ListFilter(), search: "good"), "Nothing matches")
+        XCTAssertEqual(Listing.dismissedGroups([dismissed], filter: ListFilter(), search: "sam").map(\.repository), ["example-org/api"], "the author still matches")
     }
 
     func testTheTabsFollowShowLabels() {
@@ -229,7 +229,8 @@ final class DismissedLineTests: XCTestCase {
 final class SearchingSectionsTests: XCTestCase {
     /// Review while searching: the four headings stay selectable items
     /// (↑↓ goes through them as without search), the cards are only those
-    /// matching, ⌘A selects those, and ⇧R reads the matching cards' rows.
+    /// matching, ⌘A selects those, and ⇧R still reads every unread row of
+    /// the tab, matching or not.
     func testItemsSelectAllAndMarkAllWhileSearching() {
         let cards = sampleCards()
         let shown = view(.review, cards: cards, search: "example-bot")
@@ -239,9 +240,10 @@ final class SearchingSectionsTests: XCTestCase {
         let cardItems = items.compactMap { item -> String? in if case .header(let id) = item { return id } else { return nil } }
         let matching = layout(.review, cards: cards, search: "example-bot").flatMap(\.matching).map(\.id)
         XCTAssertEqual(Set(cardItems), Set(matching), "only matching cards show")
-        let read = Listing.rowsToRead(tab: .review, cards: cards, search: "example-bot", visibility: shows(mutedShown), labels: true)
-        let matchingRows = cards.filter { matching.contains($0.id) }.flatMap(\.rows).filter(\.unread).map(\.id)
-        XCTAssertEqual(read, matchingRows)
+        let read = Listing.rowsToRead(tab: .review, cards: cards)
+        let tabRows = Listing.cards(cards, tab: .review).flatMap(\.rows).filter(\.unread).map(\.id)
+        XCTAssertEqual(read, tabRows)
+        XCTAssertTrue(Set(read).isStrictSuperset(of: cards.filter { matching.contains($0.id) }.flatMap(\.rows).filter(\.unread).map(\.id)))
     }
 
     /// A drop on the frame of a section whose cards the search hides goes

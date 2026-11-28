@@ -369,8 +369,9 @@ final class SelectedCardsTests: XCTestCase {
         XCTAssertTrue(list.selectedCards.isEmpty, "the Dismissed list")
         list.click(card: "X1", extent: .toggle)
         list.click(card: "X2", extent: .toggle)
-        XCTAssertEqual(list.selectedCards.cards, ["X2"], "one card only in the Dismissed list")
+        XCTAssertEqual(list.selectedCards.cards, ["X1", "X2"], "several cards in the Dismissed list too")
         list.closeDismissedList()
+        XCTAssertTrue(list.selectedCards.isEmpty, "closing the Dismissed list")
         list.click(card: "N1", extent: .toggle)
         list.click(card: "T1", extent: .toggle)
         model.surfaceOpened(.popover, account: "1000001")
@@ -559,13 +560,20 @@ final class SelectedCardsTests: XCTestCase {
         XCTAssertNotNil(list.reorderSection, "a card in Done does not count")
     }
 
-    func testShiftArrowsInTheDismissedListMoveLikeArrows() async {
+    /// The Dismissed list selects several cards as the tabs do (DESIGN.md,
+    /// "Dismissed list"): ⇧↓ widens, ⌘A takes every card shown.
+    func testShiftArrowsAndSelectAllInTheDismissedList() async {
         let list = await loaded(.review)
         list.openDismissedList()
+        let shown = list.dismissedCards.map(\.id)
         list.press(.extend(up: false))
-        XCTAssertEqual(list.selection, .header(card: list.dismissedCards.first!.id))
+        XCTAssertEqual(list.selection, .header(card: shown[0]))
+        list.press(.extend(up: false))
+        XCTAssertEqual(list.selectedCards.cards, Set(shown.prefix(2)))
+        list.clearSelection()
         list.press(.selectAll)
-        XCTAssertFalse(list.multiple, "⌘A does nothing there")
+        XCTAssertEqual(list.selectedCards.cards, Set(shown), "⌘A: every card shown")
+        XCTAssertEqual(list.hints, PopoverLogic.multipleDismissedHints)
     }
 
     func testADropOnDonesMorePRsDoesNotOpenIt() async {

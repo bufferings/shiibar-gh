@@ -490,6 +490,9 @@ public final class AppModel: ObservableObject {
     /// without one) and selects the card, unfolding it. Rows are not read.
     public func notificationClicked(type: NotificationType?, account: String, url: String?, pr: String? = nil) {
         guard self.account(account) != nil else { return }
+        // The Grouping window over a surface of the account closes first
+        // (DESIGN.md, "All", "Grouping settings").
+        viewModels[account]?.closeGrouping()
         let surface = notificationSurface(account)
         onShowAccount?(account, surface)
         if type == .summary { return }
@@ -533,7 +536,7 @@ public final class AppModel: ObservableObject {
 /// and what is saved per account (Group by, Then by, the sort order, the
 /// group orders, the collapsed and expanded sections, the expanded rows of
 /// the cards, the expanded row bodies, the Filters, the search texts,
-/// Compact, Keep on top).
+/// Compact, the cards opened or closed against it, Keep on top).
 /// What each
 /// surface shows is its `SurfaceListModel`.
 @MainActor
@@ -559,9 +562,9 @@ public final class AccountViewModel: ObservableObject {
     /// The Filter of each tab (DESIGN.md, "Filter"): the account's, shared
     /// by the popover and the window.
     @Published public private(set) var filters: [ListTab: ListFilter] { didSet { revision += 1 } }
-    /// The tabs whose `Filter` is open (DESIGN.md, "Filter"): per tab,
-    /// shared by the popover and the window.
-    @Published public private(set) var filtersOpen: Set<ListTab>
+    /// The Filter of the Dismissed list (DESIGN.md, "Dismissed list"):
+    /// status and Mute, one for the account, apart from the tabs'.
+    @Published public private(set) var dismissedFilter: ListFilter { didSet { revision += 1 } }
     /// The search text of each tab and of the Dismissed list (DESIGN.md,
     /// "Search field"): kept like the Filter, shared by the popover and the
     /// window.
@@ -569,6 +572,10 @@ public final class AccountViewModel: ObservableObject {
     /// Compact (DESIGN.md, "Compact"): the cards of the tabs show their
     /// heading only. The account's, shared by the popover and the window.
     @Published public private(set) var compact: Bool
+    /// The cards opened or closed against the display mode (DESIGN.md,
+    /// "Card", "Opening and closing a card"): closed while Detailed, open
+    /// while Compact. Shared by the tabs, the popover and the window.
+    @Published public private(set) var cardToggles: Set<String> { didSet { revision += 1 } }
     /// Cards whose rows show past the newest three, until `Show less`
     /// (DESIGN.md, "Rows in a card").
     @Published public private(set) var expandedRows: Set<String>
@@ -612,9 +619,10 @@ public final class AccountViewModel: ObservableObject {
         collapsed = app.store.collapsed(account: account)
         expanded = app.store.expanded(account: account)
         filters = app.store.filters(account: account)
-        filtersOpen = app.store.filtersOpen(account: account)
+        dismissedFilter = app.store.dismissedFilter(account: account)
         searches = app.store.searches(account: account)
         compact = app.store.compact(account: account)
+        cardToggles = app.store.cardToggles(account: account)
         expandedRows = app.store.expandedRows(account: account)
         expandedBodies = app.store.expandedBodies(account: account)
         keepOnTop = app.store.keepOnTop(account: account)
@@ -632,6 +640,11 @@ public final class AccountViewModel: ObservableObject {
     }
 
     public var usage: ApiUsage { ApiUsage(account?.rateLimit) }
+
+    /// Closes the Grouping window over either surface.
+    func closeGrouping() {
+        lists.values.forEach { $0.closeGrouping() }
+    }
 
     private func surfacesKeepSelection() {
         lists.values.forEach { $0.keepSelection() }
@@ -664,14 +677,14 @@ public final class AccountViewModel: ObservableObject {
         surfacesKeepSelection()
     }
 
-    /// The groups of a Group by value in the user's order, for the
-    /// Grouping sheet.
+    /// The groups of a Group by value in the user's order, for the Order
+    /// tab of the Grouping window.
     public func groups(_ by: GroupBy) -> [GroupItem] {
         guard let account else { return [] }
         return Listing.orderedGroups(by, account: account, repositories: repositories, orders: groupOrders)
     }
 
-    /// The Grouping sheet moved a group.
+    /// The Order tab of the Grouping window moved a group.
     public func moveGroups(_ by: GroupBy, from source: IndexSet, to destination: Int) {
         var keys = groups(by).map(\.key)
         let moving = source.sorted().map { keys[$0] }
@@ -713,15 +726,14 @@ public final class AccountViewModel: ObservableObject {
         lists.values.forEach { $0.filterChanged(tab) }
     }
 
-    /// Whether a tab's `Filter` is open.
-    public func filterOpen(_ tab: ListTab) -> Bool {
-        filtersOpen.contains(tab)
-    }
-
-    public func setFilterOpen(_ open: Bool, tab: ListTab) {
-        guard filterOpen(tab) != open else { return }
-        if open { filtersOpen.insert(tab) } else { filtersOpen.remove(tab) }
-        app.store.setFiltersOpen(filtersOpen, account: accountId)
+    /// A change of the Dismissed list's Filter (status and Mute; `Unread
+    /// only` is not part of it): the cards it hides leave the selection.
+    public func setDismissedFilter(_ filter: ListFilter) {
+        let next = ListFilter(muted: filter.muted, statuses: filter.statuses)
+        guard dismissedFilter != next else { return }
+        dismissedFilter = next
+        app.store.setDismissedFilter(next, account: accountId)
+        surfacesKeepSelection()
     }
 
     /// The search text of a tab or of the Dismissed list.
@@ -747,13 +759,41 @@ public final class AccountViewModel: ObservableObject {
         surfacesKeepSelection()
     }
 
-    /// The Compact toggle. Turning it on moves a selected row, `+ N more`,
-    /// `Older activity on GitHub` or `Show less` of a card to the card's
+    /// The display mode. Changing it forgets every card opened or closed
+    /// against the old one; a selected row, `+ N more`, `Older activity on
+    /// GitHub` or `Show less` of a card that closes moves to the card's
     /// heading (DESIGN.md, "Compact").
     public func setCompact(_ on: Bool) {
         guard compact != on else { return }
         compact = on
         app.store.setCompact(on, account: accountId)
+        if !cardToggles.isEmpty {
+            cardToggles = []
+            app.store.setCardToggles([], account: accountId)
+        }
+        lists.values.forEach { $0.compactChanged() }
+    }
+
+    /// Whether a card shows its rows: a card with rows is open in Detailed
+    /// unless closed, and in Compact only when opened. A card without rows
+    /// has no open state (`No activity`).
+    public func isOpen(_ card: Card) -> Bool {
+        CardOpenState.isOpen(card, compact: compact, toggled: cardToggles)
+    }
+
+    /// Opens or closes these cards (the toggle, ← and →). A card without
+    /// rows, or already so, stays; the memory keeps only the cards that
+    /// differ from the display mode. A selected item of a card that closes
+    /// moves to its heading.
+    public func setOpen(_ cards: [String], _ open: Bool) {
+        var next = cardToggles
+        for id in cards {
+            guard let card = self.cards.first(where: { $0.id == id }), !card.rows.isEmpty else { continue }
+            if open == compact { next.insert(id) } else { next.remove(id) }
+        }
+        guard next != cardToggles else { return }
+        cardToggles = next
+        app.store.setCardToggles(next, account: accountId)
         lists.values.forEach { $0.compactChanged() }
     }
 
@@ -770,8 +810,9 @@ public final class AccountViewModel: ObservableObject {
         app.store.setExpandedBodies(expandedBodies, account: accountId)
     }
 
-    /// The expansions of cards and rows gone from the list are forgotten
-    /// (DESIGN.md, "Rows in a card", "Row body").
+    /// The expansions and the open or closed state of cards and rows gone
+    /// from the list are forgotten (DESIGN.md, "Rows in a card", "Row
+    /// body", "Opening and closing a card").
     private func forgetGone(_ cards: [Card]) {
         let cardIds = Set(cards.map(\.id))
         let rows = expandedRows.intersection(cardIds)
@@ -779,6 +820,11 @@ public final class AccountViewModel: ObservableObject {
             expandedRows = rows
             app.store.setExpandedRows(rows, account: accountId)
             lists.values.forEach { $0.rowsChanged() }
+        }
+        let toggles = cardToggles.intersection(cardIds)
+        if toggles != cardToggles {
+            cardToggles = toggles
+            app.store.setCardToggles(toggles, account: accountId)
         }
         let rowIds = Set(cards.lazy.flatMap(\.rows).map(\.id))
         let bodies = expandedBodies.intersection(rowIds)
@@ -984,6 +1030,39 @@ public final class AccountViewModel: ObservableObject {
     public func restore(_ card: String) {
         guard let login = account?.login, let pr = pr(card) else { return }
         run(.restore(card: card)) { try await $0.restore(account: login, pr: pr) }
+    }
+
+    /// Restore several cards of the Dismissed list, in order.
+    func restoreAll(_ cards: [String], failed: @escaping ([String]) -> Void) {
+        guard let login = account?.login else { return }
+        var items: [(card: String, change: LocalChange, request: (DaemonAPI) async throws -> Void)] = []
+        for card in cards {
+            guard let pr = pr(card) else { continue }
+            items.append((card, .restore(card: card), { try await $0.restore(account: login, pr: pr) }))
+        }
+        runAll(items, failed: failed)
+    }
+
+    /// Remove cards from the Dismissed list (DESIGN.md, "Dismissed list",
+    /// "Remove from Dismissed"): one `dismissed_remove` a card, shown at
+    /// once. A card the daemon says is not in the Dismissed list
+    /// (`not_found`: it came back, was restored or removed meanwhile)
+    /// counts as done: no failure band, and the next list shows it as the
+    /// daemon has it.
+    func removeAllFromDismissed(_ cards: [String], failed: @escaping ([String]) -> Void) {
+        guard let login = account?.login else { return }
+        var items: [(card: String, change: LocalChange, request: (DaemonAPI) async throws -> Void)] = []
+        for card in cards {
+            guard let pr = pr(card) else { continue }
+            items.append((card, .removeFromDismissed(card: card), { api in
+                do {
+                    _ = try await api.dismissedRemove(account: login, prs: [pr])
+                } catch let error as DaemonError where !error.isUnreachable && error.code?.value == .notFound {
+                    return
+                }
+            }))
+        }
+        runAll(items, failed: failed)
     }
 
     public func mute(_ kind: MuteKind, _ name: String, on: Bool) {

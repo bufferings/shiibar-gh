@@ -120,7 +120,7 @@ final class SurfaceDirectorTests: XCTestCase {
         XCTAssertEqual(host.log, ["read \(a)", "close window \(a)"])
     }
 
-    /// A sheet in the window in front (the Grouping sheet, a Dismiss
+    /// A sheet in the window in front (the Grouping window, a Dismiss
     /// confirmation, an AppKit sheet): nothing.
     func testASheetKeepsTheWindowInFront() {
         model.store.setSurfaceForm(.window, account: a)
@@ -354,7 +354,7 @@ final class SurfaceDirectorTests: XCTestCase {
     // MARK: Closing the popover
 
     /// Closed, the popover ends a Dismiss or `Dismiss all` confirmation as
-    /// `Cancel` does (nothing dismissed) and closes the Grouping sheet.
+    /// `Cancel` does (nothing dismissed) and closes the Grouping window.
     func testClosingThePopoverEndsItsSheets() async {
         api.cards = sampleCards()
         model.viewModel(a).reload()

@@ -129,16 +129,95 @@ public enum BoardIcons {
         [.rect(x: 2, y: 2.6, width: 12, height: 4.4, radius: 1.6), .rect(x: 2, y: 9, width: 12, height: 4.4, radius: 1.6)],
         lineWidth: 1.4, roundCaps: true, roundJoins: true
     )
-    /// The chevron of `Filter` (Main.html `.fchev`): right while closed,
-    /// down while open.
-    public static let filterClosed = BoardIcon([.path("M6 4l4 4-4 4")], lineWidth: 2, roundCaps: true, roundJoins: true)
-    public static let filterOpen = BoardIcon([.path("M4 6l4 4 4-4")], lineWidth: 2, roundCaps: true, roundJoins: true)
-    /// The `Filter` tab (DESIGN.md, "Filter"): three lines, each shorter
-    /// than the one above, centered. Drawn so its shape matches the board.
-    public static let filter = BoardIcon([.path("M2.5 4.5h11M4.5 8h7M6.5 11.5h3")], lineWidth: 1.7, roundCaps: true)
-    /// `Grouping…` (DESIGN.md, "Filter"): three lines, the lower two
-    /// indented. Drawn so its shape matches the board.
+    /// The Group button at the right end of All's Filter row (DESIGN.md,
+    /// "Constants", "Group button glyph"): three lines, the lower two
+    /// indented.
     public static let grouping = BoardIcon([.path("M2.5 4h11M5.5 8h8M5.5 12h8")], lineWidth: 1.7, roundCaps: true)
+    /// The tabs of the Grouping window (Main.html `.gwin .stab`): Group,
+    /// the Group button's lines; Order, two arrows up and down.
+    public static let groupingTab = BoardIcon([.path("M2.5 4h11M5.5 8h8M5.5 12h8")], lineWidth: 1.3, roundCaps: true)
+    public static let orderTab = BoardIcon(
+        [.path("M5 13V3M2.5 5.5L5 3l2.5 2.5M11 3v10M8.5 10.5L11 13l2.5-2.5")], lineWidth: 1.3, roundCaps: true, roundJoins: true
+    )
+
+    // The Filter row (Main.html `.frow.fx`): 16 by 16 strokes of 1.4. The
+    // board's quarter and half circles are drawn as cubic curves (the
+    // usual 0.5523 of the radius for the control points) or as `arc`
+    // elements: the path reader has no `a` command.
+    /// The four status toggles: GitHub's pull request shapes in one color.
+    public static let filterOpen = BoardIcon(
+        [
+            .circle(cx: 4.5, cy: 3.5, r: 1.6, dash: nil), .circle(cx: 4.5, cy: 12.5, r: 1.6, dash: nil), .path("M4.5 5.1v5.8"),
+            .circle(cx: 11.5, cy: 12.5, r: 1.6, dash: nil), .path("M11.5 10.9V6.5C11.5 5.3954 10.6046 4.5 9.5 4.5H7.4"),
+            .path("M8.9 3L7.4 4.5 8.9 6"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    public static let filterDraft = BoardIcon(
+        [
+            .circle(cx: 4.5, cy: 3.5, r: 1.6, dash: nil), .circle(cx: 4.5, cy: 12.5, r: 1.6, dash: nil), .path("M4.5 5.1v5.8"),
+            .circle(cx: 11.5, cy: 12.5, r: 1.6, dash: nil), .path("M11.5 8.6v.1M11.5 5.2v.1"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    public static let filterMerged = BoardIcon(
+        [
+            .circle(cx: 4.5, cy: 3.5, r: 1.6, dash: nil), .circle(cx: 4.5, cy: 12.5, r: 1.6, dash: nil), .path("M4.5 5.1v5.8"),
+            .circle(cx: 11.5, cy: 9.5, r: 1.6, dash: nil), .path("M4.5 5.1c0 2.8 2 4.4 5.4 4.4"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    public static let filterClosed = BoardIcon(
+        [
+            .circle(cx: 4.5, cy: 3.5, r: 1.6, dash: nil), .circle(cx: 4.5, cy: 12.5, r: 1.6, dash: nil), .path("M4.5 5.1v5.8"),
+            .circle(cx: 11.5, cy: 12.5, r: 1.6, dash: nil), .path("M11.5 10.9V9"), .path("M9.6 2.6l3.8 3.8M13.4 2.6L9.6 6.4"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    /// The bell of the Muted segment: its body from (4, 11.5) round the top
+    /// half circle of radius 3.3 around (8, 7).
+    static let bell = "M4 11.5h8.5l-1.2-1.6V7C11.3 5.1774 9.8226 3.7 8 3.7C6.1774 3.7 4.7 5.1774 4.7 7v2.9L4 11.5z"
+    /// `Hide`: the bell struck through; its arc stops at (6.1, 4.3), at
+    /// -125.1° on that circle, where the stroke crosses it.
+    public static let mutedHide = BoardIcon(
+        [
+            .path("M4 11.5h8.5l-1.2-1.6V7"), .arc(cx: 8, cy: 7, r: 3.3, start: 0, end: -125.1), .path("M4.7 7v2.9L4 11.5"),
+            .path("M6.8 13.5h2.4"), .path("M2.5 2.5l11 11"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    /// `Show`: the bell.
+    public static let mutedShow = BoardIcon([.path(bell), .path("M6.8 13.5h2.4")], lineWidth: 1.4, roundCaps: true, roundJoins: true)
+    /// `Only`: the bell filled.
+    public static let mutedOnly = BoardIcon(
+        [.path(bell), .path("M6.8 13.5h2.4")], lineWidth: 1.4, roundCaps: true, roundJoins: true, fills: [.path(bell)]
+    )
+    /// Unread only: a ring with a filled dot.
+    public static let unreadOnly = BoardIcon(
+        [.circle(cx: 8, cy: 8, r: 5.6, dash: nil)], lineWidth: 1.4, roundCaps: true, roundJoins: true,
+        fills: [.circle(cx: 8, cy: 8, r: 2.6, dash: nil)]
+    )
+    /// ↺ Reset: `M3 8a5 5 0 1 0 1.6-3.7` is the large arc of the circle of
+    /// radius 5 around (8, 8) from (3, 8), at 180°, falling through the
+    /// bottom and the right to (4.6, 4.3), at -132.6°; `M3 2.6v3h3` the
+    /// arrowhead.
+    public static let resetFilters = BoardIcon(
+        [.arc(cx: 8, cy: 8, r: 5, start: 180, end: -132.6), .path("M3 2.6v3h3")],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+
+    /// Mark all as read in header row 2 (DESIGN.md, "Constants"): two
+    /// checks side by side.
+    public static let markAllRead = BoardIcon(
+        [.path("M1.5 8.5l3 3 6-7"), .path("M8.2 10.9l.6.6 6-7")], lineWidth: 1.5, roundCaps: true, roundJoins: true
+    )
+
+    /// The card's open and close toggle (DESIGN.md, "Card", "Opening and
+    /// closing a card"): three lines on a 12-point frame, then the chevron
+    /// on a 10-point frame, down while open, right while closed.
+    public static let activityLines = BoardIcon([.path("M3 4.5h10M3 8h10M3 11.5h10")], lineWidth: 1.6, roundCaps: true)
+    public static let activityOpen = BoardIcon([.path("M4 6l4 4 4-4")], lineWidth: 2, roundCaps: true, roundJoins: true)
+    public static let activityClosed = BoardIcon([.path("M6 4l4 4-4 4")], lineWidth: 2, roundCaps: true, roundJoins: true)
     /// A section header: expanded (down) and collapsed (right).
     public static let sectionOpen = BoardIcon([.path("M4 6l4 4 4-4")], lineWidth: 1.8, roundCaps: true, roundJoins: true)
     public static let sectionClosed = BoardIcon([.path("M6 4l4 4-4 4")], lineWidth: 1.8, roundCaps: true, roundJoins: true)
@@ -236,6 +315,17 @@ public enum BoardIcons {
         ],
         lineWidth: 1.4, roundCaps: true, roundJoins: true
     )
+    /// Auto-merge enabled and Auto-merge disabled: GitHub's pull request
+    /// (octicon git-pull-request), the same for both (Main.html, "Rows
+    /// Auto-merge enabled, Auto-merge disabled and Conflicts resolved").
+    public static let kindAutoMerge = BoardIcon(
+        [
+            .circle(cx: 4, cy: 3.5, r: 1.7, dash: nil), .circle(cx: 4, cy: 12.5, r: 1.7, dash: nil), .path("M4 5.2v5.6"),
+            .circle(cx: 12, cy: 12.5, r: 1.7, dash: nil), .path("M12 10.8V6C12 4.8954 11.1046 4 10 4H7.4"),
+            .path("M9.2 2.3L7.4 4l1.8 1.8"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
     /// The signs of the my review mark (Main.html `.myrv`), on a 10 by 10
     /// grid: ✓ for Approved and × for Changes requested, 1.8 lines.
     public static let myReviewApproved = BoardIcon([.path("M2 5.3l2 2L8.2 3")], lineWidth: 1.8, roundCaps: true, roundJoins: true)
@@ -286,12 +376,15 @@ extension BoardIcons {
         case .comment, .commentOther, .reply, .replyMentioned, .reaction, nil: return kindComment
         case .changesRequested, .closed, .myReviewChangesRequested: return kindChangesRequested
         case .merged: return kindMerged
-        case .approved, .checksPassed, .myReviewApproved: return kindPassed
+        // Conflicts resolved: the ✓ in a circle of the board (DESIGN.md,
+        // "State change rows": Mergeable's ✓, as Conflicts has the ×).
+        case .approved, .checksPassed, .myReviewApproved, .conflictsResolved: return kindPassed
         case .reopened: return kindReopened
         case .checksFailed, .conflicts, .mergeQueueRemoved: return rowCross
         case .mergeable: return rowCheck
         case .mergeQueueAdded: return mergeQueue
         case .convertedToDraft: return kindConvertedToDraft
+        case .autoMergeEnabled, .autoMergeDisabled: return kindAutoMerge
         }
     }
 }

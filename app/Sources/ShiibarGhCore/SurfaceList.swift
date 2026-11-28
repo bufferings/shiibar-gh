@@ -3,8 +3,8 @@
 // item and the selected cards) (DESIGN.md, "Open in window": the popover and
 // the window keep these apart), and the cards `Unread only` keeps showing
 // for a while (`UnreadLinger`). The expanded rows of the cards and of the row
-// bodies, the Filters, whether `Filter` is open and the search texts are the
-// account's and shared. The data and the saved choices come from the shared
+// bodies, the cards opened or closed, the Filters and the search texts are
+// the account's and shared. The data and the saved choices come from the shared
 // `AccountViewModel`.
 
 import Combine
@@ -74,7 +74,8 @@ public final class SurfaceListModel: ObservableObject {
     /// card of the selected item, or several with ⌘-click, ⇧-click, ⇧↑↓ and
     /// ⌘A. Not kept.
     @Quiet public private(set) var selectedCards = CardSelection() { didSet { refreshChrome(); selectionMoved() } }
-    /// The Grouping sheet shows.
+    /// The Grouping window shows over this surface (DESIGN.md, "All",
+    /// "Grouping settings"): the surface takes no input meanwhile.
     @Published public var showsGrouping = false
     /// What the Dismiss confirmation sheet asks about while it shows (a
     /// card's ×, or `Dismiss all`; DESIGN.md, "Confirming ×", "`Dismiss
@@ -82,6 +83,14 @@ public final class SurfaceListModel: ObservableObject {
     @Published public private(set) var confirmingDismiss: DismissConfirmation? = nil
     /// `Don't ask again` on that sheet; off each time the sheet opens.
     @Published public var skipsNextConfirmations = false
+    /// What the Remove confirmation sheet asks about while it shows
+    /// (DESIGN.md, "Dismissed list", "Remove from Dismissed"): the cards
+    /// selected when it was asked for, with its title and text as they were
+    /// then.
+    @Published public private(set) var confirmingRemove: RemoveConfirmation? = nil
+
+    /// A confirmation sheet shows: the list takes no input but its answer.
+    public var confirming: Bool { confirmingDismiss != nil || confirmingRemove != nil }
     /// The card whose height changes because `more`, `less`, "+ N more" or
     /// `Show less` was pressed here: the list shows that change as an
     /// animation (DESIGN.md, "Row body"). Taken by the list once.
@@ -176,83 +185,85 @@ public final class SurfaceListModel: ObservableObject {
         Visibility(filter: filter, kept: lingering)
     }
 
-    /// The accent-colored dot of `Filter`: a card of the tab shown that the Filter
-    /// hides has a colored unread row (DESIGN.md, "Filter").
-    public var filterDot: Bool {
-        Listing.filterDot(data.cards, tab: tab, filter: filter)
-    }
-
-    /// `Filter` open on the tab shown (the account's, per tab, for the
-    /// popover and the window).
-    public var filterOpen: Bool { data.filterOpen(tab) }
+    /// The Filter the Filter row shows and changes: the tab's, or the
+    /// Dismissed list's while it shows (DESIGN.md, "Filter", "Dismissed
+    /// list").
+    public var rowFilter: ListFilter { showingDismissed ? data.dismissedFilter : filter }
 
     /// The Filter row under the search row (DESIGN.md, "Screens",
-    /// "Filter"): always, every setting at its default too; not while the
-    /// Dismissed list shows (the search row only).
-    public var showsFilterRow: Bool { !showingDismissed }
+    /// "Filter"): always, every setting at its default too; the Dismissed
+    /// list's while it shows.
+    public var showsFilterRow: Bool { true }
 
-    /// The summary in the Filter row: a setting of the tab shown differs
-    /// from its default, `Filter` open or closed.
-    public var showsFilterSummary: Bool { showsFilterRow && !filter.isDefault }
+    /// The controls of the Filter row, left to right: the Dismissed list's
+    /// has no Unread only and no Group; ↺ only while a setting differs
+    /// from its default; Group in All only.
+    public var filterControls: [FilterControl] {
+        var controls = PRStatus.allCases.map(FilterControl.status) + MuteChoice.allCases.map(FilterControl.muted)
+        if !showingDismissed { controls.append(.unreadOnly) }
+        if showsReset { controls.append(.reset) }
+        if showsGroupButton { controls.append(.group) }
+        return controls
+    }
 
-    /// `Reset` under the options can be pressed: a setting of the tab shown
-    /// differs from its default (it shows disabled otherwise, so the
-    /// options keep their height).
-    public var canResetFilter: Bool { showsFilterRow && !filter.isDefault }
+    /// ↺ Reset shows: a setting of what shows differs from its default.
+    public var showsReset: Bool { !rowFilter.isDefault }
 
-    /// The summary in the Filter row; nil when there is none.
-    public var filterSummary: String? { showsFilterSummary ? filter.summary : nil }
+    /// The controls with the unread mark: the tab's cards a control's
+    /// setting hides have a colored unread row. None in the Dismissed list
+    /// (DESIGN.md, "Filter", "Unread mark").
+    public var filterMarks: Set<FilterControl> {
+        showingDismissed ? [] : Listing.filterMarks(data.cards, tab: tab, filter: filter)
+    }
 
-    /// The options show: `Filter` open and not the Dismissed list (whose
-    /// opening leaves the open state as it is).
-    public var showsFilterOptions: Bool { filterOpen && !showingDismissed }
+    /// The Group button at the right end of the Filter row: All only, not
+    /// while the Dismissed list shows (DESIGN.md, "All", "Grouping
+    /// settings").
+    public var showsGroupButton: Bool { tab == .all && !showingDismissed }
 
-    /// The lines of the options: the same in every tab (DESIGN.md,
-    /// "Filter").
-    public var filterOptions: [FilterOption] { FilterOption.allCases }
-
-    /// The `Grouping…` button at the right end of the Filter row: All
-    /// only, not while the Dismissed list shows (DESIGN.md, "All",
-    /// "Grouping settings").
-    public var showsGroupingButton: Bool { tab == .all && showsFilterRow }
-
-    /// The `Grouping…` button pressed: the Grouping sheet shows.
+    /// The Group button pressed: the Grouping window opens over this
+    /// surface.
     public func openGrouping() {
-        guard showsGroupingButton else { return }
+        guard showsGroupButton, !confirming else { return }
         showsGrouping = true
     }
 
-    /// A press on the word, the chevron or the dot (the summary does
-    /// nothing).
-    public func toggleFilterOpen() {
-        data.setFilterOpen(!filterOpen, tab: tab)
+    /// The Grouping window closed (`Done`, Esc, its close button, ⌘W, or
+    /// its surface closing).
+    public func closeGrouping() {
+        if showsGrouping { showsGrouping = false }
     }
 
-    /// `Reset` under the options: the tab's Status, Muted and Unread only
-    /// go back to their defaults, as a change of the settings. The search
-    /// text, the other tabs and whether `Filter` is open stay.
+    /// A control of the Filter row pressed: a change of the settings of
+    /// what shows (↺ back to the defaults), or the Grouping window.
+    public func pressFilter(_ control: FilterControl) {
+        if control == .group { return openGrouping() }
+        if control == .reset, !showsReset { return }
+        if showingDismissed {
+            data.setDismissedFilter(control.pressed(data.dismissedFilter))
+        } else {
+            data.setFilter(control.pressed(filter), tab: tab)
+        }
+    }
+
+    /// ↺ Reset: the settings of what shows go back to their defaults. The
+    /// search text and the other tabs stay.
     public func resetFilter() {
-        guard canResetFilter else { return }
-        data.setFilter(ListFilter(), tab: tab)
+        pressFilter(.reset)
     }
 
     public func setMuteChoice(_ choice: MuteChoice) {
-        var next = filter
-        next.muted = choice
-        data.setFilter(next, tab: tab)
+        pressFilter(.muted(choice))
     }
 
-    /// A status checkbox pressed: the last one on stays on.
+    /// A status toggle pressed: the last one on stays on.
     public func toggleStatus(_ status: PRStatus) {
-        var next = filter
-        next.setStatus(status, !next.shows(status))
-        data.setFilter(next, tab: tab)
+        pressFilter(.status(status))
     }
 
     public func setUnreadOnly(_ on: Bool) {
-        var next = filter
-        next.unreadOnly = on
-        data.setFilter(next, tab: tab)
+        guard !showingDismissed, filter.unreadOnly != on else { return }
+        pressFilter(.unreadOnly)
     }
 
     /// A tab's Filter changed (here or on the other surface): on that tab
@@ -409,9 +420,9 @@ public final class SurfaceListModel: ObservableObject {
         return sections
     }
 
-    /// The Dismissed list by repository, after its search.
+    /// The Dismissed list by repository, after its Filter and its search.
     public var dismissedGroups: [DismissedGroup] {
-        Listing.dismissedGroups(data.cards, search: data.search(.dismissed))
+        Listing.dismissedGroups(data.cards, filter: data.dismissedFilter, search: data.search(.dismissed))
     }
 
     /// The Dismissed list's cards after its search, in the order shown:
@@ -420,7 +431,8 @@ public final class SurfaceListModel: ObservableObject {
         dismissedGroups.flatMap(\.cards)
     }
 
-    /// Every dismissed card, whatever the search: the count.
+    /// Every dismissed card, whatever the Filter and the search: the count
+    /// of the Dismissed button.
     public var dismissedCount: Int {
         Listing.dismissed(data.cards).count
     }
@@ -432,13 +444,16 @@ public final class SurfaceListModel: ObservableObject {
     public var view: ListView {
         showingDismissed
             ? ListView(tab: nil, dismissed: dismissedCards, expandedRows: data.expandedRows, cards: data.cards)
-            : ListView(tab: tab, sections: sections, expandedRows: data.expandedRows, cards: data.cards, compact: data.compact)
+            : ListView(
+                tab: tab, sections: sections, expandedRows: data.expandedRows, cards: data.cards, compact: data.compact,
+                toggled: data.cardToggles
+            )
     }
 
     /// The text in place of an empty list.
     public var emptyText: String? {
         showingDismissed
-            ? Listing.dismissedEmptyText(loaded: data.loaded, cards: data.cards, search: search)
+            ? Listing.dismissedEmptyText(loaded: data.loaded, cards: data.cards, filter: data.dismissedFilter, search: search)
             : Listing.emptyText(
                 loaded: data.loaded, tab: tab, cards: data.cards, search: search, visibility: visibility, labels: app.showLabels
             )
@@ -449,16 +464,25 @@ public final class SurfaceListModel: ObservableObject {
     }
 
     public var hints: [KeyHint] {
-        multiple && !showingDismissed
-            ? PopoverLogic.multipleHints(tab: tab, canReorder: reorderSection != nil)
-            : PopoverLogic.hints(selection: selection, view: view)
+        guard multiple else { return PopoverLogic.hints(selection: selection, view: view) }
+        if showingDismissed { return PopoverLogic.multipleDismissedHints }
+        return PopoverLogic.multipleHints(
+            tab: tab, canReorder: reorderSection != nil, canToggle: selectedInOrder.contains { !$0.rows.isEmpty }
+        )
     }
 
     /// The rows ⇧R and Mark all as read send.
     public var rowsToRead: [String] {
         showingDismissed
-            ? [] : Listing.rowsToRead(tab: tab, cards: data.cards, search: search, visibility: visibility, labels: app.showLabels)
+            ? [] : Listing.rowsToRead(tab: tab, cards: data.cards)
     }
+
+    /// Mark all as read can be pressed: an unread row in the tab, and not
+    /// the Dismissed list (DESIGN.md, "Screens").
+    public var canMarkAllRead: Bool { !rowsToRead.isEmpty }
+
+    /// Whether a card of the tabs shows its rows (the account's).
+    public func isOpen(_ card: Card) -> Bool { data.isOpen(card) }
 
     /// The cards laid out now, in order (the ⇧-click range, ⌘A).
     public var shownCards: [String] {
@@ -600,14 +624,10 @@ public final class SurfaceListModel: ObservableObject {
         case range
     }
 
-    /// ⌘-click or ⇧-click on a card (anywhere but its controls). The
-    /// Dismissed list selects one card only: there it is a plain click.
+    /// ⌘-click or ⇧-click on a card (anywhere but its controls), in the
+    /// tabs and the Dismissed list alike.
     public func click(card: String, extent: ClickExtent) {
         clicks = ClickClassifier()
-        if showingDismissed {
-            select(.header(card: card))
-            return
-        }
         var cards = selectedCards
         switch extent {
         case .toggle:
@@ -625,7 +645,8 @@ public final class SurfaceListModel: ObservableObject {
     }
 
     private func selectedInOrder(_ cards: CardSelection) -> [Card] {
-        MultiRules.ordered(cards, sections: sections, tabCards: tabShown)
+        if showingDismissed { return dismissedCards.filter { cards.contains($0.id) } }
+        return MultiRules.ordered(cards, sections: sections, tabCards: tabShown)
     }
 
     /// A click on the list's empty part, or Esc: nothing selected.
@@ -663,6 +684,13 @@ public final class SurfaceListModel: ObservableObject {
     /// are selected: the multi-card menu, for all of them. Else the item is
     /// selected alone (and read) first.
     public func rightClick(_ item: SelectionItem) -> [MenuEntry?] {
+        if showingDismissed, multiple, let card = item.owningCard, selectedCards.contains(card) {
+            // The Dismissed list's multi-card menu (DESIGN.md, "Selection").
+            return [
+                MenuEntry("Copy link", .copyLinks), MenuEntry("Restore", .restoreSelected), nil,
+                MenuEntry("Remove from Dismissed\u{2026}", .confirmRemove(cards: selectedInOrder.map(\.id))),
+            ]
+        }
         if !showingDismissed, multiple, let card = item.owningCard, selectedCards.contains(card) {
             // The multi-card menu (DESIGN.md, "Selection"): the selection
             // stays, a row is not read.
@@ -694,6 +722,68 @@ public final class SurfaceListModel: ObservableObject {
         }
     }
 
+    /// The Remove confirmation's `Remove` (⏎) or `Cancel` (Esc): only the
+    /// cards it was asked for, those still in the Dismissed list; nothing
+    /// for `Cancel`. A refused card comes back to the list (DESIGN.md,
+    /// "Dismissed list", "Remove from Dismissed").
+    public func answerRemove(_ confirmed: Bool) {
+        guard let asked = confirmingRemove else { return }
+        confirmingRemove = nil
+        guard confirmed else { return }
+        let still = Set(Listing.dismissed(data.cards).map(\.id))
+        let taken = asked.cards.filter(still.contains)
+        if !taken.isEmpty { data.removeAllFromDismissed(taken, failed: { _ in }) }
+    }
+
+    /// ⏎ or Esc on whichever confirmation sheet shows.
+    public func answerConfirmation(_ confirmed: Bool) {
+        if confirmingRemove != nil {
+            answerRemove(confirmed)
+        } else {
+            answerDismiss(confirmed)
+        }
+    }
+
+    /// `Remove from Dismissed…` or ⌘⌫ in the Dismissed list: the confirmation for these
+    /// cards, always (`confirm_dismiss` does not count).
+    private func askRemove(_ ids: [String]) {
+        guard showingDismissed else { return }
+        let cards = ids.compactMap { id in dismissedCards.first { $0.id == id } }
+        guard !cards.isEmpty else { return }
+        confirmingRemove = RemoveConfirmation(cards: cards)
+    }
+
+    /// The cards ⌘⌫ and ⌫ take in the Dismissed list: the selected ones,
+    /// in the order shown.
+    private var dismissedTargets: [String] {
+        if multiple { return selectedInOrder.map(\.id) }
+        if let card = selection?.card, dismissedCards.contains(where: { $0.id == card }) { return [card] }
+        return []
+    }
+
+    /// The cards ← and → take: the selected ones, or the card of the
+    /// selected item.
+    private var toggleTargets: [String] {
+        if multiple { return selectedInOrder.map(\.id) }
+        return selection?.owningCard.map { [$0] } ?? []
+    }
+
+    /// ← closes, → opens the selected cards (DESIGN.md, "Keyboard"). One
+    /// card: ← from its heading or an item in it, → from its heading only;
+    /// a heading of a section, "+ N more PRs" and the Dismissed list do
+    /// nothing.
+    private func setSelectedOpen(_ open: Bool) {
+        guard !showingDismissed else { return }
+        if !multiple {
+            guard let item = selection, let id = item.owningCard, let card = view.card(id)?.0 else { return }
+            if open, item != .header(card: id) { return }
+            guard data.isOpen(card) != open else { return }
+            data.setOpen([id], open)
+            return
+        }
+        data.setOpen(toggleTargets, open)
+    }
+
     /// `Dismiss all`'s cards that are still in that Done (DESIGN.md,
     /// "`Dismiss all`"): one already dismissed, moved to another section or
     /// tab, back where it was by a reopen, or gone is left out. One request
@@ -707,8 +797,9 @@ public final class SurfaceListModel: ObservableObject {
 
     /// A key while the surface has the focus and the search field does not.
     public func press(_ key: Key) {
-        // The confirmation sheet shows: the list takes no input.
-        guard confirmingDismiss == nil else { return }
+        // A confirmation sheet or the Grouping window shows: the list takes
+        // no input.
+        guard !confirming, !showsGrouping else { return }
         switch key {
         case .up, .down:
             // With several cards: from the edge of the selection, to the
@@ -736,7 +827,6 @@ public final class SurfaceListModel: ObservableObject {
         case .extend(let up):
             extend(up: up)
         case .selectAll:
-            guard !showingDismissed else { return }
             var cards = selectedCards
             cards.all(shownCards)
             if cards != selectedCards { selectedCards = cards }
@@ -745,6 +835,14 @@ public final class SurfaceListModel: ObservableObject {
             }
         case .clearSelection:
             clearSelection()
+        case .hideActivity:
+            setSelectedOpen(false)
+        case .showActivity:
+            setSelectedOpen(true)
+        case .removeFromDismissed:
+            askRemove(dismissedTargets)
+        case .delete where showingDismissed && multiple:
+            perform(.restoreSelected)
         case .delete where !showingDismissed && multiple:
             multi(.dismiss)
         case .moveTo(let section) where !showingDismissed && multiple:
@@ -820,6 +918,21 @@ public final class SurfaceListModel: ObservableObject {
             }
         case .restore(let card):
             data.restore(card)
+        case .restoreSelected:
+            let ids = dismissedTargets
+            let reselect: ([String]) -> Void = { [weak self] failed in
+                guard let self else { return }
+                var cards = self.selectedCards
+                cards.add(failed)
+                if cards != self.selectedCards { self.selectedCards = cards }
+            }
+            if ids.count == 1 { data.restore(ids[0]) } else if !ids.isEmpty { data.restoreAll(ids, failed: reselect) }
+        case .confirmRemove(let cards):
+            askRemove(cards)
+        case .toggleOpen(let id):
+            guard let card = view.card(id)?.0, !card.rows.isEmpty else { return }
+            let open = !data.isOpen(card)
+            data.setOpen([id], open)
         case .mute(let kind, let name):
             data.mute(kind, name, on: true)
         case .unmute(let kind, let name):
@@ -861,8 +974,9 @@ public final class SurfaceListModel: ObservableObject {
         data.setCompact(!data.compact)
     }
 
-    /// Compact turned on or off: an item of a card that no longer shows
-    /// (a row, `+ N more`…) gives the selection to the card's heading.
+    /// Compact turned on or off, or cards opened or closed: an item of a
+    /// card that no longer shows (a row, `+ N more`…) gives the selection to
+    /// the card's heading.
     func compactChanged() {
         if let item = selection, let card = item.owningCard, !items.contains(item), items.contains(.header(card: card)) {
             selection = .header(card: card)
@@ -879,10 +993,9 @@ public final class SurfaceListModel: ObservableObject {
     // MARK: Several cards
 
     /// ⇧↑ or ⇧↓: the next card above or below the selected item's card
-    /// joins the range from the anchor (DESIGN.md, "Selection").
+    /// joins the range from the anchor (DESIGN.md, "Selection"), in the
+    /// tabs and the Dismissed list alike.
     private func extend(up: Bool) {
-        // The Dismissed list selects one card: ⇧↑↓ is ↑↓ there.
-        guard !showingDismissed else { return press(up ? .up : .down) }
         let shown = shownCards
         guard !shown.isEmpty else { return }
         let current = selectedCards.edge ?? selection?.owningCard
@@ -941,6 +1054,9 @@ public final class SurfaceListModel: ObservableObject {
     /// shown (dismissed, gone) only opens the tab (DESIGN.md, "macOS
     /// notifications").
     public func reveal(pr: String, waitForList: Bool = true) {
+        closeGrouping()
+        confirmingDismiss = nil
+        confirmingRemove = nil
         closeDismissedList()
         guard let card = data.cards.first(where: { $0.pr == pr }) else {
             // Not read yet (the surface just opened): the list on its way
@@ -1107,14 +1223,16 @@ public final class SurfaceListModel: ObservableObject {
         keepSelection()
     }
 
-    /// The surface closed: a Dismiss confirmation ends as `Cancel` does
-    /// (nothing is dismissed) and the Grouping sheet closes (its changes
-    /// were applied as they were made; DESIGN.md, "Surface form").
+    /// The surface closed: a Dismiss or Remove confirmation ends as
+    /// `Cancel` does (nothing is dismissed or removed) and the Grouping
+    /// window closes (its changes were applied as they were made;
+    /// DESIGN.md, "Surface form").
     private func end() {
         openings += 1
         showingDismissed = false
         searchFocused = false
         confirmingDismiss = nil
+        confirmingRemove = nil
         showsGrouping = false
         clearSelectedCards()
         resetLinger()

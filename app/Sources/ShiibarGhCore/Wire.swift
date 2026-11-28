@@ -108,9 +108,12 @@ public enum RowKind: String, Equatable {
     case checksFailed = "checks_failed"
     case checksPassed = "checks_passed"
     case conflicts
+    case conflictsResolved = "conflicts_resolved"
     case mergeable
     case readyForReview = "ready_for_review"
     case convertedToDraft = "converted_to_draft"
+    case autoMergeEnabled = "auto_merge_enabled"
+    case autoMergeDisabled = "auto_merge_disabled"
     case mergeQueueAdded = "merge_queue_added"
     case mergeQueueRemoved = "merge_queue_removed"
     case merged
@@ -139,9 +142,12 @@ public enum EventKind: String, Equatable, CaseIterable {
     case checksFailed = "checks_failed"
     case checksPassed = "checks_passed"
     case conflicts
+    case conflictsResolved = "conflicts_resolved"
     case mergeable
     case readyForReview = "ready_for_review"
     case convertedToDraft = "converted_to_draft"
+    case autoMergeEnabled = "auto_merge_enabled"
+    case autoMergeDisabled = "auto_merge_disabled"
     case mergeQueueAdded = "merge_queue_added"
     case mergeQueueRemoved = "merge_queue_removed"
     case mergedClosed = "merged_closed"
@@ -823,6 +829,7 @@ struct ListResponse: Decodable { var cards: [Card] }
 struct AccountsResponse: Decodable { var accounts: [Account] }
 struct AccountResponse: Decodable { var account: Account }
 struct RefreshResponse: Decodable { var warnings: [Warning] }
+struct RemovedResponse: Decodable { var removed: [String] }
 struct TokenTestResponse: Decodable { var results: [TestResult] }
 struct EventsResponse: Decodable { var events: [String: EventCell] }
 struct MutesResponse: Decodable { var mutes: Mutes }

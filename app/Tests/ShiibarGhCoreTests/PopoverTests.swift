@@ -604,11 +604,10 @@ final class AppModelTests: XCTestCase {
         view.setSearch("example-bot")
         view.perform(.markAllRead)
         await settle()
-        XCTAssertEqual(calls("read"), ["read m1"], "the muted cards the Filter hides are left out")
-        view.setMuteChoice(.show)
-        view.perform(.markAllRead)
-        await settle()
-        XCTAssertEqual(calls("read"), ["read m1", "read t6,t7"], "after the search, folded and muted rows shown too")
+        XCTAssertEqual(
+            calls("read"), ["read m1", "read A,D,t6,t7"],
+            "every unread row of the tab, muted cards the Filter hides and cards the search hides too"
+        )
         XCTAssertFalse(api.calls.contains { $0.hasPrefix("read_all") })
     }
 

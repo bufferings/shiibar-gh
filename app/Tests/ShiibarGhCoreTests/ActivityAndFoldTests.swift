@@ -191,7 +191,7 @@ final class NamesAndKeysTests: XCTestCase {
         XCTAssertEqual(KeyRules.decide(r, inSearch: true, hasSearchText: true), .refresh)
         XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, inDismissed: true), .refresh)
         XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, confirming: true), .ignore)
-        XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, sheet: true), .ignore, "the Grouping sheet")
+        XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, sheet: true), .ignore, "the Grouping window")
         XCTAssertEqual(KeyRules.decide(r, inSearch: true, hasSearchText: false, sheet: true), .ignore)
         XCTAssertEqual(KeyRules.decide(KeyPress(characters: "R", modifiers: [.shift]), inSearch: false, hasSearchText: false), .key(.markAllRead))
     }

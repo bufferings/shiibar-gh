@@ -1,21 +1,106 @@
 // The Filter of a tab (DESIGN.md, "Filter"): what it hides (Mute, the PR
-// status, `Unread only`), its summary, its accent-colored dot, and the cards that
-// `Unread only` keeps for a while after they are read ("A card read under
-// `Unread only`"). Each of All, Review and Mine has its own settings, kept
-// per account; the Dismissed list has none.
+// status, `Unread only`), the controls of the Filter row with their texts
+// and unread marks, and the cards that `Unread only` keeps for a while after
+// they are read ("A card read under `Unread only`"). Each of All, Review and
+// Mine has its own settings, kept per account; the Dismissed list has one
+// of its own (status and Mute).
 
 import Foundation
 
-/// The texts of `Filter` (DESIGN.md, "Filter").
+/// The texts of the Filter row (DESIGN.md, "Filter").
 public enum FilterText {
-    /// The tooltip of the accent-colored dot.
-    public static let dotTip = "Unread pull requests are hidden by the filter"
-    /// The button under the options, at the right end.
-    public static let reset = "Reset"
+    /// The second line of the tooltip of a control with the unread mark.
+    public static let markTip = "Unread pull requests are hidden by the filter"
+    /// Added to the accessibility name of a control with the unread mark.
+    public static let markName = ", unread pull requests hidden"
     /// The search field's clear button: its tooltip and its name for
     /// assistive apps.
     public static let clearSearch = "Clear"
     public static let clearSearchLabel = "Clear search"
+}
+
+/// A control of the Filter row (DESIGN.md, "Filter", "Filter row"), left
+/// to right: the four status toggles, the three parts of the Muted
+/// segment, Unread only, ↺ Reset and (All) the Group button.
+public enum FilterControl: Hashable {
+    case status(PRStatus)
+    case muted(MuteChoice)
+    case unreadOnly
+    case reset
+    case group
+
+    /// The tooltip: fixed, the same on and off. The Group button's names
+    /// the current Group by.
+    public func toolTip(groupBy: GroupBy = .none) -> String {
+        switch self {
+        case .status(let status): return "Show \(status.rawValue) pull requests"
+        case .muted(.hide): return "Hide muted pull requests"
+        case .muted(.show): return "Show muted pull requests"
+        case .muted(.only): return "Show only muted pull requests"
+        case .unreadOnly: return "Unread only"
+        case .reset: return "Reset filters"
+        case .group: return "Group by: " + groupBy.title
+        }
+    }
+
+    /// The tooltip with the unread mark's line under it when `marked`.
+    public func toolTip(groupBy: GroupBy = .none, marked: Bool) -> String {
+        marked ? toolTip(groupBy: groupBy) + "\n" + FilterText.markTip : toolTip(groupBy: groupBy)
+    }
+
+    /// The name assistive apps read: the tooltip with the state (`, on` or
+    /// `, off` for a toggle, `, selected` for the chosen part of the Muted
+    /// segment, nothing for the others) and, with the unread mark,
+    /// `, unread pull requests hidden`.
+    public func accessibilityName(filter: ListFilter, groupBy: GroupBy = .none, marked: Bool = false) -> String {
+        var name = toolTip(groupBy: groupBy)
+        switch self {
+        case .status(let status): name += filter.shows(status) ? ", on" : ", off"
+        case .muted(let choice): if filter.muted == choice { name += ", selected" }
+        case .unreadOnly: name += filter.unreadOnly ? ", on" : ", off"
+        case .reset, .group: break
+        }
+        return marked ? name + FilterText.markName : name
+    }
+
+    /// Drawn on: a status shown, the chosen part, Unread only on.
+    public func isOn(_ filter: ListFilter) -> Bool {
+        switch self {
+        case .status(let status): return filter.shows(status)
+        case .muted(let choice): return filter.muted == choice
+        case .unreadOnly: return filter.unreadOnly
+        case .reset, .group: return false
+        }
+    }
+
+    /// The Filter after a press on the control (↺ and Group change none).
+    public func pressed(_ filter: ListFilter) -> ListFilter {
+        var next = filter
+        switch self {
+        case .status(let status): next.setStatus(status, !filter.shows(status))
+        case .muted(let choice): next.muted = choice
+        case .unreadOnly: next.unreadOnly.toggle()
+        case .reset: next = ListFilter()
+        case .group: break
+        }
+        return next
+    }
+
+    /// The controls whose current setting hides a card with a colored
+    /// unread row of `cards` (the tab's cards, not dismissed): an off
+    /// status toggle hides its status, the chosen part of the Muted
+    /// segment hides the muted cards (`Hide`) or the others (`Only`). A
+    /// card hidden by two controls marks both. `Unread only` never hides
+    /// such a card. The search does not count (DESIGN.md, "Filter",
+    /// "Unread mark").
+    public static func marks(_ cards: [Card], filter: ListFilter) -> Set<FilterControl> {
+        var out: Set<FilterControl> = []
+        for card in cards where card.hasBlueUnread {
+            if filter.hidesByStatus(card) { out.insert(.status(Listing.status(card))) }
+            if filter.hidesByMute(card) { out.insert(.muted(filter.muted)) }
+        }
+        return out
+    }
 }
 
 /// Whose search text: a tab's, or the Dismissed list's (DESIGN.md, "Search
@@ -41,22 +126,6 @@ public enum SearchScope: Hashable {
             self = .tab(tab)
         } else {
             return nil
-        }
-    }
-}
-
-/// One line of the Filter's options, in the order they show: the same three
-/// in every tab, in the order of the summary (DESIGN.md, "Filter"). Group
-/// by, Then by and Sort are not here: they are in the Grouping sheet.
-public enum FilterOption: CaseIterable {
-    case status, muted, unread
-
-    /// The name at the left of the line.
-    public var title: String {
-        switch self {
-        case .status: return "Status"
-        case .muted: return "Muted"
-        case .unread: return "Unread"
         }
     }
 }
@@ -147,27 +216,10 @@ public struct ListFilter: Equatable, Codable {
     }
 
     /// Nothing changed from the defaults (Muted Hide, every status, not
-    /// Unread only): an empty tab reads its own text, not `Nothing matches`.
+    /// Unread only): an empty tab reads its own text, not `Nothing matches`,
+    /// and ↺ Reset does not show.
     public var isDefault: Bool {
         self == ListFilter()
-    }
-
-    /// The summary in the Filter row: the settings changed from the
-    /// defaults, the statuses first, then Mute, then `Unread only`, joined
-    /// by ` · `; nil when nothing changed (then no summary). Hide is
-    /// the default and is not shown.
-    public var summary: String? {
-        var parts: [String] = []
-        if statuses != Self.allStatuses {
-            parts += PRStatus.allCases.filter(statuses.contains).map(\.title)
-        }
-        switch muted {
-        case .hide: break
-        case .show: parts.append("Muted shown")
-        case .only: parts.append("Muted only")
-        }
-        if unreadOnly { parts.append("Unread only") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     // MARK: What it hides

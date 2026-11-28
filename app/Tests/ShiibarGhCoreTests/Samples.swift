@@ -102,7 +102,7 @@ private func sampleCardsAsListed() -> [Card] {
 }
 
 func layout(
-    _ tab: ListTab, options: ListOptions = ListOptions(), cards: [Card] = sampleCards(), orders: GroupOrders = [:],
+    _ tab: ListTab, options: ListOptions = ListOptions(groupBy: .repository), cards: [Card] = sampleCards(), orders: GroupOrders = [:],
     repositories: [String]? = nil, collapsed: Set<String> = [], expanded: Set<String> = [], search: String = "",
     account: Account = sampleAccount(), filter: ListFilter = mutedShown, kept: Set<String> = [], labels: Bool = true
 ) -> [SectionLayout] {
@@ -124,13 +124,14 @@ func shows(_ filter: ListFilter) -> Visibility {
 }
 
 /// The tests that do not name a Filter see the muted cards (Muted: Show),
-/// as the boards of the muted cards do.
+/// as the boards of the muted cards do; those that do not name the options
+/// see All grouped by Repository.
 func view(
-    _ tab: ListTab?, cards: [Card] = sampleCards(), options: ListOptions = ListOptions(), expandedRows: Set<String> = [],
+    _ tab: ListTab?, cards: [Card] = sampleCards(), options: ListOptions = ListOptions(groupBy: .repository), expandedRows: Set<String> = [],
     filter: ListFilter = mutedShown, search: String = ""
 ) -> ListView {
     guard let tab else {
-        let dismissed = Listing.dismissedGroups(cards, search: search).flatMap(\.cards)
+        let dismissed = Listing.dismissedGroups(cards, filter: filter, search: search).flatMap(\.cards)
         return ListView(tab: nil, dismissed: dismissed, expandedRows: expandedRows, cards: cards)
     }
     return ListView(

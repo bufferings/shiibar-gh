@@ -72,6 +72,29 @@ public enum Key: Equatable {
     case selectAll
     /// Esc in a tab while something is selected.
     case clearSelection
+    /// ←: the selected cards close (DESIGN.md, "Keyboard").
+    case hideActivity
+    /// →: the selected cards open.
+    case showActivity
+    /// ⌘⌫ in the Dismissed list: Remove from Dismissed, after the
+    /// confirmation.
+    case removeFromDismissed
+}
+
+/// The open or closed state of a card of the tabs (DESIGN.md, "Card",
+/// "Opening and closing a card"): the display mode decides (Detailed open,
+/// Compact closed) unless the card was toggled against it. A card without
+/// rows shows `No activity` and has no state.
+public enum CardOpenState {
+    public static func isOpen(_ card: Card, compact: Bool, toggled: Set<String>) -> Bool {
+        !card.rows.isEmpty && toggled.contains(card.id) == compact
+    }
+
+    /// The toggle's tooltip and name.
+    public static let hideActivity = "Hide activity"
+    public static let showActivity = "Show activity"
+    /// In place of the toggle on a card without rows.
+    public static let noActivity = "No activity"
 }
 
 /// What a key, a click or a menu item asks for. The app carries it out.
@@ -89,6 +112,15 @@ public enum PopoverAction: Equatable {
     /// "`Dismiss all`").
     case dismissAll(section: String)
     case restore(card: String)
+    /// ⌫ and the menu's `Restore` in the Dismissed list: every selected card.
+    case restoreSelected
+    /// `Remove from Dismissed…` in the Dismissed list: these cards, after
+    /// the confirmation (DESIGN.md, "Dismissed list", "Remove from
+    /// Dismissed").
+    case confirmRemove(cards: [String])
+    /// The card's open and close toggle (DESIGN.md, "Card", "Opening and
+    /// closing a card").
+    case toggleOpen(card: String)
     case mute(MuteKind, String)
     case unmute(MuteKind, String)
     /// A heading: fold or unfold the section.
@@ -135,6 +167,21 @@ public enum DismissConfirmation: Equatable {
     }
 }
 
+/// What the Remove confirmation sheet asks about: the cards selected when
+/// `Remove from Dismissed…` or ⌘⌫ was pressed, with the title and the text
+/// worded for their count then. Neither changes while the sheet shows.
+public struct RemoveConfirmation: Equatable {
+    public var cards: [String]
+    public var title: String
+    public var text: String
+
+    public init(cards: [Card]) {
+        self.cards = cards.map(\.id)
+        title = DismissedText.removeTitle(cards: cards)
+        text = DismissedText.removeText(count: cards.count)
+    }
+}
+
 public struct KeyHint: Equatable {
     public var key: String
     public var text: String
@@ -170,12 +217,14 @@ public struct ListView: Equatable {
     /// Every card of the account, before the search: the whole section a
     /// reorder moves in.
     public var cards: [Card]
-    /// Compact (DESIGN.md, "Compact"): the cards show their heading only.
+    /// Compact (DESIGN.md, "Compact"): the cards are closed unless opened.
     public var compact: Bool
+    /// The cards opened or closed against the display mode.
+    public var toggled: Set<String>
 
     public init(
         tab: ListTab?, sections: [SectionLayout] = [], dismissed: [Card] = [], expandedRows: Set<String> = [], cards: [Card] = [],
-        compact: Bool = false
+        compact: Bool = false, toggled: Set<String> = []
     ) {
         self.tab = tab
         self.sections = sections
@@ -183,9 +232,15 @@ public struct ListView: Equatable {
         self.expandedRows = expandedRows
         self.cards = cards
         self.compact = compact
+        self.toggled = toggled
     }
 
     public var isDismissed: Bool { tab == nil }
+
+    /// Whether a card of the tab shows its rows (`CardOpenState`).
+    public func isOpen(_ card: Card) -> Bool {
+        CardOpenState.isOpen(card, compact: compact, toggled: toggled)
+    }
 
     /// A card shown or folded in this view, with its section.
     public func card(_ id: String) -> (Card, SectionLayout?)? {
@@ -218,8 +273,8 @@ public enum PopoverLogic {
             for card in section.cards {
                 let expanded = view.expandedRows.contains(card.id)
                 items.append(.header(card: card.id))
-                // Compact: no rows and no footers in a card.
-                if view.compact { continue }
+                // A closed card: no rows and no footers.
+                if !view.isOpen(card) { continue }
                 items += Listing.visibleRows(card, expanded: expanded).map { .row(id: $0.id, card: card.id) }
                 if Listing.moreRows(card, expanded: expanded) != nil { items.append(.moreRows(card: card.id)) }
                 if Listing.showsOlderActivity(card, expanded: expanded) { items.append(.olderActivity(card: card.id)) }
@@ -301,8 +356,9 @@ public enum PopoverLogic {
     /// The hint line while several cards are selected (DESIGN.md,
     /// "Keyboard"): `⌥↑↓ Reorder` only when it moves them, `I D W Move to`
     /// in Review and Mine only.
-    public static func multipleHints(tab: ListTab, canReorder: Bool) -> [KeyHint] {
+    public static func multipleHints(tab: ListTab, canReorder: Bool, canToggle: Bool = false) -> [KeyHint] {
         var hints = [moveHint]
+        if canToggle { hints.append(KeyHint("\u{2190}\u{2192}", "Hide/Show activity")) }
         if canReorder { hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")) }
         if tab != .all { hints.append(KeyHint("I D W", "Move to")) }
         hints += [KeyHint("\u{232B}", "Dismiss"), KeyHint("esc", "Clear"), markAllHint, searchHint]
@@ -314,6 +370,13 @@ public enum PopoverLogic {
     static let moveHint = KeyHint("\u{2191}\u{2193}", "Move")
     static let openHint = KeyHint("\u{23CE}", "Open")
     static let backHint = KeyHint("esc", "Back")
+    static let restoreHint = KeyHint("\u{232B}", "Restore")
+    static let removeHint = KeyHint("\u{2318}\u{232B}", "Remove")
+    static let hideHint = KeyHint("\u{2190}", "Hide activity")
+    static let showHint = KeyHint("\u{2192}", "Show activity")
+
+    /// The hint line while several cards of the Dismissed list are selected.
+    public static let multipleDismissedHints = [moveHint, restoreHint, removeHint, backHint, searchHint]
 
     /// The hint line for the selection (DESIGN.md, "Keyboard"): only the
     /// keys that do something, named by what they do. ⇧R and ⌘F always in
@@ -321,7 +384,7 @@ public enum PopoverLogic {
     public static func hints(selection: SelectionItem?, view: ListView) -> [KeyHint] {
         if view.isDismissed {
             guard case .header(let id)? = selection, view.card(id) != nil else { return [backHint, searchHint] }
-            return [moveHint, openHint, KeyHint("\u{232B}", "Restore"), backHint, searchHint]
+            return [moveHint, openHint, restoreHint, removeHint, backHint, searchHint]
         }
         var hints = [moveHint]
         switch selection {
@@ -334,15 +397,17 @@ public enum PopoverLogic {
             let less = view.sections.first { $0.key == key }.map { $0.more == 0 && $0.showLess } ?? false
             hints.append(KeyHint("\u{23CE}", less ? "Show less" : "Expand"))
         case .moreRows?:
-            hints.append(KeyHint("\u{23CE}", "Expand"))
+            hints += [KeyHint("\u{23CE}", "Expand"), hideHint]
         case .lessRows?:
-            hints.append(KeyHint("\u{23CE}", "Show less"))
+            hints += [KeyHint("\u{23CE}", "Show less"), hideHint]
         case .olderActivity?:
-            hints.append(openHint)
+            hints += [openHint, hideHint]
         case .row?:
-            hints.append(openHint)
+            hints += [openHint, hideHint]
         case .header(let id)?:
             hints.append(openHint)
+            // ← on an open card, → on a closed one, neither without rows.
+            if let (card, _) = view.card(id), !card.rows.isEmpty { hints.append(view.isOpen(card) ? hideHint : showHint) }
             if let (card, _) = view.card(id), view.tab != .all, let placement = card.placement {
                 if !placement.isDone { hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")) }
                 hints.append(KeyHint("I D W", "Move to"))
@@ -380,7 +445,9 @@ public enum PopoverLogic {
         case .header(let id):
             guard let (card, _) = view.card(id) else { return [] }
             if view.isDismissed {
-                return head(card.url, read: nil) + [nil, MenuEntry("Restore", .restore(card: card.id))]
+                return head(card.url, read: nil) + [
+                    MenuEntry("Restore", .restore(card: card.id)), nil, MenuEntry("Remove from Dismissed\u{2026}", .confirmRemove(cards: [card.id])),
+                ]
             }
             var entries = head(card.url, read: nil)
             let placing = placementEntries(card)

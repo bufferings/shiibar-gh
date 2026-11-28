@@ -205,6 +205,9 @@ struct SettingsButton: View {
     var enabled = true
     /// The board's `.btn.sm` (Restore in the Dismissed list).
     var small = false
+    /// A destructive default button (`Remove` of the Remove confirmation):
+    /// system red in place of the accent color, white text.
+    var destructive = false
     var action: () -> Void
 
     var body: some View {
@@ -214,8 +217,8 @@ struct SettingsButton: View {
                 .lineLimit(1)
                 .foregroundColor(primary ? Palette.onColor.color : Palette.text.color)
                 .padding(small ? EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8) : EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
-                .background(RoundedRectangle(cornerRadius: 6).fill(primary ? Palette.accent.color : Palette.surface.color))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(primary ? Palette.accent.color : Palette.border.color, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 6).fill(primary ? fill : Palette.surface.color))
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(primary ? fill : Palette.border.color, lineWidth: 1))
                 .contentShape(Rectangle())
                 .fixedSize()
         }
@@ -223,6 +226,8 @@ struct SettingsButton: View {
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.45)
     }
+
+    private var fill: Color { destructive ? Palette.destructive.color : Palette.accent.color }
 }
 
 /// A number field saved on Return or when it loses the focus.

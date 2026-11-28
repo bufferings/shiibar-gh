@@ -1,6 +1,6 @@
 // The list's lines (ListCells.swift): the 0.5 features as the AppKit cards
 // lay them out (row bodies with `more` and `less`, `Show less` under the
-// rows, muted cards, line 3 wrapping) and the texts they give assistive
+// rows, muted cards, line 3 and line 4) and the texts they give assistive
 // apps. Geometry only: no window, no daemon.
 
 import AppKit
@@ -109,15 +109,121 @@ final class ListLayoutTests: XCTestCase {
         XCTAssertFalse(geometry(line(Card(id: "d"))).marks.contains { $0.0 == "Muted" })
     }
 
-    func testLineThreeWrapsWhenNarrow() {
-        let card = Card(id: "c", base: "main", head: "topic/a-rather-long-branch-name-for-the-change", updatedAt: 0)
+    /// DESIGN.md, "Card": line 3 and line 4 always apart, whatever the
+    /// width; the times right-aligned on line 4.
+    func testLineFourIsAlwaysItsOwnLine() {
+        let card = Card(id: "c", base: "main", head: "topic/a-rather-long-branch-name-for-the-change", createdAt: 999_000, updatedAt: 999_500,
+                        rows: [comment("r")])
         let wide = geometry(line(card), width: 900)
         let narrow = geometry(line(card), width: 300)
-        XCTAssertGreaterThan(narrow.header.height, wide.header.height)
-        XCTAssertFalse(narrow.line3Fits)
-        XCTAssertTrue(wide.line3Fits)
-        let times = narrow.timeParts(card, k: 1, now: 1_000_000).times
-        XCTAssertGreaterThan(times.minY, narrow.baseHead.minY, "the times go to a line of their own")
+        XCTAssertEqual(narrow.header.height, wide.header.height, "no wrapping")
+        for g in [wide, narrow] {
+            let times = g.timeParts(card, k: 1, now: 1_000_000).times
+            XCTAssertGreaterThan(times.minY, g.baseHead.maxY - 1, "line 4 under line 3")
+            XCTAssertEqual(times.maxX, g.timesBand.maxX, accuracy: 0.5, "right-aligned")
+        }
+    }
+
+    /// Line 3: `Dismissed in N days` right-aligned and whole; the branches
+    /// cut first, at least 8k before it. At the least window width of 9,
+    /// 12 and 18, the longest tag, the branches' "…" and `Dismissed in 30
+    /// days` fit.
+    func testLineThreeKeepsDismissedInWhole() {
+        let ellipsis = Ink.width("\u{2026}", Ink.font(11)).rounded(.up)
+        for size in [9, 12, 18] {
+            let k = CGFloat(TextSize.ratio(size))
+            let width = SurfaceWidth.minimum(k: k)
+            let card = Card(
+                id: "c", base: "main", head: "topic/a-very-long-branch-name-that-cannot-fit-anywhere-at-all", updatedAt: 0,
+                placement: Placement(tab: .review, section: .waiting), autoDismissAt: 1_000_000 + 30 * 86_400 - 10
+            )
+            let g = LineLayout.card(line(card, tag: true), width: width, k: k, now: 1_000_000)
+            let dismissed = try! XCTUnwrap(g.dismissedIn)
+            XCTAssertEqual(dismissed.width, Ink.width("Dismissed in 30 days", Ink.font(11 * k)), accuracy: 0.5, "\(size): whole")
+            XCTAssertEqual(dismissed.maxX, g.timesBand.maxX, accuracy: 0.5, "\(size): at the right end")
+            XCTAssertGreaterThanOrEqual(g.baseHead.width, ellipsis * k - 1, "\(size): the branches' … at least")
+            XCTAssertLessThanOrEqual(g.baseHead.maxX + 8 * k, dismissed.minX + 0.5, "\(size): 8k before Dismissed in N days")
+            XCTAssertLessThan(g.tag!.maxX, g.baseHead.minX, "\(size): the tag whole")
+            XCTAssertEqual(g.dismissedIn?.midY ?? 0, g.baseHead.midY, accuracy: 0.5, "on line 3")
+        }
+    }
+
+    /// Line 4: the toggle 31k × 18k with its lines on the heading's text
+    /// edge, over line 4's height; `No activity` in its place without
+    /// rows. At the least width, the times up to 999 days fit after the
+    /// login cut and `by …` left out; 4-digit days at 12 are clipped.
+    func testLineFourShortensTheTimes() {
+        let rows = [comment("r")]
+        for size in [9, 12, 18] {
+            let k = CGFloat(TextSize.ratio(size))
+            let width = SurfaceWidth.minimum(k: k)
+            let now: Int64 = 1_000 * 86_400
+            let card = Card(id: "c", author: "a-very-long-login-name-of-someone", createdAt: now - 999 * 86_400, updatedAt: now - 999 * 86_400, rows: rows)
+            let g = LineLayout.card(line(card), width: width, k: k, now: now)
+            let toggle = try! XCTUnwrap(g.toggle, "\(size)")
+            XCTAssertEqual(toggle.width, 31 * k, accuracy: 0.001)
+            XCTAssertEqual(toggle.height, 18 * k, accuracy: 0.001)
+            XCTAssertEqual(toggle.minX + 3 * k, g.baseHead.minX, accuracy: 0.001, "\(size): the lines on the text edge")
+            XCTAssertEqual(g.timesBand.minX - toggle.maxX, 8 * k, accuracy: 0.001)
+            let times = LineLayout.times(card, in: g.timesBand, k: k, now: now)
+            XCTAssertFalse(times.clipped, "\(size): 999 days fit")
+            XCTAssertLessThan(times.loginWidth, Ink.width(card.author, Ink.font(11 * k)), "\(size): the login cut or left out")
+            XCTAssertTrue(times.head.hasPrefix("opened 999 days ago"))
+            XCTAssertEqual(times.tail, " \u{00B7} updated 999 days ago")
+            // Without room for the login's "…": `by …` left out.
+            let short = CGRect(x: 0, y: 0, width: Ink.width("opened 999 days ago \u{00B7} updated 999 days ago", Ink.font(11 * k)) + 2, height: 13)
+            let without = LineLayout.times(card, in: short, k: k, now: now)
+            XCTAssertNil(without.login)
+            XCTAssertEqual(without.head, "opened 999 days ago")
+            XCTAssertFalse(without.clipped)
+            // Wide: whole; a bit narrower: the login cut.
+            let wide = LineLayout.card(line(card), width: 900, k: k, now: now)
+            let full = LineLayout.times(card, in: wide.timesBand, k: k, now: now)
+            XCTAssertEqual(full.login, card.author)
+            XCTAssertEqual(full.loginWidth, Ink.width(card.author, Ink.font(11 * k)), accuracy: 0.5)
+            let partial = CGRect(x: 0, y: 0, width: Ink.width("opened 999 days ago by abc \u{00B7} updated 999 days ago", Ink.font(11 * k)), height: 13)
+            let cut = LineLayout.times(card, in: partial, k: k, now: now)
+            XCTAssertEqual(cut.login, card.author, "\(size): the login cut")
+            XCTAssertLessThan(cut.loginWidth, full.loginWidth)
+            XCTAssertFalse(cut.clipped)
+        }
+        // 1000 days and more at 12: drawn from the band's left, clipped.
+        let k: CGFloat = 1
+        let now: Int64 = 2_000 * 86_400
+        let old = Card(id: "o", author: "al", createdAt: now - 1_500 * 86_400, updatedAt: now - 1_200 * 86_400, rows: rows)
+        let g = LineLayout.card(line(old), width: SurfaceWidth.minimum(k: k), k: k, now: now)
+        let clipped = LineLayout.times(old, in: g.timesBand, k: k, now: now)
+        XCTAssertTrue(clipped.clipped)
+        XCTAssertEqual(clipped.frame.minX, g.timesBand.minX)
+        // Without rows: `No activity`, no toggle.
+        let quiet = geometry(line(Card(id: "q", updatedAt: 0)))
+        XCTAssertNil(quiet.toggle)
+        let noActivity = try! XCTUnwrap(quiet.noActivity)
+        XCTAssertEqual(noActivity.minX, quiet.baseHead.minX)
+        XCTAssertEqual(quiet.timesBand.minX - noActivity.maxX, 8, accuracy: 0.001)
+        // No author: no `by …` ever.
+        let anonymous = Card(id: "n", author: "", createdAt: 999_000, updatedAt: 999_500, rows: rows)
+        let plain = LineLayout.times(anonymous, in: CGRect(x: 0, y: 0, width: 900, height: 13), k: 1, now: 1_000_000)
+        XCTAssertNil(plain.login)
+        XCTAssertEqual(plain.head + plain.tail, CardText.times(anonymous, now: 1_000_000))
+    }
+
+    /// A muted card of the Dismissed list (shown by its Filter's Show or
+    /// Only) has `Muted` after its chain icon; another has none.
+    func testADismissedMutedCardHasTheMutedMark() {
+        let muted = LineLayout.dismissed(Card(id: "m", muted: [.author]), width: 460, k: 1, now: 0)
+        let mark = try! XCTUnwrap(muted.muted)
+        XCTAssertGreaterThan(mark.minX, muted.chain.maxX)
+        XCTAssertNil(LineLayout.dismissed(Card(id: "p"), width: 460, k: 1, now: 0).muted)
+    }
+
+    /// The labels go under line 4.
+    func testTheLabelsGoUnderLineFour() {
+        let card = Card(id: "c", rows: [comment("r")], labels: [PRLabel(name: "bug", color: "d73a4a")])
+        var l = line(card)
+        l.showsLabels = true
+        let g = geometry(l)
+        XCTAssertGreaterThan(g.labels[0].frame.minY, g.timesBand.maxY)
     }
 
     func testEachRowIsItsOwnAccessibilityElementWithItsText() {

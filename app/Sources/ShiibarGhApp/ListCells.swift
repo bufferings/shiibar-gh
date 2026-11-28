@@ -657,6 +657,9 @@ final class ListButton: NSView {
         case tag(String)
         /// The board's `.btn.sm`.
         case restore
+        /// A card's open and close toggle (Main.html `.ctg`): three lines
+        /// and the chevron (down while open, right while closed).
+        case activity(open: Bool)
     }
 
     var look: Look = .text("", size: 11) { didSet { if look != oldValue { needsDisplay = true } } }
@@ -837,6 +840,20 @@ final class ListButton: NSView {
             Shapes.rounded(capsule, radius: capsule.height / 2, fill: Palette.band.nsColor)
             let font = Ink.font(10 * k, .semibold)
             Ink.drawLine(text, font, Palette.secondary.nsColor, in: bounds.insetBy(dx: 6 * k, dy: 0))
+        case .activity(let open):
+            if hovering { Shapes.rounded(bounds, radius: LineLayout.toggleRadius * k, fill: Palette.fill.nsColor) }
+            let lines = LineLayout.toggleLines * k
+            let chevron = LineLayout.toggleChevron * k
+            var x = bounds.minX + LineLayout.togglePadding * k
+            // The lines keep their width at every text size.
+            let linesIcon = BoardIcons.activityLines.withLineWidth(BoardIcons.activityLines.lineWidth / k)
+            Shapes.icon(linesIcon, in: CGRect(x: x, y: bounds.midY - lines / 2, width: lines, height: lines), color: Palette.secondary.nsColor)
+            x += lines + LineLayout.toggleGlyphGap * k
+            let mark = open ? BoardIcons.activityOpen : BoardIcons.activityClosed
+            Shapes.icon(
+                mark.withLineWidth(mark.lineWidth / k), in: CGRect(x: x, y: bounds.midY - chevron / 2, width: chevron, height: chevron),
+                color: Palette.secondary.nsColor
+            )
         case .restore:
             let box = bounds.insetBy(dx: 0.5, dy: 0.5)
             Shapes.rounded(box, radius: 6, fill: Palette.surface.nsColor, stroke: Palette.border.nsColor)
@@ -908,10 +925,15 @@ struct CardGeometry {
     var title: CGRect
     var tag: CGRect?
     var baseHead: CGRect
-    /// The band of line 3 the times end at its right (with `Dismissed in N
-    /// days` before them): on line 3, or on a line of their own.
+    /// `Dismissed in N days` at the right end of line 3, never cut.
+    var dismissedIn: CGRect?
+    /// Line 4 (DESIGN.md, "Card"): its band, the times right-aligned in it
+    /// after the open and close toggle (or `No activity`) and 8 points.
     var timesBand: CGRect
-    var line3Fits: Bool
+    /// The open and close toggle at the left of line 4, over the line's
+    /// height; nil for a card without rows, which shows `No activity`.
+    var toggle: CGRect?
+    var noActivity: CGRect?
     /// The label line, the last of the heading (DESIGN.md, "Card", "GitHub
     /// labels"): every label shown, wrapped; empty for a card without
     /// labels or while `Show labels` is off.
@@ -922,18 +944,11 @@ struct CardGeometry {
     var myReview: MyReviewFrame?
     var rows: [RowFrame]
 
-    /// Where the times and `Dismissed in N days` are now. Worked out when
-    /// drawn, from the time, so a minute passing does not work the whole
-    /// card out again (only whether line 3 wraps is part of the geometry).
+    /// Where `Dismissed in N days` and the times are now. The times are
+    /// worked out when drawn, from the time, so a minute passing does not
+    /// work the whole card out again.
     @MainActor func timeParts(_ card: Card, k: CGFloat, now: Int64) -> (dismissedIn: CGRect?, times: CGRect) {
-        let f11 = Ink.font(11 * k)
-        let lh11 = Ink.lineHeight(f11)
-        let y = LineLayout.center(lh11, in: timesBand)
-        let timesWidth = Ink.width(CardText.times(card, now: now), f11)
-        let times = CGRect(x: timesBand.maxX - timesWidth, y: y, width: timesWidth, height: lh11)
-        guard let text = DismissedText.dismissedIn(card.autoDismissAt, now: now) else { return (nil, times) }
-        let width = Ink.width(text, f11)
-        return (CGRect(x: times.minX - 8 - width, y: y, width: width, height: lh11), times)
+        (dismissedIn, LineLayout.times(card, in: timesBand, k: k, now: now).frame)
     }
     var feet: [FootFrame]
     /// Compact: the card's unread mark at the left of line 1.
@@ -999,6 +1014,9 @@ struct DismissedGeometry {
     /// show only "…" (DESIGN.md, "Dismissed list").
     var branches: CGRect
     var by: CGRect?
+    /// `Muted` after the chain icon, for a muted card the list's Filter
+    /// shows (`Show` or `Only`; DESIGN.md, "Dismissed list").
+    var muted: CGRect?
 }
 
 /// The geometry of each kind of line. A cell is the line's full width; the
@@ -1097,25 +1115,20 @@ enum LineLayout {
         let titleX = avatar.maxX + 6
         let title = CGRect(x: titleX, y: center(lh12, in: row2), width: max(0, right - 6 - titleX), height: lh12)
 
-        // Line 3: the times wrap to a line of their own rather than shorten.
+        // Line 3: the placement tag (All) and `base ← head` at the left,
+        // `Dismissed in N days` right-aligned and never cut; the branches
+        // give way first, down to one "…" (DESIGN.md, "Card").
         let tagText = line.showsTag ? card.placementTag : nil
         let tagSize = tagText.map { ListButton.tagSize($0, k: k) }
         let baseHeadWidth = Ink.width("\(card.base) \u{2190} \(card.head)", f11)
-        let leftHeight = max(tagSize?.height ?? 0, lh11)
+        let line3 = max(tagSize?.height ?? 0, lh11)
         let room3 = right - left
-        let fits = line3Fits(line, width: cellWidth, k: k, now: now)
         let top3 = row2.maxY + 5 * k
-        let line3: CGFloat
-        let leftRow: CGRect
-        let rightRow: CGRect
-        if fits {
-            line3 = max(leftHeight, lh11)
-            leftRow = CGRect(x: left, y: top3, width: room3, height: line3)
-            rightRow = CGRect(x: left, y: top3, width: room3, height: line3)
-        } else {
-            line3 = leftHeight + 4 * k + lh11
-            leftRow = CGRect(x: left, y: top3, width: room3, height: leftHeight)
-            rightRow = CGRect(x: left, y: top3 + leftHeight + 4 * k, width: room3, height: lh11)
+        let leftRow = CGRect(x: left, y: top3, width: room3, height: line3)
+        var dismissedIn: CGRect?
+        if let text = DismissedText.dismissedIn(card.autoDismissAt, now: now) {
+            let w = Ink.width(text, f11)
+            dismissedIn = CGRect(x: right - w, y: center(lh11, in: leftRow), width: w, height: lh11)
         }
         var lx = leftRow.minX
         var tag: CGRect?
@@ -1123,13 +1136,35 @@ enum LineLayout {
             tag = CGRect(x: lx, y: center(tagSize.height, in: leftRow), width: tagSize.width, height: tagSize.height)
             lx += tagSize.width + 6
         }
-        let baseHead = CGRect(x: lx, y: center(lh11, in: leftRow), width: max(0, min(baseHeadWidth, leftRow.maxX - lx)), height: lh11)
-        // The label line under line 3 (or the times' line 4).
+        let branchesEnd = dismissedIn.map { $0.minX - Self.line3Gap * k } ?? leftRow.maxX
+        let ellipsis = Ink.width("\u{2026}", f11).rounded(.up)
+        let baseHead = CGRect(
+            x: lx, y: center(lh11, in: leftRow), width: max(0, min(baseHeadWidth, max(branchesEnd - lx, ellipsis))), height: lh11
+        )
+        // Line 4, always under line 3: the toggle (or `No activity`) at the
+        // left, its three lines at the heading's text edge, over the line's
+        // height; the times right-aligned.
+        let top4 = leftRow.maxY + Self.line4Gap * k
+        let row4 = CGRect(x: left, y: top4, width: room3, height: lh11)
+        var toggle: CGRect?
+        var noActivity: CGRect?
+        let timesLeft: CGFloat
+        if card.rows.isEmpty {
+            let w = Ink.width(CardOpenState.noActivity, f11)
+            noActivity = CGRect(x: left, y: row4.minY, width: w, height: lh11)
+            timesLeft = left + w + Self.timesGap * k
+        } else {
+            let size = CGSize(width: Self.toggleWidth * k, height: Self.toggleHeight * k)
+            toggle = CGRect(x: left - Self.togglePadding * k, y: center(size.height, in: row4), width: size.width, height: size.height)
+            timesLeft = toggle!.maxX + Self.timesGap * k
+        }
+        let timesBand = CGRect(x: timesLeft, y: row4.minY, width: max(0, right - timesLeft), height: lh11)
+        // The label line under line 4.
         let shownLabels = line.shownLabels
         var labelLine = LabelLine(frames: [], more: nil, height: 0)
-        var headerHeight = top3 + line3 + 6 * k
+        var headerHeight = row4.maxY + 6 * k
         if !shownLabels.isEmpty {
-            let top = top3 + line3 + labelGap * k
+            let top = row4.maxY + labelGap * k
             labelLine = labels(shownLabels, more: card.labelsMore, left: left, top: top, room: room3, k: k)
             headerHeight = top + labelLine.height + 6 * k
         }
@@ -1139,7 +1174,8 @@ enum LineLayout {
         var y = headerHeight
         var rows: [CardGeometry.RowFrame] = []
         let f11b = Ink.font(11 * k, .semibold)
-        // Compact: no rows and no footers (DESIGN.md, "Compact").
+        // A closed card: no rows and no footers (DESIGN.md, "Card",
+        // "Opening and closing a card").
         for row in line.compact ? [] : Listing.visibleRows(card, expanded: line.expanded) {
             let p = RowPresentation(row, now: now, cardMuted: card.isMuted, expanded: line.expandedBodies.contains(row.id))
             let rowLeft: CGFloat = 14
@@ -1226,7 +1262,8 @@ enum LineLayout {
         return CardGeometry(
             size: CGSize(width: width, height: y), header: header, stateLabel: stateRect, prLabel: prLabel,
             marks: markRects, status: status, chain: chain, dismiss: dismiss, avatar: avatar, title: title, tag: tag,
-            baseHead: baseHead, timesBand: rightRow, line3Fits: fits, labels: labelLine.frames, labelsMore: labelLine.more,
+            baseHead: baseHead, dismissedIn: dismissedIn, timesBand: timesBand, toggle: toggle, noActivity: noActivity,
+            labels: labelLine.frames, labelsMore: labelLine.more,
             myReview: myReview, rows: rows, feet: feet, unreadDot: unreadDot
         )
     }
@@ -1323,30 +1360,72 @@ enum LineLayout {
         return RowLine(avatar: avatarRect, name: name, time: time)
     }
 
-    /// Whether line 3 of a card holds its left part and the times (else the
-    /// times go to a line of their own).
-    static func line3Fits(_ line: CardLine, width cellWidth: CGFloat, k: CGFloat, now: Int64) -> Bool {
-        let card = line.card
+    /// The card's line 3 and line 4 at text size 12 (DESIGN.md, "Card",
+    /// "Constants"): at least 8 between the branches' "…" and `Dismissed
+    /// in N days`, 4 between line 3 and line 4; the toggle 31 × 18 with 3 of
+    /// room at either side of its glyphs (12 for the lines, 3, 10 for the
+    /// chevron), its corners 5; at least 8 between it (or `No activity`)
+    /// and the times.
+    static let line3Gap: CGFloat = 8
+    static let line4Gap: CGFloat = 4
+    static let toggleWidth: CGFloat = 31
+    static let toggleHeight: CGFloat = 18
+    static let togglePadding: CGFloat = 3
+    static let toggleRadius: CGFloat = 5
+    static let toggleLines: CGFloat = 12
+    static let toggleChevron: CGFloat = 10
+    static let toggleGlyphGap: CGFloat = 3
+    static let timesGap: CGFloat = 8
+
+    /// The times of line 4 as they fit `band`: in full, right-aligned;
+    /// else the author's login cut with "…" (`by …`); else without `by …`;
+    /// else from the band's left, cut at the card's inner right edge.
+    struct TimesLine: Equatable {
+        /// Where the times are drawn (the band's end clips them).
+        var frame: CGRect
+        /// `opened 3 days ago by ` (or `opened 3 days ago ` without the
+        /// author, nothing without `created_at`).
+        var head: String
+        /// The login and the width it is shown in; nil when `by …` is left
+        /// out or there is no author.
+        var login: String?
+        var loginWidth: CGFloat
+        /// `· updated 2 hr ago` (with its leading space).
+        var tail: String
+        var clipped: Bool
+    }
+
+    static func times(_ card: Card, in band: CGRect, k: CGFloat, now: Int64) -> TimesLine {
         let f11 = Ink.font(11 * k)
-        let width = max(80, cellWidth - 24)
-        let room = width - 10 - 12
-        let tag = (line.showsTag ? card.placementTag : nil).map { ListButton.tagSize($0, k: k).width + 6 } ?? 0
-        let left = tag + Ink.width("\(card.base) \u{2190} \(card.head)", f11)
-        let dismissedText = DismissedText.dismissedIn(card.autoDismissAt, now: now)
-        let timesText = CardText.times(card, now: now)
-        // The times change every minute, for every card: measured exactly
-        // only when the answer is close (a new text measured costs about
-        // 0.1 ms, and a minute passing measured about a hundred of them in
-        // one frame of a scroll).
-        func measure(_ exact: Bool) -> CGFloat {
-            let width = { (text: String) in
-                exact ? Ink.width(text, f11) : (Ink.knownWidth(text, f11) ?? Ink.estimatedWidth(text, f11))
-            }
-            return left + 8 + (dismissedText.map { width($0) + 8 } ?? 0) + width(timesText)
+        let lh11 = Ink.lineHeight(f11)
+        let y = center(lh11, in: band)
+        let opened = card.createdAt.map { "opened " + RelativeTime.ago(now - $0) }
+        let updated = "updated " + RelativeTime.ago(now - card.updatedAt)
+        let author = card.author.isEmpty ? nil : card.author
+        func line(_ head: String, _ login: String?, _ loginWidth: CGFloat) -> TimesLine {
+            let tail = (head.isEmpty && login == nil ? "" : " \u{00B7} ") + updated
+            let width = Ink.width(head, f11) + loginWidth + Ink.width(tail, f11)
+            let fits = width <= band.width + 0.5
+            let x = fits ? band.maxX - width : band.minX
+            return TimesLine(frame: CGRect(x: x, y: y, width: fits ? width : band.width, height: lh11), head: head, login: login,
+                             loginWidth: loginWidth, tail: tail, clipped: !fits)
         }
-        let estimate = measure(false)
-        if abs(estimate - room) > 8 { return estimate <= room }
-        return measure(true) <= room
+        let openedHead = opened.map { $0 + " " } ?? ""
+        let tail = " \u{00B7} " + updated
+        guard let author else {
+            return line(opened ?? "", nil, 0)
+        }
+        let byHead = openedHead + "by "
+        let full = line(byHead, author, Ink.width(author, f11))
+        if !full.clipped { return full }
+        // The login cut, down to its "…".
+        let room = band.width - Ink.width(byHead, f11) - Ink.width(tail, f11)
+        let ellipsis = Ink.width("\u{2026}", f11).rounded(.up)
+        if room >= ellipsis {
+            return line(byHead, author, room)
+        }
+        // Without `by …`.
+        return line(opened ?? "", nil, 0)
     }
 
     // MARK: Dismissed card
@@ -1369,9 +1448,14 @@ enum LineLayout {
             stateRect = CGRect(x: x, y: center(16 * k, in: row1), width: w, height: 16 * k)
             x += w + 7
         }
-        let prLabel = CGRect(x: x, y: center(lh11, in: row1), width: max(0, min(Ink.width(Warnings.prLabel(card.pr), f11), right - op - 2 - x)), height: lh11)
-        // The chain icon right after owner/repo #number.
+        let mutedWidth: CGFloat? = card.isMuted ? Ink.width("Muted", Ink.font(10 * k, .semibold)) + 10 * k : nil
+        let mutedRoom = mutedWidth.map { $0 + 7 } ?? 0
+        let prLabel = CGRect(
+            x: x, y: center(lh11, in: row1), width: max(0, min(Ink.width(Warnings.prLabel(card.pr), f11), right - op - 2 - mutedRoom - x)), height: lh11
+        )
+        // The chain icon right after owner/repo #number, then `Muted`.
         let chain = CGRect(x: prLabel.maxX + 2, y: center(op, in: row1), width: op, height: op)
+        let muted = mutedWidth.map { CGRect(x: chain.maxX + 7, y: center(14 * k, in: row1), width: $0, height: 14 * k) }
         let row2 = CGRect(x: 0, y: row1.maxY + 3 * k, width: width, height: max(16 * k, lh12))
         let avatar = CGRect(x: left, y: center(16 * k, in: row2), width: 16 * k, height: 16 * k)
         let title = CGRect(x: avatar.maxX + 6, y: center(lh12, in: row2), width: max(0, right - 6 - avatar.maxX - 6), height: lh12)
@@ -1410,7 +1494,7 @@ enum LineLayout {
         }
         return DismissedGeometry(
             size: CGSize(width: width, height: row3.maxY + 6 * k), stateLabel: stateRect, prLabel: prLabel, chain: chain,
-            avatar: avatar, title: title, daysLeft: daysLeft, restore: restore, branches: branches, by: by
+            avatar: avatar, title: title, daysLeft: daysLeft, restore: restore, branches: branches, by: by, muted: muted
         )
     }
 
@@ -1684,7 +1768,7 @@ class LineView: PressView {
         if cardShape, let layer {
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 layer.backgroundColor = Palette.surface.nsColor.cgColor
-                layer.borderColor = Palette.border.nsColor.cgColor
+                layer.borderColor = Palette.cardBorder.nsColor.cgColor
             }
             layer.cornerRadius = 10
             layer.borderWidth = 1
@@ -1767,7 +1851,7 @@ class LineView: PressView {
         button.look = look
         button.k = env?.k ?? 1
         switch look {
-        case .icon, .status: button.lineDrawsIdle = true
+        case .icon, .status, .activity: button.lineDrawsIdle = true
         default: button.lineDrawsIdle = false
         }
         button.action = action
@@ -2161,7 +2245,6 @@ final class CardLineView: LineView {
     private struct Inputs: Equatable {
         var line: CardLine?
         var size: CGSize?
-        var line3Fits: Bool?
         var k: CGFloat
         var now: Int64
         var avatar: Bool
@@ -2200,7 +2283,6 @@ final class CardLineView: LineView {
             }
         }
         if old.size != new.size { parts.append("size") }
-        if old.line3Fits != new.line3Fits { parts.append("line 3") }
         if old.k != new.k { parts.append("k") }
         if old.now != new.now { parts.append("now \(old.now) -> \(new.now)") }
         if old.avatar != new.avatar { parts.append("avatar") }
@@ -2215,7 +2297,7 @@ final class CardLineView: LineView {
     private func currentInputs() -> Inputs {
         let url = line?.card.authorAvatarUrl
         return Inputs(
-            line: line, size: geometry?.size, line3Fits: geometry?.line3Fits, k: env?.k ?? 1, now: env?.now ?? 0,
+            line: line, size: geometry?.size, k: env?.k ?? 1, now: env?.now ?? 0,
             avatar: env?.context.avatars.image(for: url) != nil,
             rowAvatars: shownRows().map { rowImage($0) != nil }
         )
@@ -2299,6 +2381,14 @@ final class CardLineView: LineView {
         if let tag = geometry.tag, let text = card.placementTag {
             control("tag", .tag(text), frame: tag, help: "Open in its tab", label: text) { [weak list] in
                 list?.perform(.showInTab(card: id))
+            }
+        }
+        // The open and close toggle (DESIGN.md, "Card", "Opening and
+        // closing a card").
+        if let toggle = geometry.toggle {
+            let name = line.compact ? CardOpenState.showActivity : CardOpenState.hideActivity
+            control("activity", .activity(open: !line.compact), frame: toggle, help: name, label: name) { [weak list] in
+                list?.perform(.toggleOpen(card: id))
             }
         }
         // The controls of the rows go by the row's place in the card, so a
@@ -2580,14 +2670,31 @@ final class CardLineView: LineView {
         let baseHead = "\(card.base) \u{2190} \(card.head)"
         if let matches { Ink.drawMarks(baseHead, f11, matches.baseHead, in: geometry.baseHead) }
         Ink.draw(baseHead, f11, muted ? Palette.secondary.nsColor : Palette.secondary.nsColor, in: geometry.baseHead)
-        let parts = geometry.timeParts(card, k: k, now: now)
-        if let rect = parts.dismissedIn, let text = DismissedText.dismissedIn(card.autoDismissAt, now: now) {
-            Ink.draw(text, f11, Palette.secondary.nsColor, in: rect)
+        if let rect = geometry.dismissedIn, let text = DismissedText.dismissedIn(card.autoDismissAt, now: now) {
+            Ink.draw(text, f11, Palette.secondary.nsColor, in: rect.insetBy(dx: -1, dy: 0))
         }
-        let times = CardText.times(card, now: now)
-        let timesRect = parts.times.insetBy(dx: -1, dy: 0)
-        if let matches { Ink.drawMatches(times, f11, matches.author, in: timesRect) }
-        Ink.draw(times, f11, muted ? Palette.secondary.nsColor : Palette.secondary.nsColor, in: timesRect)
+
+        // Line 4: `No activity`, or the toggle (a control, drawn here
+        // while idle); the times, the login cut or `by …` left out when
+        // short of room, clipped at the card's inner right edge last.
+        if let rect = geometry.noActivity {
+            Ink.drawLine(CardOpenState.noActivity, f11, Palette.tertiary.nsColor, in: rect.insetBy(dx: -1, dy: 0))
+        }
+        let times = LineLayout.times(card, in: geometry.timesBand, k: k, now: now)
+        NSGraphicsContext.saveGraphicsState()
+        CGRect(x: geometry.timesBand.minX, y: times.frame.minY - 2, width: geometry.timesBand.width + 1, height: times.frame.height + 4).clip()
+        var x = times.frame.minX
+        let headWidth = Ink.width(times.head, f11)
+        Ink.draw(times.head, f11, Palette.secondary.nsColor, in: CGRect(x: x, y: times.frame.minY, width: headWidth + 1, height: times.frame.height))
+        x += headWidth
+        if let login = times.login {
+            let rect = CGRect(x: x, y: times.frame.minY, width: times.loginWidth, height: times.frame.height)
+            if matches?.author.isEmpty == false { Ink.drawLineMatches(login, f11, Highlight.ranges(line?.search ?? [], in: login), in: rect.insetBy(dx: -0.5, dy: 0)) }
+            Ink.drawLine(login, f11, Palette.secondary.nsColor, in: rect.insetBy(dx: -0.5, dy: 0))
+            x += times.loginWidth
+        }
+        Ink.draw(times.tail, f11, Palette.secondary.nsColor, in: CGRect(x: x, y: times.frame.minY, width: Ink.width(times.tail, f11) + 1, height: times.frame.height))
+        NSGraphicsContext.restoreGraphicsState()
 
         // The label line.
         if !geometry.labels.isEmpty {
@@ -2717,7 +2824,8 @@ final class DismissedLineView: LineView {
         let k = env.k
         Palette.surface.nsColor.setFill()
         bounds.fill()
-        if snapshot.selected != nil {
+        // Selected alone, or one of several selected cards.
+        if snapshot.selected != nil || snapshot.marked {
             selectionFill.setFill()
             bounds.fill()
         }
@@ -2732,21 +2840,28 @@ final class DismissedLineView: LineView {
             Ink.drawMarks(label, f11, marks, in: geometry.prLabel)
         }
         Ink.draw(Warnings.prLabel(card.pr), f11, Palette.secondary.nsColor, in: geometry.prLabel)
+        // A muted card the list's Filter shows: gray, with `Muted`, as in
+        // the tabs (DESIGN.md, "Dismissed list", "Card").
+        let muted = card.isMuted
+        if let rect = geometry.muted {
+            Shapes.rounded(rect.insetBy(dx: 0.5, dy: 0.5), radius: 4, stroke: Palette.tertiary.nsColor)
+            Ink.drawLine("Muted", Ink.font(10 * k, .semibold), Palette.secondary.nsColor, in: rect.insetBy(dx: 5 * k, dy: 0))
+        }
         if let image = DecodedAvatars.image(card.authorAvatarUrl, data: env.context.avatars.image(for: card.authorAvatarUrl)) {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(ovalIn: geometry.avatar).addClip()
-            image.draw(in: geometry.avatar, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            image.draw(in: geometry.avatar, from: .zero, operation: .sourceOver, fraction: muted ? 0.6 : 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
         } else {
             Palette.quaternary.nsColor.setFill()
             NSBezierPath(ovalIn: geometry.avatar).fill()
         }
+        let titleFont = Ink.font(12 * k, muted ? .regular : .semibold)
         if !search.isEmpty {
-            let font = Ink.font(12 * k, .semibold)
-            let marks = Highlight.TextMarks(Highlight.ranges(search, in: card.title)) { Ink.shownEnd(card.title, font, width: geometry.title.width) }
-            Ink.drawMarks(card.title, font, marks, in: geometry.title)
+            let marks = Highlight.TextMarks(Highlight.ranges(search, in: card.title)) { Ink.shownEnd(card.title, titleFont, width: geometry.title.width) }
+            Ink.drawMarks(card.title, titleFont, marks, in: geometry.title)
         }
-        Ink.draw(card.title, Ink.font(12 * k, .semibold), Palette.text.nsColor, in: geometry.title)
+        Ink.draw(card.title, titleFont, muted ? Palette.secondary.nsColor : Palette.text.nsColor, in: geometry.title)
         // Line 3 at the left: the branches and the author, in the faint text
         // of a tab card's line 3.
         let branches = "\(card.base) \u{2190} \(card.head)"

@@ -1,12 +1,12 @@
-// The height of a popover or window (DESIGN.md, "Screens", "Filter"): the
-// one the user set, raised to the least height the content needs. The
-// Filter's options keep their full height and the list keeps its minimum,
-// so the least height is what is above the list with the options open, the
-// list's minimum and what is below it, never under 300 points: one value
-// per text size, whether the options are open or not, so opening or
-// closing them never changes the height. A larger text size raises it; a
-// smaller one lets the surface go back to the height the user set, which
-// is the one kept.
+// The height of a popover or window (DESIGN.md, "Screens", "Open in
+// window", "Minimum height"): the one the user set, raised to the least
+// height the content needs. The list keeps its minimum, so the least height
+// is what is above the list (the header, the tab row, the search row, the
+// Filter row and the room under it), the list's minimum and what is below
+// it, never under 300 points. The Filter row never wraps, so the value
+// depends on the text size only. A larger text size raises it; a smaller
+// one lets the surface go back to the height the user set, which is the
+// one kept. The window's least width (`SurfaceWidth`) fits the Filter row.
 
 import CoreGraphics
 import Foundation
@@ -61,5 +61,23 @@ public struct SurfaceHeight: Equatable {
     /// The user set this height (a drag, a resize): kept as set.
     public mutating func setByUser(_ value: CGFloat) {
         user = max(Self.floor, value)
+    }
+}
+
+/// The least width of a window (DESIGN.md, "Open in window", "Minimum
+/// width"): the widest Filter row (All with ↺ shown: 300 points times the
+/// text scale for its controls and spaces, 4 for its two separators and the
+/// Muted segment's side borders) and the row's 12-point insets, never under
+/// 300 points: 300 at text size 9, 328 at 12, 478 at 18.
+public enum SurfaceWidth {
+    public static let floor: CGFloat = 300
+    /// The widest Filter row's content: `300k + 4`.
+    public static func filterRow(k: CGFloat) -> CGFloat { 300 * k + 4 }
+    /// The row's insets at the left and the right, not scaled.
+    public static let rowInset: CGFloat = 12
+
+    public static func minimum(k: CGFloat) -> CGFloat {
+        // A hair off before rounding up: 300 × 13/12 must not round to 326.
+        max(floor, (filterRow(k: k) + 2 * rowInset - 1e-6).rounded(.up))
     }
 }

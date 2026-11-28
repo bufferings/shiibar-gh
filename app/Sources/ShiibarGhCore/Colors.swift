@@ -90,8 +90,14 @@ extension Palette {
     }
     /// The ground of Settings and of the sheets.
     public static let settingsBackground = Tone(.windowBackgroundColor)
-    /// Every border and dividing line.
+    /// Every border and dividing line but a card's outer border.
     public static let border = Tone(.separatorColor)
+    /// A card's outer border (DESIGN.md, "Colors"): twice the separator,
+    /// black at 0.20 on light, white at 0.24 on dark; no NSColor has it.
+    public static let cardBorder = Tone(NSColor(name: nil) { appearance in
+        appearance.isDark ? NSColor.white.withAlphaComponent(cardBorderAlpha.dark) : NSColor.black.withAlphaComponent(cardBorderAlpha.light)
+    })
+    public static let cardBorderAlpha: (light: CGFloat, dark: CGFloat) = (0.20, 0.24)
 
     // MARK: Text and icons
 
@@ -111,27 +117,30 @@ extension Palette {
     })
     /// The band's opacity of system gray on light and on dark.
     public static let bandAlpha: (light: CGFloat, dark: CGFloat) = (0.12, 0.08)
-    /// The ground of a Filter option button or switch segment that is off,
-    /// over the options' box: black on light, white on dark, at these
-    /// opacities. One that is on has the ground of a selection.
-    public static let optionOff = Tone(NSColor(name: nil) { appearance in
-        appearance.isDark ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.04)
-    })
-    /// A hovered icon button and a key chip of the key hints.
+    /// A hovered icon button, a key chip of the key hints, and the ground
+    /// of a button that is on or selected (DESIGN.md, "Colors": the
+    /// selected display mode, the open Dismissed button, the pin on, the
+    /// Filter row's toggles on and the chosen part of the Muted segment),
+    /// whose glyph is then the label color.
     public static let fill = Tone(NSColor(name: nil) { _ in NSColor.systemGray.withAlphaComponent(0.16) })
+    /// The hover over a Filter row control (Main.html `.fx .fi.hov`): a
+    /// light shade over its look, black at 0.05 on light, white at 0.06 on
+    /// dark.
+    public static let hoverShade = Tone(NSColor(name: nil) { appearance in
+        appearance.isDark ? NSColor.white.withAlphaComponent(0.06) : NSColor.black.withAlphaComponent(0.05)
+    })
 
     // MARK: Accent color
 
-    /// The unread marks, the tab counts, the open Dismissed button, the
-    /// selected display mode, text buttons (`more`), a drop target, the
-    /// primary button.
+    /// The unread marks, the tab counts, text buttons (`more`), a drop
+    /// target, the primary button.
     public static let accent = Tone(NSColor(name: nil) { _ in .controlAccentColor }, swiftUI: .accentColor)
-    /// The border of the selected display mode.
+    /// An accent line at half strength.
     public static let accentLine = Tone(
         NSColor(name: nil) { _ in NSColor.controlAccentColor.withAlphaComponent(0.5) }, swiftUI: Color.accentColor.opacity(0.5)
     )
-    /// A selection while the list has the keys, and the ground of an "on"
-    /// button: a pale accent tint (shiibar-cc's selected card).
+    /// A selection while the list has the keys: a pale accent tint
+    /// (shiibar-cc's selected card).
     public static let selection = Tone(
         NSColor(name: nil) { _ in NSColor.controlAccentColor.withAlphaComponent(0.16) }, swiftUI: Color.accentColor.opacity(0.16)
     )
@@ -141,6 +150,10 @@ extension Palette {
     /// band (systemGray at 0.12 over the list's ground), so a selected card
     /// or band heading stays apart from the bands and the ground.
     public static let inactiveSelection = Tone(.unemphasizedSelectedContentBackgroundColor)
+
+    /// A destructive default button (`Remove` of the Remove confirmation;
+    /// DESIGN.md, "Dismissed list", "Remove from Dismissed"): systemRedColor.
+    public static let destructive = Tone(.systemRed)
 
     // MARK: Bands
 

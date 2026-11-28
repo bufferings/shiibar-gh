@@ -27,8 +27,9 @@ struct CardLine: Equatable {
     var canDrag: Bool
     /// The card's rows whose body is expanded with `more`.
     var expandedBodies: Set<String> = []
-    /// Compact (DESIGN.md, "Compact"): the heading only, with the card's
-    /// unread mark at the left of line 1.
+    /// The card is closed (DESIGN.md, "Card", "Opening and closing a
+    /// card"): the heading only, with the card's unread mark at the left of
+    /// line 1.
     var compact = false
     var unread: UnreadMark = .none
     /// The words of the search (`Search.words`): what matched gets a yellow
@@ -269,7 +270,7 @@ struct CardDragPreview: View {
             if let bar = stateBar(card.stateLabel) { Rectangle().fill(bar).frame(width: 4) }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.border.color, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.cardBorder.color, lineWidth: 1))
     }
 }
 

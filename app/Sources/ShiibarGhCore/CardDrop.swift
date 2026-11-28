@@ -184,6 +184,8 @@ public enum LocalChange: Equatable {
     case place(PlaceMove)
     case dismiss(card: String, at: Int64, expiresAt: Int64)
     case restore(card: String)
+    /// Remove from Dismissed: the card goes from the Dismissed list.
+    case removeFromDismissed(card: String)
     case mute(MuteKind, String)
     case unmute(MuteKind, String)
     case read(Set<String>)
@@ -193,6 +195,7 @@ public enum LocalChange: Equatable {
         case .place(let move): return move.verb
         case .dismiss: return .dismiss
         case .restore: return .restore
+        case .removeFromDismissed: return .remove
         case .mute: return .mute
         case .unmute: return .unmute
         case .read: return .markAsRead
@@ -221,6 +224,8 @@ public enum LocalChange: Equatable {
                 card.dismissExpiresAt = nil
                 return card
             }
+        case .removeFromDismissed(let id):
+            return cards.filter { $0.id != id }
         case .read(let ids):
             return cards.map { card in
                 guard card.rows.contains(where: { ids.contains($0.id) && $0.unread }) else { return card }

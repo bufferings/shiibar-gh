@@ -1,9 +1,11 @@
-// The controls of the Filter's options, `Reset` and `Grouping…` never take the
-// keyboard focus (DESIGN.md, "Filter", "All": they are for the mouse, so the
-// keys keep working on the list and the search field). A window that is never shown: a control
-// asked to become the first responder refuses, and Tab (the key view loop,
-// which Full Keyboard Access walks) never reaches one. A text field in the
-// same window does take the focus, so the window does pass it on.
+// The Filter row (DESIGN.md, "Filter", "Constants"; Main.html `.frow.fx`):
+// its controls, laid out at every text size, their looks and names, and
+// that they never take the keyboard focus (they are for the mouse, so the
+// keys keep working on the list and the search field). A window that is
+// never shown: a control asked to become the first responder refuses, and
+// Tab (the key view loop, which Full Keyboard Access walks) never reaches
+// one. A text field in the same window does take the focus, so the window
+// does pass it on.
 
 import AppKit
 @testable import ShiibarGhApp
@@ -13,21 +15,26 @@ import XCTest
 
 @MainActor
 final class FilterControlsTests: XCTestCase {
+    static let all: [FilterControl] = [
+        .status(.open), .status(.draft), .status(.merged), .status(.closed), .muted(.hide), .muted(.show), .muted(.only), .unreadOnly,
+        .reset, .group,
+    ]
+
     func controls() -> [NSView] {
         let checkbox = NoFocusCheckbox(checkboxWithTitle: "Skip", target: nil, action: nil)
         checkbox.refusesFirstResponder = true
-        let grouping = DrawnButton(title: GroupingButton.title)
-        let options = FilterOptionsView(frame: .zero)
-        return [checkbox, grouping, options]
+        let row = FilterRowView(frame: .zero)
+        row.state = FilterRowState(controls: Self.all, filter: ListFilter(), marks: [], groupBy: .none)
+        return [checkbox, row]
     }
 
-    func testTheOptionsNeverBecomeTheFirstResponder() {
+    func testTheRowNeverBecomesTheFirstResponder() {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
         let field = NSTextField(frame: NSRect(x: 10, y: 150, width: 200, height: 22))
         window.contentView?.addSubview(field)
         let controls = controls()
         for (i, control) in controls.enumerated() {
-            control.frame = NSRect(x: 10, y: 10 + CGFloat(i) * 40, width: 160, height: 24)
+            control.frame = NSRect(x: 10, y: 10 + CGFloat(i) * 40, width: 360, height: 26)
             window.contentView?.addSubview(control)
             XCTAssertFalse(control.acceptsFirstResponder, "\(type(of: control))")
             XCTAssertFalse(control.canBecomeKeyView, "\(type(of: control))")
@@ -49,29 +56,125 @@ final class FilterControlsTests: XCTestCase {
         }
     }
 
-    /// The Grouping sheet's pop-ups take the focus as in 0.5 (DESIGN.md,
-    /// "Filter"): the standard pop-up button, nothing refused.
-    func testTheGroupingSheetPopUpsTakeTheFocus() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 120), styleMask: [.titled], backing: .buffered, defer: true)
-        let sheet = TipPopUpButton(frame: NSRect(x: 10, y: 10, width: 150, height: 24), pullsDown: true)
-        sheet.addItem(withTitle: "Repository")
-        window.contentView?.addSubview(sheet)
-        XCTAssertFalse(sheet.refusesFirstResponder)
-        window.makeFirstResponder(sheet)
-        XCTAssertTrue(window.firstResponder === sheet, "the sheet's pop-up takes the focus")
+    /// DESIGN.md, "Constants", "Filter row": 26k high; toggles 24k × 22k,
+    /// 6k apart; separators 1 × 14k with 6k at either side; the Muted
+    /// segment 78k + 2 wide; ↺ 6k after Unread only; Group at the right
+    /// end; the content 300k + 4 wide with ↺ (274 at 12 without it), from
+    /// the 12-point inset. At 9, 12 and 18.
+    func testTheRowsGeometry() {
+        for size in [9, 12, 18] {
+            let k = CGFloat(TextSize.ratio(size))
+            let width = SurfaceWidth.minimum(k: k)
+            let row = FilterRowGeometry(controls: Self.all, width: width, k: k)
+            XCTAssertEqual(row.height, 26 * k, accuracy: 0.001, "\(size)")
+            let open = row.part(.status(.open))!.frame
+            XCTAssertEqual(open.minX, 12, "\(size): the inset")
+            XCTAssertEqual(open.size.width, 24 * k, accuracy: 0.001)
+            XCTAssertEqual(open.size.height, 22 * k, accuracy: 0.001)
+            XCTAssertEqual(open.midY, row.height / 2, accuracy: 0.001, "centered")
+            XCTAssertEqual(row.part(.status(.draft))!.frame.minX - open.maxX, 6 * k, accuracy: 0.001)
+            XCTAssertEqual(row.separators.count, 2)
+            XCTAssertEqual(row.separators[0].width, 1)
+            XCTAssertEqual(row.separators[0].height, 14 * k, accuracy: 0.001)
+            XCTAssertEqual(row.separators[0].minX - row.part(.status(.closed))!.frame.maxX, 6 * k, accuracy: 0.001)
+            XCTAssertEqual(row.segment.width, 78 * k + 2, accuracy: 0.001)
+            XCTAssertEqual(row.segment.minX - row.separators[0].maxX, 6 * k, accuracy: 0.001)
+            XCTAssertEqual(row.part(.muted(.hide))!.frame.width, 26 * k, accuracy: 0.001)
+            XCTAssertEqual(row.part(.unreadOnly)!.frame.minX - row.separators[1].maxX, 6 * k, accuracy: 0.001)
+            XCTAssertEqual(row.part(.reset)!.frame.minX - row.part(.unreadOnly)!.frame.maxX, 6 * k, accuracy: 0.001)
+            let group = row.part(.group)!.frame
+            XCTAssertGreaterThanOrEqual(group.minX - row.part(.reset)!.frame.maxX, 6 * k - 0.001, "\(size): at least 6k before Group")
+            XCTAssertEqual(group.maxX, width - 12, accuracy: 0.001, "\(size): Group at the right end, in the narrowest window")
+            // Laid out in its own width (6k before Group), the content is
+            // 300k + 4.
+            let tight = FilterRowGeometry(controls: Self.all, width: 300 * k + 4 + 24, k: k)
+            XCTAssertEqual(tight.contentWidth, 300 * k + 4, accuracy: 0.001, "\(size)")
+        }
+        let defaults = FilterRowGeometry(controls: Self.all.filter { $0 != .reset }, width: 460, k: 1)
+        XCTAssertEqual(defaults.part(.unreadOnly)!.frame.maxX - 12 + 6 + 24, 274, accuracy: 0.001, "the defaults' content, Group 6 after")
+        XCTAssertEqual(defaults.part(.group)!.frame.maxX, 460 - 12, "Group at the right end")
     }
 
-    /// Sort in the Grouping sheet: the two orders, the current one checked;
-    /// choosing one sets it.
-    func testTheGroupingSheetSortMenu() {
-        var chosen: [ShiibarGhCore.SortOrder] = []
-        let items = GroupingSheet.sortItems(ListOptions(sort: .recentActivity)) { chosen.append($0) }.compactMap { $0 }
-        XCTAssertEqual(items.map(\.title), ["Recent activity", "Recently added"])
-        XCTAssertEqual(items.map(\.checked), [true, false])
-        items[1].action()
-        XCTAssertEqual(chosen, [.recentlyAdded])
-        let added = GroupingSheet.sortItems(ListOptions(sort: .recentlyAdded)) { _ in }.compactMap { $0 }
-        XCTAssertEqual(added.map(\.checked), [false, true])
+    /// The window's least width (DESIGN.md, "Open in window", "Minimum
+    /// width"): max(300, ⌈300k + 4 + 24⌉).
+    func testTheLeastWidth() {
+        XCTAssertEqual(SurfaceWidth.minimum(k: CGFloat(TextSize.ratio(9))), 300)
+        XCTAssertEqual(SurfaceWidth.minimum(k: CGFloat(TextSize.ratio(12))), 328)
+        XCTAssertEqual(SurfaceWidth.minimum(k: CGFloat(TextSize.ratio(18))), 478)
+        XCTAssertEqual(SurfaceWidth.minimum(k: CGFloat(TextSize.ratio(13))), 353, "325 + 4 + 24, not rounded past it")
+        for size in 9...18 {
+            let k = CGFloat(TextSize.ratio(size))
+            XCTAssertLessThan(SurfaceWidth.minimum(k: k), CGFloat(TextSize.width(size)), "\(size): the popover is wider")
+        }
+    }
+
+    /// The unread mark: 6k across, 1k from the top and 2k from the right of
+    /// a toggle, 2k and 3k of a part of the segment.
+    func testTheMarksPlaces() {
+        let k: CGFloat = 1.5
+        let row = FilterRowGeometry(controls: Self.all, width: 600, k: k)
+        let toggle = row.part(.status(.merged))!.frame
+        let mark = row.markFrame(.status(.merged))!
+        XCTAssertEqual(mark.width, 6 * k, accuracy: 0.001)
+        XCTAssertEqual(mark.minY - toggle.minY, 1 * k, accuracy: 0.001)
+        XCTAssertEqual(toggle.maxX - mark.maxX, 2 * k, accuracy: 0.001)
+        let part = row.part(.muted(.hide))!.frame.insetBy(dx: 0, dy: -1)
+        let segmentMark = row.markFrame(.muted(.hide))!
+        XCTAssertEqual(segmentMark.minY - part.minY, 2 * k, accuracy: 0.001)
+        XCTAssertEqual(part.maxX - segmentMark.maxX, 3 * k, accuracy: 0.001)
+    }
+
+    /// A press reaches the control under the pointer; the Dismissed list's
+    /// row has no Unread only and no Group.
+    func testPressesAndTheDismissedRow() {
+        let row = FilterRowGeometry(controls: Self.all, width: 460, k: 1)
+        for control in Self.all {
+            let frame = row.part(control)!.frame
+            XCTAssertEqual(row.control(at: CGPoint(x: frame.midX, y: frame.midY)), control)
+        }
+        XCTAssertNil(row.control(at: CGPoint(x: 2, y: 13)), "the inset")
+        let dismissed = FilterRowGeometry(controls: Array(Self.all.prefix(7)), width: 460, k: 1)
+        XCTAssertNil(dismissed.part(.unreadOnly))
+        XCTAssertNil(dismissed.part(.group))
+        XCTAssertEqual(dismissed.separators.count, 1, "the separator before the segment only")
+    }
+
+    /// Each control is an element named as its tooltip with its state and
+    /// the mark; the roles; pressing one through an assistive app acts.
+    func testTheAccessibilityElements() {
+        let view = FilterRowView(frame: NSRect(x: 0, y: 0, width: 460, height: 26))
+        var pressed: [FilterControl] = []
+        view.press = { pressed.append($0) }
+        view.state = FilterRowState(
+            controls: Self.all, filter: ListFilter(muted: .hide, statuses: [.open, .draft, .merged]), marks: [.status(.closed), .muted(.hide)],
+            groupBy: .repository
+        )
+        let parts = view.accessibilityParts
+        XCTAssertEqual(parts.map(\.control), Self.all)
+        XCTAssertEqual(parts[3].accessibilityLabel(), "Show closed pull requests, off, unread pull requests hidden")
+        XCTAssertEqual(parts[0].accessibilityLabel(), "Show open pull requests, on")
+        XCTAssertEqual(parts[4].accessibilityLabel(), "Hide muted pull requests, selected, unread pull requests hidden")
+        XCTAssertEqual(parts[5].accessibilityLabel(), "Show muted pull requests")
+        XCTAssertEqual(parts[7].accessibilityLabel(), "Unread only, off")
+        XCTAssertEqual(parts[8].accessibilityLabel(), "Reset filters")
+        XCTAssertEqual(parts[9].accessibilityLabel(), "Group by: Repository")
+        XCTAssertEqual(parts[0].accessibilityRole(), .checkBox)
+        XCTAssertEqual(parts[4].accessibilityRole(), .radioButton)
+        XCTAssertEqual(parts[9].accessibilityRole(), .button)
+        XCTAssertEqual(view.toolTip(.status(.closed)), "Show closed pull requests\nUnread pull requests are hidden by the filter")
+        XCTAssertEqual(view.toolTip(.status(.open)), "Show open pull requests")
+        XCTAssertTrue(parts[9].accessibilityPerformPress())
+        XCTAssertEqual(pressed, [.group])
+    }
+
+    /// The glyphs of the board (Main.html `.frow.fx`), one per control.
+    func testTheGlyphs() {
+        XCTAssertEqual(FilterRowView.icon(.status(.open)), BoardIcons.filterOpen)
+        XCTAssertEqual(FilterRowView.icon(.muted(.only)), BoardIcons.mutedOnly)
+        XCTAssertEqual(FilterRowView.icon(.group), BoardIcons.grouping)
+        XCTAssertEqual(Set(Self.all.map { "\(FilterRowView.icon($0))" }).count, Self.all.count, "each its own")
+        XCTAssertFalse(BoardIcons.mutedOnly.fills.isEmpty, "Only: the bell filled")
+        XCTAssertTrue(BoardIcons.mutedShow.fills.isEmpty)
     }
 
     /// The search row (DESIGN.md, "Screens"): the search field alone, the
@@ -89,129 +192,15 @@ final class FilterControlsTests: XCTestCase {
         XCTAssertEqual(narrow?.maxX ?? 0, 300 - 12 - 8, accuracy: 4)
     }
 
-    /// DESIGN.md, "Constants": `Grouping…` is as tall as the Filter button
-    /// (26 points) with 12-point text after its 13-point icon (6 points
-    /// between, 4 at either end), and Restore 22 points with 12-point text
-    /// and 10 points of room on either side, at text size 12; both in
-    /// proportion to the text size.
-    func testGroupingAndRestoreFollowTheTextSize() {
-        var widths: [CGFloat] = []
+    /// Restore: 22 points with 12-point text and 10 points of room on
+    /// either side, at text size 12, in proportion to the text size.
+    func testRestoreFollowsTheTextSize() {
         for size in [9, 12, 18] {
             let k = CGFloat(TextSize.ratio(size))
-            let grouping = DrawnButton.size(GroupingButton.title, k: k)
-            XCTAssertEqual(grouping.height, (26 * k).rounded(), "\(size)")
-            let text = (GroupingButton.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12 * k)]).width
-            XCTAssertEqual(grouping.width, (text + (8 + 13 + 6) * k).rounded(.up), "\(size)")
-            let button = DrawnButton(title: GroupingButton.title)
-            button.k = k
-            XCTAssertEqual(button.intrinsicContentSize, grouping)
-            XCTAssertEqual(button.accessibilityRole(), .button)
-            XCTAssertEqual(button.accessibilityLabel(), GroupingButton.title)
             let restore = ListButton.restoreSize(k: k)
             XCTAssertEqual(restore.height, (22 * k).rounded(), "\(size)")
             let restoreText = Ink.width("Restore", Ink.font(12 * k))
             XCTAssertEqual(restore.width, (restoreText + 20 * k).rounded(.up), "\(size)")
-            widths.append(grouping.width)
-        }
-        XCTAssertEqual(widths, widths.sorted(), "wider with a larger text")
-        // As tall as the Filter button beside it, as laid out.
-        for size in [9, 12, 18] {
-            let k = CGFloat(TextSize.ratio(size))
-            let filter = NSHostingView(rootView: FilterButton(open: false, dot: false, toggle: {}).environment(\.textScale, k)).fittingSize
-            XCTAssertEqual(DrawnButton.size(GroupingButton.title, k: k).height, filter.height, accuracy: 0.5, "\(size)")
-        }
-        // Pressing it runs its action, by the mouse or by an assistive app.
-        var pressed = 0
-        let button = DrawnButton(title: GroupingButton.title)
-        button.press = { pressed += 1 }
-        XCTAssertTrue(button.accessibilityPerformPress())
-        XCTAssertEqual(pressed, 1)
-    }
-
-    /// The Filter row (DESIGN.md, "Filter"): `Filter` and the summary at
-    /// the left, in All `Grouping…` at the right end, no `Reset`. When
-    /// narrow, only the summary gives way: `Grouping…` keeps its size and
-    /// stays inside; the tooltip only while the summary is cut.
-    func testTheFilterRow() {
-        let long = "Open · Draft · Merged · Muted only · Unread only"
-        func row(_ summary: String?, grouping: Bool) -> FilterRowState {
-            FilterRowState(shows: true, open: false, dot: true, summary: summary, showsGrouping: grouping)
-        }
-        for k: CGFloat in [1, 1.5] {
-            let width = 460 * k
-            let all = FilterRowProbe.buttons(row("Muted shown", grouping: true), k: k, width: width)
-            guard let grouping = all.grouping else { return XCTFail("k \(k): \(all)") }
-            XCTAssertNil(all.reset, "Reset is not in the row")
-            XCTAssertEqual(grouping.maxX, width - 12, accuracy: 1, "Grouping… at the right end")
-            XCTAssertLessThanOrEqual(grouping.maxX, width)
-            let review = FilterRowProbe.buttons(row("Muted shown", grouping: false), k: k, width: width)
-            XCTAssertNil(review.grouping)
-            XCTAssertNil(review.reset)
-            let defaults = FilterRowProbe.buttons(row(nil, grouping: true), k: k, width: width)
-            XCTAssertEqual(defaults.grouping?.maxX ?? 0, grouping.maxX, accuracy: 0.5)
-        }
-        // The narrowest window (300 points), the long summary: Grouping…
-        // whole and inside.
-        let wide = FilterRowProbe.buttons(row(long, grouping: true), k: 1, width: 460)
-        let narrow = FilterRowProbe.buttons(row(long, grouping: true), k: 1, width: 300)
-        guard let grouping = narrow.grouping else { return XCTFail("\(narrow)") }
-        XCTAssertEqual(grouping.width, wide.grouping?.width ?? 0, accuracy: 0.5, "Grouping… is not cut")
-        XCTAssertLessThanOrEqual(grouping.maxX, 300)
-        XCTAssertEqual(grouping.maxX, 300 - 12, accuracy: 1)
-
-        let full = (long as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width.rounded(.up)
-        XCTAssertFalse(FilterSummary.isCut(long, shownWidth: full, k: 1), "all of it shows")
-        XCTAssertTrue(FilterSummary.isCut(long, shownWidth: full - 40, k: 1), "cut with …")
-        XCTAssertFalse(FilterSummary.isCut(long, shownWidth: 0, k: 1), "not laid out yet")
-        XCTAssertTrue(FilterSummary.isCut(long, shownWidth: full, k: 1.5), "a larger text size needs more room")
-        XCTAssertEqual(FilterText.reset, "Reset")
-        XCTAssertEqual(FilterButton.dotTip, "Unread pull requests are hidden by the filter")
-    }
-
-    /// The `Filter` tab's icon is the board's drawn one, as large as
-    /// `Grouping…`'s, and the tab is as tall as the row (26 points at text
-    /// size 12), open or closed, with the same width, so the summary does
-    /// not move.
-    func testTheFilterTab() {
-        XCTAssertEqual(FilterButton.icon, BoardIcons.filter)
-        XCTAssertEqual(FilterButton.iconSize, DrawnButton.iconSize)
-        XCTAssertEqual(BoardIcons.filter.lineWidth, BoardIcons.grouping.lineWidth)
-        for k: CGFloat in [0.75, 1, 1.5] {
-            let open = NSHostingView(rootView: FilterButton(open: true, dot: false, toggle: {}).environment(\.textScale, k)).fittingSize
-            let closed = NSHostingView(rootView: FilterButton(open: false, dot: false, toggle: {}).environment(\.textScale, k)).fittingSize
-            XCTAssertEqual(open.height, 26 * k, accuracy: 0.5, "k \(k)")
-            XCTAssertEqual(open, closed, "k \(k): the same place open or closed")
-        }
-        // Open, the row gives up its room under it: the tab reaches the box.
-        let openRow = NSHostingView(rootView: FilterRow(value: FilterRowState(shows: true, open: true, dot: false, summary: nil, showsGrouping: false),
-                                                        toggle: {}, openGrouping: {}).environment(\.textScale, 1)).fittingSize
-        let closedRow = NSHostingView(rootView: FilterRow(value: FilterRowState(shows: true, open: false, dot: false, summary: nil, showsGrouping: false),
-                                                          toggle: {}, openGrouping: {}).environment(\.textScale, 1)).fittingSize
-        XCTAssertEqual(openRow.height, 26, accuracy: 0.5)
-        XCTAssertEqual(closedRow.height, 32, accuracy: 0.5)
-    }
-
-    /// `Grouping…` has no border and no ground: only its icon and its text
-    /// in the secondary color are drawn.
-    func testGroupingHasNoBorderAndNoGround() throws {
-        for dark in [false, true] {
-            let button = DrawnButton(title: GroupingButton.title)
-            button.frame = NSRect(origin: .zero, size: button.intrinsicContentSize)
-            button.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            let rep = try XCTUnwrap(button.bitmapImageRepForCachingDisplay(in: button.bounds))
-            button.cacheDisplay(in: button.bounds, to: rep)
-            let scale = CGFloat(rep.pixelsWide) / button.bounds.width
-            // The corners and the edges' middles are empty (no border, no
-            // ground); the icon and the text are drawn.
-            for (x, y) in [(0, 0), (rep.pixelsWide - 1, 0), (0, rep.pixelsHigh - 1), (rep.pixelsWide / 2, 0), (rep.pixelsWide / 2, rep.pixelsHigh - 1)] {
-                XCTAssertEqual(rep.colorAt(x: x, y: y)?.alphaComponent ?? 0, 0, accuracy: 0.01, "dark \(dark) (\(x), \(y))")
-            }
-            let icon = button.iconFrame
-            let inked = (Int(icon.minX * scale)..<Int(icon.maxX * scale)).contains { x in
-                (rep.colorAt(x: x, y: Int(icon.midY * scale))?.alphaComponent ?? 0) > 0.2
-            }
-            XCTAssertTrue(inked, "dark \(dark): the icon")
-            XCTAssertEqual(DrawnButton.icon, BoardIcons.grouping)
         }
     }
 
@@ -273,20 +262,11 @@ enum SearchRowProbe {
     }
 }
 
-/// The Filter row, and `Grouping…` and any options' box in it.
-@MainActor
-enum FilterRowProbe {
-    static func buttons(_ value: FilterRowState, k: CGFloat, width: CGFloat) -> (reset: NSRect?, grouping: NSRect?) {
-        let row = FilterRow(value: value, toggle: {}, openGrouping: {}).environment(\.textScale, k)
-        let hosting = Probe.host(row, width: width)
-        var reset: NSRect?
-        var grouping: NSRect?
-        Probe.walk(hosting) { view in
-            if let button = view as? DrawnButton, button.title == GroupingButton.title {
-                grouping = button.convert(button.bounds, to: hosting)
-            }
-            if let options = view as? FilterOptionsView { reset = options.convert(options.geometry.reset.frame, to: hosting) }
-        }
-        return (reset, grouping)
+/// The outside services of an app model in the tests that need none.
+enum NoServices {
+    final class Opener: URLOpening { func open(_ url: URL) {} }
+    final class Notifier: NotificationPresenting {
+        func requestAuthorization() {}
+        func present(_ notification: DaemonNotification) {}
     }
 }

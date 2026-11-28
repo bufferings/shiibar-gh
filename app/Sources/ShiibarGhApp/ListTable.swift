@@ -128,7 +128,7 @@ final class FrameAnchor: NSView {
 }
 
 struct SurfaceAnchor: NSViewRepresentable {
-    enum Part { case list, header, hints, options, bands }
+    enum Part { case list, header, hints, bands }
     var content: ListContent
     var part: Part
 
@@ -140,7 +140,6 @@ struct SurfaceAnchor: NSViewRepresentable {
             anchor.onChange = { [weak content] in content?.onSlot?() }
         case .header: content.headerAnchor = anchor
         case .hints: content.hintsAnchor = anchor
-        case .options: content.optionsAnchor = anchor
         case .bands: content.bandsAnchor = anchor
         }
         return anchor
@@ -157,14 +156,14 @@ struct SurfaceAnchor: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: FrameAnchor, context: Context) -> CGSize? {
         switch part {
         case .list: return CGSize(width: proposal.width ?? 300, height: proposal.height ?? 300)
-        case .header, .hints, .options, .bands: return CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+        case .header, .hints, .bands: return CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
         }
     }
 }
 
 /// The root view of a popover or window of an account: the SwiftUI content
 /// (header, tabs, search, key hints), the list over the room
-/// `ListSlot` leaves for it, and the Grouping sheet over both.
+/// `ListSlot` leaves for it, and the confirmation sheets over both.
 final class SurfaceRoot: NSView {
     let host: NSHostingView<AnyView>
     private let overlay: NSHostingView<AnyView>
@@ -200,8 +199,8 @@ final class SurfaceRoot: NSView {
             guard let self, let (now, k) = self.content.environment else { return }
             self.controller.update(now: now, k: k)
         }
-        list.list.$showsGrouping.combineLatest(list.list.$confirmingDismiss)
-            .sink { [weak self] shows, confirming in self?.overlay.isHidden = !shows && confirming == nil }
+        list.list.$confirmingDismiss.combineLatest(list.list.$confirmingRemove)
+            .sink { [weak self] dismiss, delete in self?.overlay.isHidden = dismiss == nil && delete == nil }
             .store(in: &cancellables)
     }
 
@@ -228,13 +227,13 @@ final class SurfaceRoot: NSView {
     }
 
     /// Told the least height of the surface (`SurfaceHeight`): what is
-    /// above the list with the Filter's options open at their full height
-    /// and without the warning and failure bands, the list's minimum and the
-    /// key hints under it. The same whether the options are open or closed
-    /// and whether a band shows, so only the text size changes it (a band
-    /// takes its room from the list). Not worked out while the Dismissed
-    /// list shows (it has no Filter row). Set by the popover's or the
-    /// window's owner.
+    /// above the list (the Filter row and the room under it included)
+    /// without the warning and failure bands, the list's minimum and the
+    /// key hints under it. The same whether a band shows, so only the text
+    /// size changes it (a band takes its room from the list). Not worked out
+    /// while the Dismissed list shows (its heading sits above the list; the
+    /// least height stays as it was). Set by the popover's or the window's
+    /// owner.
     var onMinimumHeight: ((CGFloat) -> Void)?
     private var reportedMinimum: CGFloat?
     private var minimumScheduled = false
@@ -255,16 +254,8 @@ final class SurfaceRoot: NSView {
     private func reportMinimumHeight() {
         guard let onMinimumHeight, let k = content.environment?.1, !content.list.showingDismissed,
               let listTop = content.listAnchor?.frameInRoot?.minY, let hints = content.hintsAnchor?.frameInRoot else { return }
-        // The options' area as laid out now (none while closed): taken off
-        // the list's top, and their full area at this width added back
-        // (narrow, the box has more rows).
-        let shown = content.optionsAnchor.flatMap { $0.rootView === self ? $0.frameInRoot?.height : nil } ?? 0
         let bands = content.bandsAnchor.flatMap { $0.rootView === self ? $0.frameInRoot?.height : nil } ?? 0
-        let area = FilterOptionsLayout.areaHeight(filter: content.list.filter, width: bounds.width, k: k)
-        let rowRoom = FilterOptionsLayout.closedRoom(open: shown > 0, bandFirst: content.list.startsWithBand)
-        let minimum = FilterOptionsLayout.surfaceMinimum(
-            listTop: listTop, shownOptions: shown, rowRoom: rowRoom, bands: bands, below: hints.height, area: area, k: k
-        )
+        let minimum = SurfaceHeight.minimum(above: listTop - bands, below: hints.height, k: k)
         // The same least height again only while the surface is lower
         // than it (its frame was set below it in code): `onMinimumHeight`
         // raises it.
@@ -278,6 +269,14 @@ final class SurfaceRoot: NSView {
     var frames: (list: CGRect?, anchor: CGRect?, header: CGRect?, hints: CGRect?) {
         (container.isHidden ? nil : container.frame, content.listAnchor?.frameInRoot, content.headerAnchor?.frameInRoot,
          content.hintsAnchor?.frameInRoot)
+    }
+
+    /// The bottom of the Filter row on the screen (the room under it is
+    /// above the list's top): the Grouping window's top goes there.
+    var filterRowBottomOnScreen: CGFloat? {
+        guard let anchor = content.listAnchor, let window, let k = content.environment?.1 else { return nil }
+        let rect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        return rect.maxY + FilterRowLayout.bottom * k
     }
 
     /// The cards in view, in this root (the measurement mode's frame
@@ -395,7 +394,7 @@ enum ImageCompare {
 
 /// The view controller of a surface (NSPopover and NSWindow take one).
 final class SurfaceViewController: NSViewController {
-    private let root: SurfaceRoot
+    let root: SurfaceRoot
 
     init(_ root: SurfaceRoot) {
         self.root = root
@@ -985,7 +984,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             if case .card(let line) = lines[row] {
                 let geometry = LineLayout.card(line, width: shapedWidth > 0 ? shapedWidth : width, k: k, now: now)
                 let labelLines = Set(geometry.labels.map(\.frame.minY)).count
-                parts.append("labels \(line.shownLabels.count) on \(labelLines) lines, line 3 \(geometry.line3Fits ? "fits" : "wraps"), rows \(geometry.rows.count), compact \(line.compact)")
+                parts.append("labels \(line.shownLabels.count) on \(labelLines) lines, line 4 \(geometry.toggle != nil ? "toggle" : "no activity"), rows \(geometry.rows.count), compact \(line.compact)")
             }
         }
         return parts.joined(separator: "; ")
@@ -1103,11 +1102,11 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private func inputs(_ entry: ListEntry) -> ShapeInputs {
         switch entry {
         case .card(let line):
-            // `now` changes the times and `Dismissed in N days` on line 3:
-            // only whether they wrap is part of the geometry (where they are
-            // is worked out as the card is drawn).
-            let fits = LineLayout.line3Fits(line, width: shapedWidth > 0 ? shapedWidth : width, k: k, now: now)
-            return ShapeInputs(entry: entry.withoutSearch, texts: [fits ? "fits" : "wraps"])
+            // `now` changes the times on line 4 and `Dismissed in N days` on
+            // line 3: only the latter's text is part of the geometry (the
+            // branches give way to it); the times are laid out as the card
+            // is drawn.
+            return ShapeInputs(entry: entry.withoutSearch, texts: [DismissedText.dismissedIn(line.card.autoDismissAt, now: now) ?? ""])
         case .dismissed(let card, _):
             return ShapeInputs(entry: entry.withoutSearch, texts: [DismissedText.daysLeft(card.dismissExpiresAt, now: now)])
         default:

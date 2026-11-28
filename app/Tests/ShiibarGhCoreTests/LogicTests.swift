@@ -620,15 +620,23 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(EmptyState.noOwnersDetail, "Add an owner in Settings")
         XCTAssertEqual(SettingsText.eventGroups.flatMap(\.1), EventKind.allCases, "every kind once, in table order")
         XCTAssertEqual(SettingsText.eventGroups.map(\.0), ["Reviews and mentions", "Comments", "My pull requests", "Any pull request"])
-        XCTAssertEqual(SettingsText.eventGroups.map(\.1.count), [6, 5, 6, 6], "DESIGN.md, the table's headings")
+        XCTAssertEqual(SettingsText.eventGroups.map(\.1.count), [6, 5, 7, 8], "DESIGN.md, the table's headings")
+        XCTAssertEqual(
+            SettingsText.eventGroups[2].1, [.approved, .changesRequested, .checksFailed, .checksPassed, .conflicts, .conflictsResolved, .mergeable],
+            "Conflicts resolved follows Conflicts"
+        )
+        XCTAssertEqual(SettingsText.eventTitle(.conflictsResolved), "Conflicts resolved")
+        XCTAssertEqual(SettingsText.eventTitle(.autoMergeEnabled), "Auto-merge enabled")
+        XCTAssertEqual(SettingsText.eventTitle(.autoMergeDisabled), "Auto-merge disabled")
         XCTAssertEqual(
             SettingsText.eventGroups.first?.1, [.reviewRequested, .teamReviewRequested, .assigned, .myReview, .mentioned, .teamMentioned],
             "Assigned follows Review requested to my team"
         )
         XCTAssertEqual(SettingsText.eventTitle(.assigned), "Assigned")
         XCTAssertEqual(
-            SettingsText.eventGroups.last?.1, [.readyForReview, .convertedToDraft, .mergeQueueAdded, .mergeQueueRemoved, .mergedClosed, .reopened],
-            "the two draft kinds lead Any pull request"
+            SettingsText.eventGroups.last?.1,
+            [.readyForReview, .convertedToDraft, .autoMergeEnabled, .autoMergeDisabled, .mergeQueueAdded, .mergeQueueRemoved, .mergedClosed, .reopened],
+            "the two draft kinds lead Any pull request, the two auto-merge kinds after them"
         )
         XCTAssertEqual(SettingsText.eventTitle(.readyForReview), "Ready for review")
         XCTAssertEqual(SettingsText.eventTitle(.convertedToDraft), "Converted to draft")

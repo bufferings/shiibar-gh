@@ -327,6 +327,10 @@ final class FakeAPI: DaemonAPI, @unchecked Sendable {
     }
     func dismiss(account: String, pr: String) async throws { try await operation("dismiss \(account) \(pr)", "dismiss") }
     func restore(account: String, pr: String) async throws { try await operation("restore \(account) \(pr)", "restore") }
+    func dismissedRemove(account: String, prs: [String]) async throws -> [String] {
+        try await operation("dismissed_remove \(account) \(prs.joined(separator: ","))", "dismissed_remove")
+        return prs
+    }
     func mute(account: String, kind: MuteKind, name: String) async throws -> Mutes {
         try await operation("mute \(account) \(kind.rawValue) \(name)", "mute")
         return mutes

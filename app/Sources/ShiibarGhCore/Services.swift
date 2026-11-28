@@ -42,9 +42,11 @@ public protocol ImageLoading: AnyObject, Sendable {
 /// the popover and of the window, Group by, Then by and the sort order, the
 /// group orders, the collapsed sections and the expanded "+ N more PRs" (by
 /// section key), the expanded "+ N more" of the cards (by card id), the
-/// expanded row bodies (by row id), the Filter of each tab and whether it
-/// is open (per tab), the search text of each tab and of the Dismissed list, Compact,
-/// the repositories seen, the window frame and Keep on top.
+/// expanded row bodies (by row id), the Filter of each tab and of the
+/// Dismissed list, the search text of each tab and of the Dismissed list,
+/// Compact, the cards opened or closed against the display mode, whether
+/// Group by was set back to None once, the repositories seen, the window
+/// frame and Keep on top.
 /// Keys carry the account id (the GitHub user id, numeric, as a string,
 /// which does not change with the login). The selection, the scroll
 /// positions and whether the Dismissed list is open are not kept.
@@ -57,7 +59,10 @@ public protocol ImageLoading: AnyObject, Sendable {
 /// defaults: nothing expanded, the default Filter closed, no search text,
 /// Compact off, the popover's default height ("Updating from 0.4"). 0.6
 /// reads 0.5's keys as they are, dropping only the collapsed and expanded
-/// state of Mine's one list ("Updating from 0.5").
+/// state of Mine's one list ("Updating from 0.5"). 0.11 adds
+/// `dismissedFilter.`, `cardToggles.` and `groupByReset.`, deletes 0.10's
+/// `filtersOpen.` unread, and sets All's Group by and Then by to None once
+/// per account ("Updating from 0.10").
 public final class UIStateStore {
     private let defaults: UserDefaults
     static let prefix = "v4."
@@ -69,9 +74,17 @@ public final class UIStateStore {
     static let expandedRowsKey = prefix + "expandedRows."
     static let expandedBodiesKey = prefix + "expandedBodies."
     static let filtersKey = prefix + "filters."
-    /// The tabs whose `Filter` is open. (`filterOpen.`, one value for the
-    /// tabs, was never released and is not read.)
+    /// 0.10's open `Filter` tabs: deleted, never read (DESIGN.md, "Updating
+    /// from 0.10").
     static let filtersOpenKey = prefix + "filtersOpen."
+    /// The Filter of the Dismissed list (status and Mute).
+    static let dismissedFilterKey = prefix + "dismissedFilter."
+    /// The cards opened or closed against the display mode, by card id
+    /// (DESIGN.md, "Card", "Opening and closing a card").
+    static let cardTogglesKey = prefix + "cardToggles."
+    /// All's Group by and Then by were set to None once (DESIGN.md,
+    /// "Updating from 0.10").
+    static let groupByResetKey = prefix + "groupByReset."
     static let searchesKey = prefix + "searches."
     static let compactKey = prefix + "compact."
     static let popoverHeightKey = prefix + "popover.height."
@@ -90,10 +103,22 @@ public final class UIStateStore {
         self.defaults = defaults
     }
 
+    /// Group by, Then by and the sort order. The first read of an account
+    /// in 0.11 sets Group by and Then by to None, once (an account new in
+    /// 0.11 starts there anyway), and records it; the sort order stays. The
+    /// value is saved before the record, so a failure between the two only
+    /// sets them to None again.
     public func options(account: String) -> ListOptions {
-        guard let data = defaults.data(forKey: Self.optionsKey + account),
-              let options = try? JSONDecoder().decode(ListOptions.self, from: data)
-        else { return ListOptions() }
+        var options = ListOptions()
+        if let data = defaults.data(forKey: Self.optionsKey + account),
+           let saved = try? JSONDecoder().decode(ListOptions.self, from: data) {
+            options = saved
+        }
+        if !defaults.bool(forKey: Self.groupByResetKey + account) {
+            options.setGroupBy(.none)
+            setOptions(options, account: account)
+            defaults.set(true, forKey: Self.groupByResetKey + account)
+        }
         return options
     }
 
@@ -187,8 +212,12 @@ public final class UIStateStore {
     }
 
     /// The Filter of All, Review and Mine (DESIGN.md, "Filter"): the
-    /// defaults for an account with none saved.
+    /// defaults for an account with none saved. 0.10's open `Filter` tabs
+    /// are deleted unread.
     public func filters(account: String) -> [ListTab: ListFilter] {
+        if defaults.object(forKey: Self.filtersOpenKey + account) != nil {
+            defaults.removeObject(forKey: Self.filtersOpenKey + account)
+        }
         var saved: [String: ListFilter] = [:]
         if let data = defaults.data(forKey: Self.filtersKey + account),
            let decoded = try? JSONDecoder().decode([String: ListFilter].self, from: data) {
@@ -205,14 +234,27 @@ public final class UIStateStore {
         defaults.set(try? JSONEncoder().encode(saved), forKey: Self.filtersKey + account)
     }
 
-    /// The tabs whose `Filter` is open (DESIGN.md, "Filter"): each closed
-    /// unless opened; one value per tab for the popover and the window.
-    public func filtersOpen(account: String) -> Set<ListTab> {
-        Set((defaults.stringArray(forKey: Self.filtersOpenKey + account) ?? []).compactMap(ListTab.init(rawValue:)))
+    /// The Filter of the Dismissed list (DESIGN.md, "Dismissed list"):
+    /// status and Mute; the default (every status, Mute `Hide`) when none is
+    /// saved. `Unread only` is not part of it.
+    public func dismissedFilter(account: String) -> ListFilter {
+        guard let data = defaults.data(forKey: Self.dismissedFilterKey + account),
+              let filter = try? JSONDecoder().decode(ListFilter.self, from: data)
+        else { return ListFilter() }
+        return ListFilter(muted: filter.muted, statuses: filter.statuses)
     }
 
-    public func setFiltersOpen(_ tabs: Set<ListTab>, account: String) {
-        defaults.set(tabs.map(\.rawValue).sorted(), forKey: Self.filtersOpenKey + account)
+    public func setDismissedFilter(_ filter: ListFilter, account: String) {
+        defaults.set(try? JSONEncoder().encode(filter), forKey: Self.dismissedFilterKey + account)
+    }
+
+    /// The cards opened or closed against the display mode, by card id.
+    public func cardToggles(account: String) -> Set<String> {
+        Set(defaults.stringArray(forKey: Self.cardTogglesKey + account) ?? [])
+    }
+
+    public func setCardToggles(_ cards: Set<String>, account: String) {
+        defaults.set(cards.sorted(), forKey: Self.cardTogglesKey + account)
     }
 
     /// The search text of each tab and of the Dismissed list (DESIGN.md,

@@ -69,6 +69,11 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     private var menusTracking = 0
     /// Called on ⌘Q while a surface has the focus.
     var onQuit: (() -> Void)?
+    /// The Grouping window over each surface while it shows, by
+    /// `GroupingKey`; and the watch of each surface's `showsGrouping`.
+    private var groupings: [String: GroupingWindowController] = [:]
+    private var groupingWatch: [String: AnyCancellable] = [:]
+    private var groupingMouseMonitor: Any?
 
     /// 460 points at text size 12, in proportion to the text size.
     var popoverWidth: CGFloat { CGFloat(TextSize.width(app.textSize)) }
@@ -99,7 +104,16 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] size in
-                guard let self, self.popover.isShown, self.popoverAccount != nil else { return }
+                guard let self else { return }
+                // A window keeps its size, widened to the least width of the
+                // new text size (DESIGN.md, "Open in window"); `$textSize`
+                // sends before the value changes, so after it.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        for panel in self.panels.values { self.window(panel, needs: panel.contentMinSize.height) }
+                    }
+                }
+                guard self.popover.isShown, self.popoverAccount != nil else { return }
                 // The height stays (DESIGN.md, "Screens": the text size does
                 // not change it).
                 self.popover.contentSize = NSSize(width: CGFloat(TextSize.width(size)), height: self.popover.contentSize.height)
@@ -125,6 +139,19 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.menusTracking = max(0, (self?.menusTracking ?? 1) - 1) } }
             .store(in: &cancellables)
+        // The Grouping window is modal to its surface: presses, scrolls and
+        // keys aimed at the surface's content do nothing meanwhile (DESIGN.md,
+        // "All", "Grouping settings"); the window's title bar still moves it.
+        groupingMouseMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .otherMouseDown, .scrollWheel]
+        ) { [weak self] event in
+            guard let self, let window = event.window, let grouping = self.grouping(over: window) else { return event }
+            if let content = window.contentView, !content.frame.contains(content.convert(event.locationInWindow, from: nil)) {
+                return event
+            }
+            if event.type == .leftMouseDown || event.type == .rightMouseDown { grouping.panel.makeKeyAndOrderFront(nil) }
+            return nil
+        }
         // The press on a menu bar icon, before its action runs on release.
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
             if let self, let window = event.window, self.isStatusItemWindow(window) { self.iconPressedAt = event.timestamp }
@@ -357,6 +384,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         let window = popover.contentViewController?.view.window
         DispatchQueue.main.async { window?.makeFirstResponder(nil) }
         if let account {
+            watchGrouping(account: account, surface: .popover)
             app.surfaceDisplayed(.popover, account: account, true, opening: true)
             app.surfaceOpened(.popover, account: account)
         }
@@ -519,11 +547,66 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
 
     func windowFacts(_ account: String) -> WindowFacts? {
         guard let panel = panels[account] else { return nil }
+        // The Grouping window counts as a sheet (DESIGN.md, "Surface form").
+        let grouping = groupings[Self.groupingKey(account, .window)]?.panel
         return WindowFacts(
             appActive: NSApp.isActive, becameActiveAt: becameActiveAt, key: panel.isKeyWindow, becameKeyAt: becameKeyAt[account],
-            sheetKey: panel.attachedSheet?.isKeyWindow == true, miniaturized: panel.isMiniaturized, onActiveSpace: panel.isOnActiveSpace,
-            attachedSheet: panel.attachedSheet != nil
+            sheetKey: panel.attachedSheet?.isKeyWindow == true || grouping?.isKeyWindow == true, miniaturized: panel.isMiniaturized,
+            onActiveSpace: panel.isOnActiveSpace, attachedSheet: panel.attachedSheet != nil || grouping != nil
         )
+    }
+
+    // MARK: - Grouping window
+
+    static func groupingKey(_ account: String, _ surface: Surface) -> String {
+        account + "|" + surface.rawValue
+    }
+
+    /// The Grouping window over this surface window, if one shows.
+    private func grouping(over window: NSWindow) -> GroupingWindowController? {
+        if popover.isShown, let account = popoverAccount, window === popover.contentViewController?.view.window {
+            return groupings[Self.groupingKey(account, .popover)]
+        }
+        if let account = window.identifier?.rawValue, panels[account] === window {
+            return groupings[Self.groupingKey(account, .window)]
+        }
+        return nil
+    }
+
+    /// Follows the surface's `showsGrouping`: the Grouping window opens
+    /// over the surface and closes when it goes off (`Done`, Esc, its close
+    /// button, ⌘W, a notification, the surface closing).
+    private func watchGrouping(account: String, surface: Surface) {
+        let key = Self.groupingKey(account, surface)
+        guard groupingWatch[key] == nil else { return }
+        let list = app.viewModel(account).list(surface)
+        groupingWatch[key] = list.$showsGrouping.removeDuplicates().dropFirst().sink { [weak self] shows in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.grouping(shows && list.showsGrouping, account: account, surface: surface) }
+            }
+        }
+    }
+
+    private func grouping(_ shows: Bool, account: String, surface: Surface) {
+        let key = Self.groupingKey(account, surface)
+        if !shows {
+            groupings.removeValue(forKey: key)?.close()
+            return
+        }
+        guard groupings[key] == nil else { return }
+        let window: NSWindow?
+        switch surface {
+        case .popover: window = popoverAccount == account && popover.isShown ? popover.contentViewController?.view.window : nil
+        case .window: window = panels[account]
+        }
+        let list = app.viewModel(account).list(surface)
+        guard let window else {
+            list.closeGrouping()
+            return
+        }
+        let controller = GroupingWindowController(list: list, over: window, appearance: surfaceAppearance)
+        groupings[key] = controller
+        controller.show(filterRowBottom: (window.contentViewController as? SurfaceViewController)?.root.filterRowBottomOnScreen)
     }
 
     func presentPopover(_ account: String) -> Bool {
@@ -575,8 +658,9 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         panel.contentViewController = SurfaceViewController(root)
         panel.setContentSize(NSSize(width: popoverWidth, height: Self.popoverHeight))
         // The smallest window (the surface's SwiftUI content no longer sets
-        // it, SurfaceRoot).
-        panel.contentMinSize = NSSize(width: 300, height: 300)
+        // it, SurfaceRoot): the Filter row's width for the text size
+        // (DESIGN.md, "Open in window", "Minimum width").
+        panel.contentMinSize = NSSize(width: minimumWindowWidth, height: SurfaceHeight.floor)
         panel.identifier = NSUserInterfaceItemIdentifier(account)
         panel.delegate = self
         if let saved = app.store.windowFrame(account: account) {
@@ -602,6 +686,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             // `$keepOnTop` sends before the value changes: read it after.
             DispatchQueue.main.async { self?.onPinsChanged?(nil) }
         }
+        watchGrouping(account: account, surface: .window)
         // The window becomes key at once below, and `surfaceOpened` reads
         // the lists after `popover_opened`.
         app.surfaceDisplayed(.window, account: account, true, opening: true)
@@ -642,20 +727,32 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         panels.keys.reduce(into: [:]) { $0[$1] = app.viewModel($1).keepOnTop }
     }
 
-    /// The window's least content height: its minimum size, and its
-    /// height raised to it (the top edge stays; within the screen's room).
+    /// The window's least content width for the text size (`SurfaceWidth`).
+    var minimumWindowWidth: CGFloat {
+        SurfaceWidth.minimum(k: CGFloat(TextSize.ratio(app.textSize)))
+    }
+
+    /// The window's least content size: its minimum size, and its width and
+    /// height raised to it (the top and left edges stay; the height within
+    /// the screen's room).
     private func window(_ panel: NSWindow, needs minimum: CGFloat) {
-        panel.contentMinSize = NSSize(width: 300, height: minimum)
-        let content = panel.contentRect(forFrameRect: panel.frame).height
-        guard content < minimum - 0.5 else { return }
-        let chrome = panel.frame.height - content
-        let room = (panel.screen ?? NSScreen.main).map { panel.frame.maxY - $0.visibleFrame.minY - chrome } ?? minimum
-        let height = SurfaceHeight(user: content).raised(to: minimum, room: room)
-        guard height > content + 0.5 else { return }
+        let width = minimumWindowWidth
+        panel.contentMinSize = NSSize(width: width, height: minimum)
+        let content = panel.contentRect(forFrameRect: panel.frame).size
         var frame = panel.frame
-        frame.origin.y -= height - content
-        frame.size.height += height - content
-        panel.setFrame(frame, display: true)
+        if content.width < width - 0.5 {
+            frame.size.width += width - content.width
+        }
+        if content.height < minimum - 0.5 {
+            let chrome = panel.frame.height - content.height
+            let room = (panel.screen ?? NSScreen.main).map { panel.frame.maxY - $0.visibleFrame.minY - chrome } ?? minimum
+            let height = SurfaceHeight(user: content.height).raised(to: minimum, room: room)
+            if height > content.height + 0.5 {
+                frame.origin.y -= height - content.height
+                frame.size.height += height - content.height
+            }
+        }
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
     }
 
     private func account(of notification: Notification) -> String? {
@@ -739,6 +836,12 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         let press = KeyPress(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers)
         let model = account.map { app.viewModel($0).list(surface) }
         let decided = Self.decide(press, model: model, typing: Self.isTyping(key?.firstResponder))
+        // The Grouping window shows over the surface: the surface takes no
+        // key but ⌘Q; the window takes the keyboard back.
+        if let account, model?.showsGrouping == true, decided != .quit {
+            groupings[Self.groupingKey(account, surface)]?.panel.makeKeyAndOrderFront(nil)
+            return true
+        }
         switch decided {
         case .quit:
             onQuit?()
@@ -747,7 +850,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         case .ignore:
             break
         case .answerDismiss(let confirmed):
-            model?.answerDismiss(confirmed)
+            model?.answerConfirmation(confirmed)
         case .textSize(let change):
             guard model != nil else { return false }
             app.changeTextSize(change)
@@ -772,7 +875,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         return KeyRules.decide(
             press, inSearch: inSearch, hasSearchText: !(model?.search.isEmpty ?? true), inDismissed: model?.showingDismissed ?? false,
             hasSelection: model.map { $0.selection != nil || !$0.selectedCards.isEmpty } ?? false,
-            sheet: model?.showsGrouping ?? false, confirming: model?.confirmingDismiss != nil
+            sheet: model?.showsGrouping ?? false, confirming: model?.confirming ?? false
         )
     }
 

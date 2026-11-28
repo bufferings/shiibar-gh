@@ -56,9 +56,6 @@ final class ListContent: ObservableObject {
     weak var listAnchor: FrameAnchor?
     weak var headerAnchor: FrameAnchor?
     weak var hintsAnchor: FrameAnchor?
-    /// The Filter's options while they show: their area's height, for the
-    /// surface's least height (`SurfaceRoot.onMinimumHeight`).
-    weak var optionsAnchor: FrameAnchor?
     /// The warning and failure bands while they show: left out of the
     /// surface's least height.
     weak var bandsAnchor: FrameAnchor?
@@ -113,13 +110,13 @@ final class ListContent: ObservableObject {
         }
         let showsTag = list.tab == .all
         let expanded = list.expandedRows
-        let compact = list.compact
         let showsLabels = list.showLabels
         let myAvatar = selfAvatar()
         for section in list.sections {
             if section.showsHeader {
                 var heading = HeadingLine(section)
-                // The first line: right under the Filter row (`startsWithBand`).
+                // The first line: the 6 points under the Filter row are the
+                // room above it (DESIGN.md, "Filter", "Filter row").
                 if out.isEmpty { heading.gap = 0 }
                 out.append(.heading(heading))
             }
@@ -128,7 +125,7 @@ final class ListContent: ObservableObject {
                     card: card, section: section.key, showsTag: showsTag,
                     expanded: expanded.contains(card.id), canDrag: section.accepts && card.canDrag,
                     expandedBodies: list.expandedBodies.intersection(card.rows.map(\.id)),
-                    compact: compact, unread: compact ? UnreadMark.of(card.rows) : .none, search: words,
+                    compact: !list.isOpen(card), unread: list.isOpen(card) ? .none : UnreadMark.of(card.rows), search: words,
                     showsLabels: showsLabels, myReview: MyReviewMark.of(card), myAvatar: myAvatar
                 )))
             }
@@ -253,13 +250,3 @@ final class ListContent: ObservableObject {
     }
 }
 
-extension SurfaceListModel {
-    /// The list's first line is a band heading (`ListPresenter.entries`):
-    /// a tab's list with no text in place of it whose first section has a
-    /// first-level heading. Its top line then sits right under the closed
-    /// Filter row, with no room between (DESIGN.md, "Filter"); a card, the
-    /// text of an empty list or the Dismissed list keeps the room.
-    var startsWithBand: Bool {
-        !showingDismissed && emptyText == nil && sections.first?.level == 1
-    }
-}

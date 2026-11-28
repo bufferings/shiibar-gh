@@ -1,8 +1,9 @@
 // The popover of one account, also the content of its window
 // (docs/design/Main.html, Keychain.html, MenuBarIcon.html): the header,
-// the banners, the tab row, the search row, the Filter row and the
-// Filter's options (FilterViews.swift), the list (CardViews.swift), the key
-// hints and the Grouping sheet.
+// the banners, the tab row, the search row, the Filter row
+// (FilterViews.swift), the list (CardViews.swift), the key hints and the
+// confirmation sheets. The Grouping window is a window of its own
+// (GroupingWindow.swift).
 //
 // Sizes are the boards' points at text size 12, multiplied by
 // `textScale` (DESIGN.md, "Text size"): the fonts are fixed point sizes
@@ -144,12 +145,12 @@ final class SurfaceState {
     let tabs: Derived<TabRowState>
     let search: Derived<SearchRowState>
     let filterRow: Derived<FilterRowState>
-    let options: Derived<FilterOptionsState>
     let dismissed: Derived<DismissedHeadingState>
-    let grouping: Derived<Bool>
-    /// What the Dismiss confirmation asks about (a card's ×, or `Dismiss
-    /// all`), while it shows.
-    let confirming: Derived<DismissConfirmation?>
+    /// Mark all as read can be pressed.
+    let markAllRead: Derived<Bool>
+    /// What the confirmation sheet asks about while it shows: a card's ×
+    /// or `Dismiss all`, or Remove from Dismissed in the Dismissed list.
+    let confirming: Derived<SurfaceSheet?>
 
     init(app: AppModel, model: AccountViewModel, list: SurfaceListModel) {
         let appChanges = app.objectWillChange.map { _ in () }.eraseToAnyPublisher()
@@ -173,24 +174,29 @@ final class SurfaceState {
         search = Derived([listChanges]) { [unowned list] in
             SearchRowState(search: list.search, focused: list.searchFocused)
         }
-        filterRow = Derived([listChanges]) { [unowned list] in
-            let shows = list.showsFilterRow
-            return FilterRowState(
-                shows: shows, open: list.filterOpen, dot: shows && list.filterDot, summary: list.filterSummary,
-                showsGrouping: list.showsGroupingButton, bandFirst: list.startsWithBand
-            )
-        }
-        options = Derived([listChanges]) { [unowned list] in
-            FilterOptionsState(
-                shows: list.showsFilterOptions, filter: list.filter, canReset: list.canResetFilter
-            )
+        filterRow = Derived([listChanges]) { [unowned list, unowned model] in
+            FilterRowState(controls: list.filterControls, filter: list.rowFilter, marks: list.filterMarks, groupBy: model.options.groupBy)
         }
         dismissed = Derived([listChanges]) { [unowned list] in
-            DismissedHeadingState(showing: list.showingDismissed, count: list.showingDismissed ? list.dismissedCount : 0)
+            // The heading's count: the cards the list's Filter shows,
+            // whatever the search (DESIGN.md, "Dismissed list").
+            DismissedHeadingState(
+                showing: list.showingDismissed,
+                count: list.showingDismissed ? Listing.dismissedGroups(list.data.cards, filter: list.data.dismissedFilter, search: "").map(\.cards.count).reduce(0, +) : 0
+            )
         }
-        grouping = Derived([listChanges]) { [unowned list] in list.showsGrouping }
-        confirming = Derived([listChanges]) { [unowned list] in list.confirmingDismiss }
+        markAllRead = Derived([listChanges]) { [unowned list] in list.canMarkAllRead }
+        confirming = Derived([listChanges]) { [unowned list] in
+            if let asked = list.confirmingRemove { return .remove(asked) }
+            return list.confirmingDismiss.map(SurfaceSheet.dismiss)
+        }
     }
+}
+
+/// The confirmation sheet a surface shows.
+enum SurfaceSheet: Equatable {
+    case dismiss(DismissConfirmation)
+    case remove(RemoveConfirmation)
 }
 
 struct PopoverView: View {
@@ -241,7 +247,8 @@ struct PopoverView: View {
                 login: account?.login ?? "", color: account?.accountColor ?? .none,
                 updated: value.dbUnreadable ? nil : RelativeTime.updated(account?.updatedAt, now: now),
                 usage: value.usage, keepOnTop: value.keepOnTop, toggleKeepOnTop: { [model] in model.toggleKeepOnTop() },
-                surface: surface, refreshing: value.refreshing, actions: actions, refresh: { [app, model] in app.refreshIfIdle(model.accountId) }
+                surface: surface, refreshing: value.refreshing, actions: actions, refresh: { [app, model] in app.refreshIfIdle(model.accountId) },
+                markAllRead: state.markAllRead, markAll: { [list] in list.perform(.markAllRead) }
             )
             .background {
                 ZStack {
@@ -274,12 +281,6 @@ struct PopoverView: View {
                 TabRow(list: list, state: state.tabs)
                 SearchRow(list: list, state: state.search)
                 FilterRowSlot(list: list, state: state.filterRow)
-                // The options keep their full height; the list takes the
-                // rest. The popover and the window are made high enough for
-                // the list's minimum (`SurfaceHeight`; DESIGN.md, "Filter").
-                FilterOptionsSlot(list: list, state: state.options)
-                    .layoutPriority(1)
-                    .background(SurfaceAnchor(content: CardContext.of(list, avatars: avatars).content, part: .options))
                 DismissedHeadingSlot(list: list, state: state.dismissed, keepDays: value.keepDays)
                 ListSlot(content: CardContext.of(list, avatars: avatars).content, now: now)
                 KeyHintsSlot(chrome: list.chrome)
@@ -289,35 +290,36 @@ struct PopoverView: View {
     }
 
     /// The root of the surface: this view, the list (ListTable.swift) and
-    /// the Grouping sheet over both.
+    /// the confirmation sheets over both.
     static func root(
         app: AppModel, model: AccountViewModel, list: SurfaceListModel, avatars: AvatarStore, actions: SurfaceActions, surface: Surface
     ) -> SurfaceRoot {
         let state = SurfaceState(app: app, model: model, list: list)
         return SurfaceRoot(
             content: PopoverView(app: app, model: model, list: list, avatars: avatars, actions: actions, surface: surface, state: state),
-            overlay: GroupingOverlay(top: state.top, grouping: state.grouping, confirming: state.confirming, list: list, model: model),
+            overlay: SheetOverlay(top: state.top, confirming: state.confirming, list: list),
             list: CardContext.of(list, avatars: avatars).content
         )
     }
 }
 
-/// The Grouping sheet and the Dismiss confirmation, over the list too, with the
+/// The Dismiss and Remove confirmations, over the list too, with the
 /// surface's text size.
-struct GroupingOverlay: View {
+struct SheetOverlay: View {
     @ObservedObject var top: Derived<SurfaceTop>
-    @ObservedObject var grouping: Derived<Bool>
-    @ObservedObject var confirming: Derived<DismissConfirmation?>
+    @ObservedObject var confirming: Derived<SurfaceSheet?>
     var list: SurfaceListModel
-    var model: AccountViewModel
 
     var body: some View {
         let k = top.value.k
         Group {
-            if let asked = confirming.value {
+            switch confirming.value {
+            case .dismiss(let asked)?:
                 DismissConfirmSheet(asked: asked, keepDays: top.value.keepDays, list: list) { list.answerDismiss($0) }
-            } else if grouping.value {
-                GroupingSheet(model: model) { list.showsGrouping = false }
+            case .remove(let asked)?:
+                RemoveConfirmSheet(asked: asked) { list.answerRemove($0) }
+            case nil:
+                EmptyView()
             }
         }
         .foregroundColor(Palette.text.color)
@@ -327,9 +329,9 @@ struct GroupingOverlay: View {
 }
 
 /// The confirmation of a card's × and of `Dismiss all` (DESIGN.md,
-/// "Confirming ×", "`Dismiss all`"; Main.html), in the Grouping sheet's
-/// form; only the title and the text differ. ⏎ and Esc are read by the
-/// surface's keys (`KeyRules`), so the buttons never take the keyboard focus.
+/// "Confirming ×", "`Dismiss all`"; Main.html, Sheets.html); only the title
+/// and the text differ. ⏎ and Esc are read by the surface's keys
+/// (`KeyRules`), so the buttons never take the keyboard focus.
 struct DismissConfirmSheet: View {
     var asked: DismissConfirmation
     var keepDays: Int64
@@ -356,6 +358,44 @@ struct DismissConfirmSheet: View {
                     Spacer()
                     SettingsButton(title: "Cancel") { answer(false) }
                     SettingsButton(title: "Dismiss", primary: true) { answer(true) }
+                }
+            }
+            .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Palette.settingsBackground.color)
+                    .shadow(color: .black.opacity(0.22), radius: 15, y: 12)
+            )
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.border.color, lineWidth: 1))
+            .padding(EdgeInsets(top: 118, leading: 20, bottom: 20, trailing: 20))
+        }
+    }
+}
+
+/// The confirmation of Remove from Dismissed (DESIGN.md, "Dismissed
+/// list", "Remove from Dismissed"; Sheets.html): the form of the × confirmation without
+/// `Don't ask again`; `Remove` is the default button, filled in system red
+/// with white text.
+struct RemoveConfirmSheet: View {
+    var asked: RemoveConfirmation
+    var answer: (Bool) -> Void
+    @Environment(\.textScale) var k
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.black.opacity(0.12)
+                .contentShape(Rectangle())
+                .onTapGesture {}
+            VStack(alignment: .leading, spacing: 10) {
+                Text(asked.title).font(.system(size: 13 * k, weight: .semibold))
+                Text(asked.text)
+                    .font(.system(size: 12 * k))
+                    .foregroundColor(Palette.secondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Spacer()
+                    SettingsButton(title: "Cancel") { answer(false) }
+                    SettingsButton(title: "Remove", primary: true, destructive: true) { answer(true) }
                 }
             }
             .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
@@ -471,6 +511,9 @@ struct Header: View {
     var refreshing: Bool
     var actions: SurfaceActions
     var refresh: () -> Void
+    /// Mark all as read: whether it can be pressed now, and its action.
+    var markAllRead: Derived<Bool>?
+    var markAll: () -> Void = {}
     @Environment(\.textScale) var k
 
     /// DESIGN.md, "Screens": two parts, the band with the account's name
@@ -523,6 +566,8 @@ struct Header: View {
                 ForEach(slots, id: \.self) { button in
                     Group {
                         switch button {
+                        case .markRead:
+                            if let markAllRead { MarkAllReadButton(state: markAllRead, scale: k, action: markAll) }
                         case .refresh:
                             RefreshButton(refreshing: refreshing, scale: k, action: refresh)
                         case .pin:
@@ -547,17 +592,17 @@ struct Header: View {
     /// Between the buttons: the same at every text size.
     static let buttonGap: CGFloat = 6
 
-    enum Slot: Hashable { case refresh, openWindow, openPopover, pin, settings, more }
+    enum Slot: Hashable { case markRead, refresh, openWindow, openPopover, pin, settings, more }
 
-    /// DESIGN.md, "Screens", "Open in window": the popover has Refresh,
-    /// Open in window, Settings, ⌄; the window has Refresh, Open in
-    /// popover, the pin, Settings, ⌄.
+    /// DESIGN.md, "Screens", "Open in window": the popover has Mark all as
+    /// read, Refresh, Open in window, Settings, ⌄; the window has Mark all
+    /// as read, Refresh, Open in popover, the pin, Settings, ⌄.
     static func buttons(surface: Surface, canOpenWindow: Bool) -> [Slot] {
         switch surface {
         case .popover:
-            return [.refresh] + (canOpenWindow ? [.openWindow] : []) + [.settings, .more]
+            return [.markRead, .refresh] + (canOpenWindow ? [.openWindow] : []) + [.settings, .more]
         case .window:
-            return [.refresh, .openPopover, .pin, .settings, .more]
+            return [.markRead, .refresh, .openPopover, .pin, .settings, .more]
         }
     }
 }
@@ -712,7 +757,41 @@ private struct RefreshIcon: View {
     }
 }
 
-/// Keep on top (Main.html `.pin`): filled in the accent color while on, outlined while off.
+/// Mark all as read (DESIGN.md, "Screens", "Mark all as read button";
+/// Main.html `.iconbtn.mread`): two offset checks, left of Refresh, as ⇧R.
+/// While no row in ⇧R's range is unread, and while the Dismissed list
+/// shows, it takes no press and shows at 40% opacity, as Refresh does while
+/// it runs; the tooltip stays. Never a keyboard focus stop.
+struct MarkAllReadButton: View {
+    static let help = "Mark all as read (\u{21E7}R)"
+    static let disabledOpacity = RefreshButton.opacityWhileRefreshing
+
+    @ObservedObject var state: Derived<Bool>
+    var scale: CGFloat
+    var action: () -> Void
+
+    var body: some View {
+        let enabled = state.value
+        Button {
+            if enabled { action() }
+        } label: {
+            IconView(icon: BoardIcons.markAllRead, size: 16 * scale, color: Palette.secondary.color)
+                .frame(width: HeaderButton.side * scale, height: HeaderButton.side * scale)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(HoverButtonStyle(active: enabled))
+        .focusable(false)
+        .opacity(enabled ? 1 : Self.disabledOpacity)
+        .quickHelp(Self.help)
+        .accessibilityRepresentation {
+            Button(Self.help, action: action).disabled(!enabled)
+        }
+    }
+}
+
+/// Keep on top (Main.html `.pin`): on, the gray ground and the pin filled
+/// in the label color; off, no ground and the pin outlined (DESIGN.md,
+/// "Colors", "On and selected buttons").
 struct PinButton: View {
     var on: Bool
     var scale: CGFloat = 1
@@ -722,7 +801,7 @@ struct PinButton: View {
         Button(action: toggle) {
             Group {
                 if on {
-                    IconShape(icon: BoardIcons.pin).fill(Palette.accent.color)
+                    IconShape(icon: BoardIcons.pin).fill(Palette.text.color)
                 } else {
                     IconView(icon: BoardIcons.pin, size: 14 * scale, color: Palette.secondary.color)
                 }
@@ -732,7 +811,7 @@ struct PinButton: View {
             .contentShape(Rectangle())
         }
         // The hover fill of the other header buttons (Main.html `.pin.hov`).
-        .buttonStyle(HoverButtonStyle(idle: on ? Palette.selection.color : .clear))
+        .buttonStyle(HoverButtonStyle(idle: on ? Palette.fill.color : .clear))
         .quickHelp("Keep on top")
         .accessibilityLabel("Keep on top")
         .accessibilityValue(on ? "On" : "Off")
@@ -884,7 +963,8 @@ struct TabRow: View {
     var dismissedButton: some View {
         let open = state.value.showingDismissed
         let count = state.value.dismissedCount
-        let color = open ? Palette.accent.color : Palette.secondary.color
+        // Open: the gray ground and the label color (DESIGN.md, "Colors").
+        let color = open ? Palette.text.color : Palette.secondary.color
         return Button { open ? list.closeDismissedList() : list.openDismissedList() } label: {
             // The board's `.dbtn` (22 points high, 6 of room at the sides,
             // 4 between the icon and the count), scaled with the text.
@@ -896,7 +976,7 @@ struct TabRow: View {
             }
             .padding(.horizontal, 6 * k)
             .frame(height: 22 * k)
-            .background(RoundedRectangle(cornerRadius: 6 * k).fill(open ? Palette.selection.color : .clear))
+            .background(RoundedRectangle(cornerRadius: 6 * k).fill(open ? Palette.fill.color : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -980,127 +1060,6 @@ struct SearchClearButton: View {
         .focusable(false)
         .quickHelp(FilterText.clearSearch)
         .accessibilityLabel(FilterText.clearSearchLabel)
-    }
-}
-
-/// A standard pull-down pop-up button whose title is the current value
-/// (NSPopUpButton with `pullsDown`: the first item is the title and the rest
-/// are the menu, the current value checked). Used in the Grouping sheet,
-/// where it takes the keyboard focus as a standard control (DESIGN.md,
-/// "Filter").
-struct PullDown: NSViewRepresentable {
-    var title: String
-    /// nil: no tooltip (the sheet's rows have names).
-    var toolTip: String?
-    var accessibilityName: String
-    var enabled = true
-    var items: [IconMenuItem?]
-
-    init(title: String, toolTip: String?, accessibilityName: String? = nil, enabled: Bool = true, items: [IconMenuItem?]) {
-        self.title = title
-        self.toolTip = toolTip
-        self.accessibilityName = accessibilityName ?? toolTip ?? title
-        self.enabled = enabled
-        self.items = items
-    }
-    @Environment(\.textScale) var k
-
-    final class Coordinator {
-        var targets: [IconMenu.Target] = []
-        /// What the menu shows: it is made again only when this changes.
-        var shown: [String] = []
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> TipPopUpButton {
-        let button = TipPopUpButton(frame: .zero, pullsDown: true)
-        button.controlSize = .small
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        update(button, context: context)
-        return button
-    }
-
-    func updateNSView(_ button: TipPopUpButton, context: Context) {
-        update(button, context: context)
-    }
-
-    private func update(_ button: TipPopUpButton, context: Context) {
-        let coordinator = context.coordinator
-        let shown = [title, "\(enabled)", "\(k)"] + items.map { item in
-            item.map { "\($0.title)|\($0.checked)|\($0.enabled)" } ?? "-"
-        }
-        if shown == coordinator.shown {
-            // The same menu: only the actions are new.
-            for (target, item) in zip(coordinator.targets, items.compactMap { $0 }) { target.action = item.action }
-            return
-        }
-        coordinator.shown = shown
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addItem(NSMenuItem(title: title, action: nil, keyEquivalent: ""))
-        var targets: [IconMenu.Target] = []
-        for item in items {
-            guard let item else {
-                menu.addItem(.separator())
-                continue
-            }
-            let entry = NSMenuItem(title: item.title, action: #selector(IconMenu.Target.run(_:)), keyEquivalent: "")
-            let target = IconMenu.Target(item.action)
-            entry.target = target
-            entry.state = item.checked ? .on : .off
-            entry.isEnabled = item.enabled
-            targets.append(target)
-            menu.addItem(entry)
-        }
-        coordinator.targets = targets
-        button.menu = menu
-        button.font = .systemFont(ofSize: 11 * k)
-        button.isEnabled = enabled
-        button.help = toolTip
-        button.setAccessibilityLabel(accessibilityName)
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: TipPopUpButton, context: Context) -> CGSize? {
-        nsView.intrinsicContentSize
-    }
-}
-
-/// A pop-up button whose tooltip `QuickTip` shows (DESIGN.md, "Screens":
-/// every tooltip after about 0.4 s; AppKit's `toolTip` has no setting for
-/// its delay).
-final class TipPopUpButton: NSPopUpButton {
-    var help: String?
-    private let tipOwner = QuickTip.Owner()
-    private var area: NSTrackingArea?
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let area { removeTrackingArea(area) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
-        addTrackingArea(area)
-        self.area = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        super.mouseEntered(with: event)
-        if let help { QuickTip.schedule(help, owner: tipOwner, appearance: effectiveAppearance) }
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        super.mouseExited(with: event)
-        QuickTip.cancel(owner: tipOwner)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        QuickTip.cancel(owner: tipOwner)
-        super.mouseDown(with: event)
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window == nil { QuickTip.cancel(owner: tipOwner) }
     }
 }
 
@@ -1224,96 +1183,6 @@ struct FlowLayout: Layout {
             }
             y += height + lineSpacing
         }
-    }
-}
-
-// MARK: - Grouping sheet
-
-/// The Grouping sheet (Main.html `.gsheet`), opened by `Grouping…` in All's
-/// Filter row: Group by and Then by, Sort, then the order of each chosen
-/// value's groups, changed by dragging a row. A change applies to the list
-/// at once. Shown inside the popover or the window; Done closes it.
-struct GroupingSheet: View {
-    @ObservedObject var model: AccountViewModel
-    var done: () -> Void
-    @Environment(\.textScale) var k
-
-    var body: some View {
-        let options = model.options
-        ZStack(alignment: .top) {
-            Color.black.opacity(0.12)
-                .contentShape(Rectangle())
-                .onTapGesture {}
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Grouping").font(.system(size: 13 * k, weight: .semibold))
-                HStack(spacing: 8) {
-                    Text("Group by").font(.system(size: 11 * k, weight: .semibold)).foregroundColor(Palette.text.color)
-                    PullDown(title: options.groupBy.title, toolTip: "Group by", items: GroupBy.allCases.map { value in
-                        IconMenuItem(value.title, checked: value == options.groupBy) { model.setGroupBy(value) }
-                    })
-                    Text("Then by").font(.system(size: 11 * k, weight: .semibold)).foregroundColor(Palette.text.color)
-                    PullDown(
-                        title: options.thenByTitle, toolTip: "Then by", enabled: options.groupBy != .none,
-                        items: options.thenByChoices.map { value in
-                            IconMenuItem(value.title, checked: value == options.thenBy) { model.setThenBy(value) }
-                        }
-                    )
-                    Spacer(minLength: 0)
-                }
-                HStack(spacing: 8) {
-                    Text("Sort").font(.system(size: 11 * k, weight: .semibold)).foregroundColor(Palette.text.color)
-                    PullDown(title: options.sort.title, toolTip: "Sort", items: Self.sortItems(options) { model.setSort($0) })
-                    Spacer(minLength: 0)
-                }
-                ForEach([options.groupBy, options.thenBy].filter { $0 != .none }, id: \.self) { by in
-                    Text("Order of " + by.title).font(.system(size: 11 * k, weight: .semibold)).foregroundColor(Palette.text.color)
-                    GroupOrderList(model: model, by: by)
-                }
-                HStack {
-                    Spacer()
-                    SettingsButton(title: "Done", action: done)
-                }
-            }
-            .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Palette.settingsBackground.color)
-                    .shadow(color: .black.opacity(0.22), radius: 15, y: 12)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.border.color, lineWidth: 1))
-            .padding(EdgeInsets(top: 118, leading: 20, bottom: 20, trailing: 20))
-        }
-    }
-
-    /// The menu of Sort: the two orders, the current one checked.
-    static func sortItems(_ options: ListOptions, choose: @escaping (ShiibarGhCore.SortOrder) -> Void) -> [IconMenuItem?] {
-        ShiibarGhCore.SortOrder.allCases.map { order in
-            IconMenuItem(order.title, checked: order == options.sort) { choose(order) }
-        }
-    }
-}
-
-/// One group order, its rows moved by dragging (List `onMove`).
-struct GroupOrderList: View {
-    @ObservedObject var model: AccountViewModel
-    var by: GroupBy
-    @Environment(\.textScale) var k
-
-    var body: some View {
-        let groups = model.groups(by)
-        List {
-            ForEach(groups) { group in
-                HStack(spacing: 8) {
-                    Text("\u{2261}").foregroundColor(Palette.tertiary.color)
-                    Text(group.title).lineLimit(1)
-                }
-                .font(.system(size: 12 * k))
-            }
-            .onMove { source, destination in model.moveGroups(by, from: source, to: destination) }
-        }
-        .listStyle(.plain)
-        .frame(height: min(CGFloat(groups.count), 6) * 24 * k + 4)
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.border.color, lineWidth: 1))
     }
 }
 

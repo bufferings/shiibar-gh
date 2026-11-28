@@ -438,15 +438,17 @@ final class PerfRunner: NSObject {
     private func run() async {
         guard await waitFor("the account", { !app.accounts.isEmpty }), let account = app.accounts.first else { return finish() }
         // Group by Repository, Then by None, every "+ N more PRs" expanded:
-        // the keys come from the daemon's list before the window opens.
-        app.store.setOptions(ListOptions(groupBy: .repository, thenBy: .none), account: account.id)
+        // the keys come from the daemon's list before the window opens. Group
+        // by is set on the account's model below too: an account starts at
+        // None (DESIGN.md, "Updating from 0.10"), so the run sets it.
+        let measured = ListOptions(groupBy: .repository, thenBy: .none)
         app.store.setLastTab(.all, account: account.id, surface: .window)
         app.store.setWindowFrame(NSStringFromRect(NSRect(x: 120, y: 80, width: 460, height: 760)), account: account.id)
         if let cards = try? await app.api.list(.app(account.login)) {
             var keys: Set<String> = []
             for tab in ListTab.allCases {
                 for section in Listing.sections(
-                    tab: tab, cards: cards, account: account, options: ListOptions(), orders: [:],
+                    tab: tab, cards: cards, account: account, options: measured, orders: [:],
                     repositories: Listing.knownRepositories([], cards: cards),
                     folding: .init(visibility: Visibility(filter: ListFilter(muted: .show), kept: []), labels: true)
                 ) {
@@ -456,15 +458,18 @@ final class PerfRunner: NSObject {
             app.store.setExpanded(keys, account: account.id)
         }
         let data = app.viewModel(account.id)
+        data.setGroupBy(measured.groupBy)
+        data.setThenBy(measured.thenBy)
         steps.prepare?(data)
         // `SHIIBAR_GH_PERF_MUTED=off` measures with the Filter's Muted at
         // Hide; Show (the condition of DESIGN.md, "Speed of operation": the
-        // rest at the defaults, `Filter` closed) otherwise.
+        // rest at the defaults) otherwise. Detailed, no card opened or
+        // closed against it.
         let muted = ProcessInfo.processInfo.environment["SHIIBAR_GH_PERF_MUTED"] != "off"
         for tab in ListTab.allCases {
             data.setFilter(ListFilter(muted: muted ? .show : .hide), tab: tab)
-            data.setFilterOpen(false, tab: tab)
         }
+        data.setCompact(false)
         // `SHIIBAR_GH_PERF_SURFACE=popover` measures the popover instead of
         // the window.
         let popover = ProcessInfo.processInfo.environment["SHIIBAR_GH_PERF_SURFACE"] == "popover"
@@ -799,11 +804,11 @@ final class PerfRunner: NSObject {
         QuickTip.schedule("Copy link", owner: QuickTip.Owner(), appearance: nil)
         await map("tooltip pending")
         QuickTip.cancel()
-        // The Grouping sheet shown and closed.
-        list.showsGrouping = true
+        // The Grouping window shown and closed.
+        list.openGrouping()
         await pause(0.3)
-        list.showsGrouping = false
-        await map("after the Grouping sheet")
+        list.closeGrouping()
+        await map("after the Grouping window")
         // Keep on top off and on (the window's level).
         list.data.toggleKeepOnTop()
         await map("Keep on top off")
@@ -1304,15 +1309,15 @@ final class PerfRunner: NSObject {
         await run("All Compact: Group by Repository") { data.setGroupBy(.repository) }
         await run("All Compact: sort by added") { data.setSort(.recentlyAdded) }
         await run("All Compact: sort by recent activity") { data.setSort(.recentActivity) }
-        // Sort from the Grouping sheet (opened by `Grouping…`): the list
-        // behind it changes at once.
+        // Sort from the Grouping window (opened by the Group button): the
+        // list behind it changes at once.
         list.openGrouping()
         await pause(0.6)
-        await run("All Compact: Grouping sheet, sort by added") { data.setSort(.recentlyAdded) }
-        await run("All Compact: Grouping sheet, sort by recent activity") { data.setSort(.recentActivity) }
-        await run("All Compact: Grouping sheet, Group by Owner") { data.setGroupBy(.owner) }
-        await run("All Compact: Grouping sheet, Group by Repository") { data.setGroupBy(.repository) }
-        await run("All Compact: Grouping sheet closed") { list.showsGrouping = false }
+        await run("All Compact: Grouping window, sort by added") { data.setSort(.recentlyAdded) }
+        await run("All Compact: Grouping window, sort by recent activity") { data.setSort(.recentActivity) }
+        await run("All Compact: Grouping window, Group by Owner") { data.setGroupBy(.owner) }
+        await run("All Compact: Grouping window, Group by Repository") { data.setGroupBy(.repository) }
+        await run("All Compact: Grouping window closed") { list.closeGrouping() }
         await run("All Compact: Filter Muted Hide") { list.setMuteChoice(.hide) }
         await run("All Compact: Filter Muted Show") { list.setMuteChoice(.show) }
         await run("All Compact: search") { list.setSearch("repo-01") }
@@ -1536,10 +1541,8 @@ final class PerfRunner: NSObject {
     }
 
     /// W on a card of Done that has `Dismissed in N days`, with Waiting
-    /// emptied first, at a text size and window width where the card's
-    /// line 3 wraps with `Dismissed in N days` and fits without it (then
-    /// back to 12 and the old width): a line whose height changes in the
-    /// same change that removes and inserts lines.
+    /// emptied first: a line that changes in the same change that removes
+    /// and inserts lines.
     private func doneToEmptyWaiting(
         _ tab: PlacementTab, list: SurfaceListModel, window: NSWindow, run: (String, () -> Void) async -> Void
     ) async {
@@ -1553,34 +1556,16 @@ final class PerfRunner: NSObject {
         }
         await pause(1.2)
         let frame = window.frame
-        let table = tableController(window)
-        let margin = frame.width - (table?.widthForMeasurement ?? frame.width)
-        let now = app.now
-        // The first (card, text size, window width) whose line 3 stops
-        // wrapping when `Dismissed in N days` goes.
-        var found: (Card, Int, CGFloat)?
-        search: for card in list.sections.first(where: { $0.key == done })?.cards ?? [] where card.autoDismissAt != nil {
-            var plain = card
-            plain.autoDismissAt = nil
-            for size in stride(from: 18, through: 12, by: -1) {
-                let k = CGFloat(size) / 12
-                for windowWidth in [frame.width, 400, 520, 360, 600, 640] {
-                    let w = windowWidth - margin
-                    func fits(_ c: Card) -> Bool {
-                        LineLayout.line3Fits(CardLine(card: c, section: done, showsTag: false, expanded: false, canDrag: true),
-                                             width: w, k: k, now: now)
-                    }
-                    if !fits(card) && fits(plain) {
-                        found = (card, size, windowWidth)
-                        break search
-                    }
-                }
-            }
-        }
-        guard let (card, size, windowWidth) = found else {
-            log("consistency \(name): no card of Done whose line 3 changes with Dismissed in N days")
+        // A card of Done with `Dismissed in N days`, which W takes out of
+        // Done: the text leaves its line 3 in the same change that removes
+        // and inserts lines (line 3 and line 4 stay apart, so its height
+        // stays).
+        guard let card = list.sections.first(where: { $0.key == done })?.cards.first(where: { $0.autoDismissAt != nil }) else {
+            log("consistency \(name): no card of Done with Dismissed in N days")
             return
         }
+        let size = 12
+        let windowWidth = frame.width
         window.setFrame(NSRect(x: frame.minX, y: frame.minY, width: windowWidth, height: frame.height), display: true)
         for _ in 12..<size {
             app.changeTextSize(.larger)
@@ -1700,11 +1685,11 @@ final class PerfRunner: NSObject {
     }
 
     /// The Filter (DESIGN.md, "Filter"): its settings changed in Review and
-    /// All, its options opened and closed (the line at the top of the list
-    /// stays), the summary appearing in the Filter row and going with
-    /// `Reset` (the line at the top stays), a card read under `Unread only` that hides after
+    /// All, a card closed and opened scrolled (the line at the top of the
+    /// list stays), ↺ Reset appearing in the Filter row and going (the line
+    /// at the top stays), a card read under `Unread only` that hides after
     /// its wait (the selected item stays where it is on the screen), and
-    /// `Reset` hiding a kept card at once.
+    /// ↺ hiding a kept card at once.
     private func filterScenarios(list: SurfaceListModel, window: NSWindow, run: (String, () -> Void) async -> Void) async {
         let controller = { [weak self] in self?.tableController(window) }
         let scroll = listScrollView(in: window)
@@ -1745,67 +1730,59 @@ final class PerfRunner: NSObject {
             await run("\(name) Filter: Muted Show") { list.setMuteChoice(.show) }
             if let scroll { scrollTo(scroll, y: 900) }
             await pause(0.6)
-            for step in ["open", "close"] {
-                let before = controller()?.topLineForMeasurement()
-                await run("\(name) Filter: \(step), scrolled") { list.toggleFilterOpen() }
-                expectSame("\(name) Filter \(step)", before, controller()?.topLineForMeasurement())
+            // A card below the line at the top closed and opened: the line
+            // at the top stays.
+            let top = controller()?.topLineForMeasurement()
+            let below = shownCards(list).map(\.0).first { card in
+                !card.rows.isEmpty && (controller()?.offsetForMeasurement(ofLine: "card:" + card.id).map { $0 > 120 && $0 < 600 } ?? false)
             }
-            list.toggleFilterOpen()
-            await pause(0.6)
+            if let below {
+                for step in ["close", "open"] {
+                    let before = controller()?.topLineForMeasurement()
+                    await run("\(name) card: \(step), scrolled") { list.perform(.toggleOpen(card: below.id)) }
+                    expectSame("\(name) card \(step)", before, controller()?.topLineForMeasurement())
+                }
+            } else {
+                log("consistency \(name) card toggle: no card in view (top \(String(describing: top)))")
+            }
             if tab == .all { await checkShortSurface(list: list, window: window) }
-            await run("\(name) Filter open: Status Draft off") { list.toggleStatus(.draft) }
-            await run("\(name) Filter open: Status Draft on") { list.toggleStatus(.draft) }
-            list.toggleFilterOpen()
+            await run("\(name) Filter: Status Draft off") { list.toggleStatus(.draft) }
+            await run("\(name) Filter: Status Draft on") { list.toggleStatus(.draft) }
             await pause(0.6)
         }
-        // The summary (DESIGN.md, "Filter"): it appears in the Filter row
-        // and goes with `Reset`, the options closed and open.
-        // Review scrolled; Status Closed hides cards of Done only (merged and
-        // closed cards are placed there, at the end), so nothing above the
-        // line at the top changes: that line stays.
+        // ↺ Reset (DESIGN.md, "Filter"): it appears in the Filter row and
+        // goes when pressed. Review scrolled; Status Closed hides cards of
+        // Done only (merged and closed cards are placed there, at the end),
+        // so nothing above the line at the top changes: that line stays.
         list.openTab(.review)
         if let scroll { scrollTo(scroll, y: 0) }
         list.resetFilter()
         await pause(0.6)
-        expect("Review Reset from Muted shown", !list.showsFilterSummary && list.filter.isDefault, "\(list.filter)")
+        expect("Review Reset from Muted shown", !list.showsReset && list.filter.isDefault, "\(list.filter)")
         if let scroll { scrollTo(scroll, y: 600) }
         await pause(0.6)
-        for open in [false, true] {
-            if list.filterOpen != open {
-                list.toggleFilterOpen()
-                await pause(0.6)
-            }
-            let state = open ? "Filter open" : "Filter closed"
-            var before = controller()?.topLineForMeasurement()
-            await run("Review summary appears, \(state)") { list.toggleStatus(.closed) }
-            expectSame("Review summary appears, \(state)", before, controller()?.topLineForMeasurement())
-            expect("Review summary shown, \(state)", list.filterSummary == "Open · Draft · Merged", String(describing: list.filterSummary))
-            before = controller()?.topLineForMeasurement()
-            await run("Review Reset, \(state)") { list.resetFilter() }
-            expectSame("Review Reset, \(state)", before, controller()?.topLineForMeasurement())
-            expect("Review Reset, \(state): the defaults, no summary", list.filter.isDefault && !list.showsFilterSummary && list.filterOpen == open,
-                   "\(list.filter), open \(list.filterOpen)")
-        }
-        if list.filterOpen { list.toggleFilterOpen() }
-        // The Filter row in All (pictures to look at): the defaults, the
-        // options closed; then a summary and `Grouping…` in the row, the
-        // options open with `Reset` enabled under them.
+        var before = controller()?.topLineForMeasurement()
+        await run("Review Reset appears") { list.toggleStatus(.closed) }
+        expectSame("Review Reset appears", before, controller()?.topLineForMeasurement())
+        expect("Review Reset shown", list.showsReset && list.filterControls.contains(.reset), "\(list.filterControls)")
+        before = controller()?.topLineForMeasurement()
+        await run("Review Reset") { list.resetFilter() }
+        expectSame("Review Reset", before, controller()?.topLineForMeasurement())
+        expect("Review Reset: the defaults, no Reset", list.filter.isDefault && !list.showsReset, "\(list.filter)")
+        // The Filter row in All (pictures to look at): the defaults; then
+        // changed, with ↺ and the Group button.
         let shots = ProcessInfo.processInfo.environment["SHIIBAR_GH_PERF_CONSISTENCY"] ?? "/tmp"
         let savedAll = list.data.filter(.all)
         list.openTab(.all)
         list.data.setFilter(ListFilter(), tab: .all)
         await pause(0.6)
-        expect("All Filter row, defaults", list.showsFilterRow && list.filterSummary == nil && list.showsGroupingButton && !list.canResetFilter,
-               "\(list.filter)")
+        expect("All Filter row, defaults", list.showsFilterRow && list.showsGroupButton && !list.showsReset, "\(list.filter)")
         snapshot(window, shots + "/filter-row-all-default.png")
         list.toggleStatus(.closed)
         list.setUnreadOnly(true)
-        list.toggleFilterOpen()
         await pause(0.6)
-        expect("All Filter row, changed", list.filterSummary == "Open · Draft · Merged · Unread only" && list.showsGroupingButton
-               && list.canResetFilter && list.showsFilterOptions, String(describing: list.filterSummary))
+        expect("All Filter row, changed", list.showsGroupButton && list.showsReset, "\(list.filter)")
         snapshot(window, shots + "/filter-row-all-changed.png")
-        list.toggleFilterOpen()
         list.data.setFilter(savedAll, tab: .all)
         list.openTab(.review)
         list.setMuteChoice(.show)
@@ -1890,14 +1867,14 @@ final class PerfRunner: NSObject {
         await pause(0.6)
     }
 
-    /// With the options open in a short window, the list keeps 100 points
-    /// (at text size 12) and the options scroll inside (DESIGN.md,
-    /// "Filter"). 330 points: short enough that the three option lines do
-    /// not fit beside the list's 100.
+    /// The least height of a short window (DESIGN.md, "Minimum height"):
+    /// the window cannot be made lower than it, the list keeps 100 points
+    /// (at text size 12) there, and a failure band takes its room from the
+    /// list without changing the height.
     private func checkShortSurface(list: SurfaceListModel, window: NSWindow) async {
         let frame = window.frame
         defer { window.setFrame(frame, display: true) }
-        window.setFrame(NSRect(x: frame.minX, y: frame.maxY - 330, width: frame.width, height: 330), display: true)
+        window.setFrame(NSRect(x: frame.minX, y: frame.maxY - 200, width: frame.width, height: 200), display: true)
         await pause(0.8)
         consistencyChecks += 1
         let root = window.contentView.flatMap { view -> SurfaceRoot? in
@@ -1909,27 +1886,15 @@ final class PerfRunner: NSObject {
             }
             return nil
         }
-        // The window cannot be made lower than its least height for the
-        // text size (the options at their full height, the list's minimum).
         let k = CGFloat(TextSize.ratio(app.textSize))
         let lowest = window.frame.height
         let listHeight = root?.frames.list?.height ?? 0
         // A warning band (the measurement data's account has no token) takes
         // its room from the list at the least height.
         let hasWarning = !(app.account(list.data.accountId)?.warnings.isEmpty ?? true) && !PerfMode.hidesBanners
-        let directory = ProcessInfo.processInfo.environment["SHIIBAR_GH_PERF_CONSISTENCY"]
-        if let directory { snapshot(window, directory + "/short-window-open.png") }
-        // Closing and opening the options at that height changes nothing
-        // but the list's share.
-        let open = list.showsFilterOptions
-        list.toggleFilterOpen()
-        await pause(0.8)
-        let closedHeight = window.frame.height
-        let closedList = root?.frames.list?.height ?? 0
-        if let directory { snapshot(window, directory + "/short-window-closed.png") }
-        list.toggleFilterOpen()
-        await pause(0.8)
-        let reopened = window.frame.height
+        if let directory = ProcessInfo.processInfo.environment["SHIIBAR_GH_PERF_CONSISTENCY"] {
+            snapshot(window, directory + "/short-window.png")
+        }
         // A failure band comes and goes: the height stays, the list gives
         // it its room.
         let listBefore = root?.frames.list?.height ?? 0
@@ -1941,15 +1906,11 @@ final class PerfRunner: NSObject {
         await pause(0.8)
         let unbanded = window.frame.height
         log("consistency short window: a failure band: height \(lowest) -> \(banded) -> \(unbanded), list \(listBefore) -> \(listBanded)")
-        let area = FilterOptionsLayout.areaHeight(filter: list.filter, width: window.contentView?.bounds.width ?? 0, k: k)
-        if open, listHeight >= 100 * k - 0.5 || hasWarning, abs(closedHeight - lowest) < 0.5, abs(reopened - lowest) < 0.5,
-           abs(banded - lowest) < 0.5, abs(unbanded - lowest) < 0.5, listBanded < listBefore,
-           abs(closedList - listHeight - FilterOptionsLayout.openShift(area: area, bandFirst: list.startsWithBand)) < 1.5 {
-            log(String(format: "consistency short window: lowest %.0f pt; the list keeps %.0f pt with the options open (%.0f closed); the options' area %.1f pt; open and close keep the height",
-                       lowest, listHeight, closedList, area))
+        if listHeight >= 100 * k - 0.5 || hasWarning, abs(banded - lowest) < 0.5, abs(unbanded - lowest) < 0.5, listBanded < listBefore {
+            log(String(format: "consistency short window: lowest %.0f pt; the list keeps %.0f pt", lowest, listHeight))
         } else {
             consistencyFailures += 1
-            log("consistency short window: FAIL lowest \(lowest), closed \(closedHeight), reopened \(reopened), list \(listHeight) open / \(closedList) closed, options open \(open), area \(area)")
+            log("consistency short window: FAIL lowest \(lowest), list \(listHeight), banded \(banded), unbanded \(unbanded)")
             notes.append("short window: FAIL list \(listHeight) pt")
         }
     }
@@ -2061,27 +2022,20 @@ final class PerfRunner: NSObject {
             let menu = list.rightClick(.header(card: card.id)).compactMap { $0?.title }
             log("menu of muted \(card.pr): \(menu.joined(separator: " | "))")
         }
-        // The Filter: the summary with `Reset` (the options closed),
-        // the options open in All and in Review, the accent-colored dot, Compact on.
+        // The Filter row: settings changed with ↺ and the unread marks in
+        // All, then in Review; Compact on.
         let saved = list.filter
         list.setMuteChoice(.hide)
         list.toggleStatus(.merged)
         list.toggleStatus(.closed)
         list.setUnreadOnly(true)
         await pause(0.8)
-        snapshot(window, directory + "/filter-closed\(suffix).png")
-        list.toggleFilterOpen()
-        await pause(0.8)
-        snapshot(window, directory + "/filter-open-all\(suffix).png")
-        // Open or closed is kept per tab: All closes, Review opens.
-        list.toggleFilterOpen()
+        snapshot(window, directory + "/filter-row-all\(suffix).png")
         list.openTab(.review)
-        list.toggleFilterOpen()
         list.setMuteChoice(.show)
         list.setUnreadOnly(true)
         await pause(0.8)
-        snapshot(window, directory + "/filter-open-review\(suffix).png")
-        list.toggleFilterOpen()
+        snapshot(window, directory + "/filter-row-review\(suffix).png")
         list.setUnreadOnly(false)
         list.setMuteChoice(.show)
         list.toggleCompact()
@@ -2144,12 +2098,11 @@ final class PerfRunner: NSObject {
         snapshot(window, directory + "/dismissed-search\(suffix).png")
         list.setSearch("")
         list.closeDismissedList()
-        // The least height at 9, 12 and 18 with the options open (the list
-        // scrolled under the box: the strip of background between them);
-        // at 12, a failure band coming and going leaves the height as it is
-        // and takes its room from the list.
+        // The least height and width at 9, 12 and 18 (the list scrolled
+        // under the Filter row: the strip of background between them); at
+        // 12, a failure band coming and going leaves the height as it is and
+        // takes its room from the list.
         list.openTab(.all)
-        if !list.filterOpen { list.toggleFilterOpen() }
         let frame = window.frame
         func root() -> SurfaceRoot? {
             var queue = window.contentView.map { [$0] } ?? []
@@ -2176,15 +2129,16 @@ final class PerfRunner: NSObject {
                 let height = surfaces.resizePopover(to: 300)
                 await pause(1)
                 log("lowest popover at \(size): \(height) pt, list \(listHeight()) pt")
-                snapshot(window, directory + "/options-lowest-popover-\(size)\(suffix).png")
+                snapshot(window, directory + "/lowest-popover-\(size)\(suffix).png")
                 continue
             }
-            window.setFrame(NSRect(x: frame.minX, y: frame.maxY - 300, width: frame.width, height: 300), display: true)
+            window.setFrame(NSRect(x: frame.minX, y: frame.maxY - 300, width: 300, height: 300), display: true)
             await pause(1)
             if let scroll = listScrollView(in: window) { scrollTo(scroll, y: 300) }
             await pause(0.8)
-            log("lowest window at \(size): \(window.frame.height) pt, content minimum \(window.contentMinSize.height), list \(listHeight()) pt")
-            snapshot(window, directory + "/options-lowest-\(size)\(suffix).png")
+            let content = window.contentRect(forFrameRect: window.frame).size
+            log("lowest window at \(size): \(content.width) x \(content.height) pt content, content minimum \(window.contentMinSize), list \(listHeight()) pt")
+            snapshot(window, directory + "/lowest-\(size)\(suffix).png")
             guard size == 12 else { continue }
             // A failure band: a Restore the daemon refuses (the card is not
             // dismissed).
@@ -2192,14 +2146,13 @@ final class PerfRunner: NSObject {
             if let card = shownCards(list).first?.0 { list.data.restore(card.id) }
             await pause(1)
             let with = (window.frame.height, listHeight())
-            snapshot(window, directory + "/options-lowest-12-band\(suffix).png")
+            snapshot(window, directory + "/lowest-12-band\(suffix).png")
             for _ in 0..<30 where list.data.failure != nil { await pause(0.5) }
             await pause(0.8)
             let after = (window.frame.height, listHeight())
             log("lowest window at 12 with a failure band (\(list.data.failure == nil ? "gone" : "still there")): height \(before.0) -> \(with.0) -> \(after.0), list \(before.1) -> \(with.1) -> \(after.1)")
         }
         app.changeTextSize(.reset)
-        list.toggleFilterOpen()
         window.setFrame(frame, display: true)
         await pause(1)
     }
@@ -2482,10 +2435,10 @@ final class PerfRunner: NSObject {
         list.toggleCompact()
     }
 
-    /// The Filter (DESIGN.md, "Speed of operation"): a setting changed, and
-    /// the options opened and closed, in All and Review. Measured with
-    /// `Filter` closed and Muted Show, the rest at the defaults, between
-    /// the operations.
+    /// The Filter and the cards' open state (DESIGN.md, "Speed of
+    /// operation"): a setting changed, and a card closed and opened with
+    /// its toggle, ← and →, in All and Review. Measured with Muted Show,
+    /// the rest at the defaults, Detailed, between the operations.
     private func filterOperations(list: SurfaceListModel, window: NSWindow) async {
         for tab in [ListTab.all, .review] {
             list.openTab(tab)
@@ -2502,11 +2455,30 @@ final class PerfRunner: NSObject {
                 samples.append(await measure("filter", "\(tab.title) Muted \(choice.title)") { list.setMuteChoice(choice) })
             }
             record("\(tab.title) Filter change (Muted)", samples)
+            // A card in view with rows: closed and opened by its toggle,
+            // then by ← and → with its heading selected.
+            guard let card = shownCards(list).map(\.0).first(where: { !$0.rows.isEmpty && steps.inView?(list, $0.id) != false }) else {
+                notes.append("\(tab.title) card open/close: no card with rows in view")
+                continue
+            }
             samples = []
             for i in 0..<10 {
-                samples.append(await measure("filter", "\(tab.title) \(i % 2 == 0 ? "open" : "close")") { list.toggleFilterOpen() })
+                samples.append(await measure("open", "\(tab.title) toggle \(i % 2 == 0 ? "close" : "open")") {
+                    list.perform(.toggleOpen(card: card.id))
+                })
             }
-            record("\(tab.title) Filter open/close", samples)
+            record("\(tab.title) Card open/close (toggle)", samples)
+            list.select(.header(card: card.id))
+            await pause(0.3)
+            samples = []
+            for i in 0..<10 {
+                let close = i % 2 == 0
+                samples.append(await measure("open", "\(tab.title) \(close ? "\u{2190}" : "\u{2192}")") {
+                    list.press(close ? .hideActivity : .showActivity)
+                })
+            }
+            record("\(tab.title) Card open/close (\u{2190} \u{2192})", samples)
+            list.clearSelection()
         }
     }
 

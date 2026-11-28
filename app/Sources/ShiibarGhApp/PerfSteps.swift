@@ -12,7 +12,12 @@ enum PerfSteps {
             if let card { CardDragController.of(list).hoverForMeasurement(card: card.id) }
         },
         stopAutoScroll: { list in CardDragController.of(list).endMeasurement() },
-        prepare: nil,
+        // All grouped by Repository, Then by None (DESIGN.md, "Speed of
+        // operation"): an account starts at None in 0.11.
+        prepare: { data in
+            data.setGroupBy(.repository)
+            data.setThenBy(.none)
+        },
         inView: { list, card in CardDragController.of(list).isVisible(.header(card: card)) },
         describe: { list in
             let table = CardDragController.of(list).scrollView?.documentView as? NSTableView

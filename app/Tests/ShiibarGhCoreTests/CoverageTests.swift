@@ -120,8 +120,7 @@ final class StoreTests: XCTestCase {
     /// DESIGN.md, "Colors": on light the list's ground is the control
     /// background with 10% system gray and the band system gray at 0.12; on
     /// dark the ground is the window background with 30% black and the band
-    /// system gray at 0.08. The Filter options' grounds differ by 0.10 or
-    /// more between off and on in either appearance.
+    /// system gray at 0.08.
     func testTheGroundAndTheBandValues() {
         XCTAssertEqual(Palette.lightGroundGray, 0.10)
         let light = Palette.background.resolved(dark: false)
@@ -140,8 +139,17 @@ final class StoreTests: XCTestCase {
             let band = Palette.band.resolved(dark: dark)
             XCTAssertEqual(band.redComponent, gray.resolved(dark: dark).redComponent, accuracy: 0.001, "dark=\(dark)")
         }
-        XCTAssertEqual(Palette.optionOff.resolved(dark: false).alphaComponent, 0.04, accuracy: 0.001)
-        XCTAssertEqual(Palette.optionOff.resolved(dark: true).alphaComponent, 0.06, accuracy: 0.001)
+        // The ground of a button that is on (DESIGN.md, "Colors"): system
+        // gray at 0.16; a card's outer border black at 0.20 on light, white
+        // at 0.24 on dark.
+        XCTAssertEqual(Palette.fill.resolved(dark: false).alphaComponent, 0.16, accuracy: 0.001)
+        XCTAssertEqual(Palette.fill.resolved(dark: false).redComponent, gray.resolved(dark: false).redComponent, accuracy: 0.001)
+        let lightBorder = Palette.cardBorder.resolved(dark: false)
+        XCTAssertEqual(lightBorder.alphaComponent, 0.20, accuracy: 0.001)
+        XCTAssertEqual(lightBorder.redComponent, 0, accuracy: 0.001)
+        let darkBorder = Palette.cardBorder.resolved(dark: true)
+        XCTAssertEqual(darkBorder.alphaComponent, 0.24, accuracy: 0.001)
+        XCTAssertEqual(darkBorder.redComponent, 1, accuracy: 0.001)
     }
 
     /// Text grays are the label colors; the selection is the accent color

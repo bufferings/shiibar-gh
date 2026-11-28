@@ -24,12 +24,16 @@ final class HeaderAndWindowTests: XCTestCase {
         )
     }
 
-    /// DESIGN.md, "Screens", "Open in window": the popover has Refresh,
-    /// Open in window, Settings, ⌄; the window Refresh, Open in popover,
-    /// the pin, Settings, ⌄.
+    /// DESIGN.md, "Screens", "Open in window": the popover has Mark all as
+    /// read, Refresh, Open in window, Settings, ⌄; the window Mark all as
+    /// read, Refresh, Open in popover, the pin, Settings, ⌄.
     func testTheButtonsOfThePopoverAndTheWindow() {
-        XCTAssertEqual(Header.buttons(surface: .popover, canOpenWindow: true), [.refresh, .openWindow, .settings, .more])
-        XCTAssertEqual(Header.buttons(surface: .window, canOpenWindow: false), [.refresh, .openPopover, .pin, .settings, .more])
+        XCTAssertEqual(Header.buttons(surface: .popover, canOpenWindow: true), [.markRead, .refresh, .openWindow, .settings, .more])
+        XCTAssertEqual(Header.buttons(surface: .window, canOpenWindow: false), [.markRead, .refresh, .openPopover, .pin, .settings, .more])
+        XCTAssertEqual(MarkAllReadButton.help, "Mark all as read (\u{21E7}R)")
+        XCTAssertEqual(MarkAllReadButton.disabledOpacity, 0.4)
+        XCTAssertEqual(BoardIcons.markAllRead.elements, [.path("M1.5 8.5l3 3 6-7"), .path("M8.2 10.9l.6.6 6-7")])
+        XCTAssertEqual(BoardIcons.markAllRead.lineWidth, 1.5)
         XCTAssertEqual(Header.refreshHelp, "Refresh (\u{2318}R)")
         // The header lays them out without trouble at both widths.
         _ = Probe.host(header(.popover), width: 460)
@@ -264,8 +268,8 @@ final class HeaderAndWindowTests: XCTestCase {
     func testTheHeaderRefreshDoesNotStartTwice() {
         let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
         let app = AppModel(
-            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: FilterBoxTests.NoOpener(),
-            notifier: FilterBoxTests.NoNotifier()
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
         )
         Self.kept.append(app)
         app.handle(.snapshot(accounts: [Account(id: "1001", login: "example-user")], keychain: .known(.ok), dbUnreadable: false))
@@ -280,8 +284,8 @@ final class HeaderAndWindowTests: XCTestCase {
     func testCommandRDoesNothingWhileRefreshing() async throws {
         let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
         let app = AppModel(
-            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: FilterBoxTests.NoOpener(),
-            notifier: FilterBoxTests.NoNotifier()
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
         )
         Self.kept.append(app)
         app.handle(.snapshot(accounts: [Account(id: "1001", login: "example-user")], keychain: .known(.ok), dbUnreadable: false))
@@ -406,13 +410,13 @@ final class HeaderAndWindowTests: XCTestCase {
     }
 
     /// ⌘R through the surface's key handling: Refresh in the list, the
-    /// search field and the Dismissed list; nothing while the Grouping sheet
+    /// search field and the Dismissed list; nothing while the Grouping window
     /// or the × confirmation shows (DESIGN.md, "Keyboard").
     func testCommandRThroughTheSurfacesKeys() {
         let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
         let app = AppModel(
-            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: FilterBoxTests.NoOpener(),
-            notifier: FilterBoxTests.NoNotifier()
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
         )
         let data = app.viewModel("1001")
         Self.kept += [app, data]
@@ -423,7 +427,7 @@ final class HeaderAndWindowTests: XCTestCase {
             XCTAssertEqual(SurfaceController.decide(r, model: list, typing: false), .refresh, "\(surface)")
             XCTAssertEqual(SurfaceController.decide(r, model: list, typing: true), .refresh, "\(surface): the search field")
             list.showsGrouping = true
-            XCTAssertEqual(SurfaceController.decide(r, model: list, typing: false), .ignore, "\(surface): the Grouping sheet")
+            XCTAssertEqual(SurfaceController.decide(r, model: list, typing: false), .ignore, "\(surface): the Grouping window")
             XCTAssertEqual(SurfaceController.decide(r, model: list, typing: true), .ignore)
             list.showsGrouping = false
         }
@@ -433,25 +437,26 @@ final class HeaderAndWindowTests: XCTestCase {
     static var kept: [AnyObject] = []
 
     /// DESIGN.md, "Minimum height": the least height the surface reports
-    /// for text sizes 9, 12 and 18 (the Filter's options open, no band), laid
-    /// out offscreen at the popover's width for the text size: the popover
-    /// with the header's band, the window's content with the row only (the
-    /// title bar is the band). The fixed part, the Filter row (24), the
-    /// options' area (2 + 62 + 6), the list's minimum (100) and the key
-    /// hints, never under 300: at 9 both come to less than 300.
+    /// for text sizes 9, 12 and 18 (no band), laid out offscreen at the
+    /// popover's width for the text size: the popover with the header's
+    /// band, the window's content with the row only (the title bar is the
+    /// band). The fixed part with the Filter row (26) and the room under it
+    /// (6), the list's minimum (100) and the key hints, never under 300:
+    /// 0.10's values without the options' 62k (DESIGN.md, "Minimum
+    /// height": 300, 300, 404 and 300, 300, 372).
     func testTheLeastHeights() async throws {
         // The popover: the window's content and the band, which does not
         // follow the text size.
         let band = AccountBand.height
         let want: [Int: (popover: CGFloat, window: CGFloat)] = [
-            9: (300, 300), 12: (327 + band, 327), 18: (465 + band, 465),
+            9: (300, 300), 12: (max(300, 265 + band), 300), 18: (372 + band, 372),
         ]
         for (size, heights) in want.sorted(by: { $0.key < $1.key }) {
             for surface in [Surface.popover, .window] {
                 let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
                 let app = AppModel(
                     api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()),
-                    opener: FilterBoxTests.NoOpener(), notifier: FilterBoxTests.NoNotifier()
+                    opener: NoServices.Opener(), notifier: NoServices.Notifier()
                 )
                 app.handle(.configChanged(key: TextSize.configKey, value: .int(Int64(size))))
                 let data = app.viewModel("1001")
@@ -471,7 +476,6 @@ final class HeaderAndWindowTests: XCTestCase {
                 window.contentView = root
                 root.frame = NSRect(x: 0, y: 0, width: width, height: 900)
                 list.openTab(.all)
-                if !list.filterOpen { list.toggleFilterOpen() }
                 for _ in 0..<100 where reported == nil {
                     root.layoutSubtreeIfNeeded()
                     try await Task.sleep(nanoseconds: 20_000_000)

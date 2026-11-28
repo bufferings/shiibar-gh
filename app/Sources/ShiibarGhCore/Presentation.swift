@@ -292,9 +292,12 @@ public enum RowText {
         case .checksFailed: return "Checks failed"
         case .checksPassed: return "Checks passed"
         case .conflicts: return "Conflicts"
+        case .conflictsResolved: return "Conflicts resolved"
         case .mergeable: return "Mergeable"
         case .readyForReview: return "Ready for review"
         case .convertedToDraft: return "Converted to draft"
+        case .autoMergeEnabled: return "Auto-merge enabled"
+        case .autoMergeDisabled: return "Auto-merge disabled"
         case .mergeQueueAdded: return "Added to merge queue"
         case .mergeQueueRemoved: return "Removed from merge queue"
         case .merged: return "Merged"
@@ -377,7 +380,7 @@ public struct RowPresentation: Equatable {
     /// Reaction show no one.
     public static func showsActor(_ kind: RowKind?) -> Bool {
         switch kind {
-        case .checksFailed, .checksPassed, .changesRequested, .conflicts, .mergeable, .reaction, nil:
+        case .checksFailed, .checksPassed, .changesRequested, .conflicts, .conflictsResolved, .mergeable, .reaction, nil:
             return false
         default:
             return true
@@ -805,8 +808,11 @@ public enum SettingsText {
     public static let eventGroups: [(String, [EventKind])] = [
         ("Reviews and mentions", [.reviewRequested, .teamReviewRequested, .assigned, .myReview, .mentioned, .teamMentioned]),
         ("Comments", [.comment, .commentOther, .reply, .replyMentioned, .reaction]),
-        ("My pull requests", [.approved, .changesRequested, .checksFailed, .checksPassed, .conflicts, .mergeable]),
-        ("Any pull request", [.readyForReview, .convertedToDraft, .mergeQueueAdded, .mergeQueueRemoved, .mergedClosed, .reopened]),
+        ("My pull requests", [.approved, .changesRequested, .checksFailed, .checksPassed, .conflicts, .conflictsResolved, .mergeable]),
+        (
+            "Any pull request",
+            [.readyForReview, .convertedToDraft, .autoMergeEnabled, .autoMergeDisabled, .mergeQueueAdded, .mergeQueueRemoved, .mergedClosed, .reopened]
+        ),
     ]
 
     public static func eventTitle(_ kind: EventKind) -> String {
@@ -827,9 +833,12 @@ public enum SettingsText {
         case .checksFailed: return "Checks failed"
         case .checksPassed: return "Checks passed"
         case .conflicts: return "Conflicts"
+        case .conflictsResolved: return "Conflicts resolved"
         case .mergeable: return "Mergeable"
         case .readyForReview: return "Ready for review"
         case .convertedToDraft: return "Converted to draft"
+        case .autoMergeEnabled: return "Auto-merge enabled"
+        case .autoMergeDisabled: return "Auto-merge disabled"
         case .mergeQueueAdded: return "Added to merge queue"
         case .mergeQueueRemoved: return "Removed from merge queue"
         case .mergedClosed: return "Merged / Closed"
@@ -897,6 +906,23 @@ public enum DismissedText {
 
     public static func confirmAllText(keepDays: Int64) -> String {
         "They move to the Dismissed list and are removed after " + RelativeTime.days(keepDays) + ". You can restore them from there."
+    }
+
+    /// The confirmation of `Remove from Dismissed…` (DESIGN.md, "Dismissed
+    /// list", "Remove from Dismissed"): the count of cards it was asked
+    /// for, the PR when one.
+    /// No `Don't ask again` and no days: the days left differ per card.
+    public static func removeTitle(cards: [Card]) -> String {
+        if cards.count == 1, let card = cards.first {
+            return "Remove \(Warnings.prLabel(card.pr)) from Dismissed?"
+        }
+        return "Remove \(cards.count) pull requests from Dismissed?"
+    }
+
+    public static func removeText(count: Int) -> String {
+        count == 1
+            ? "It is removed now, without waiting for the days left. It still comes back on a mention, reply, review request, assignment or reopen."
+            : "They are removed now, without waiting for the days left. They still come back on a mention, reply, review request, assignment or reopen."
     }
 
     /// The text button at the right of Done's heading.
