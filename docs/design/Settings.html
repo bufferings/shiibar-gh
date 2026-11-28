@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>shiibar-gh — Settings: Accounts</title>
 <style>
-/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent). Literal hex values are fixed colors. */
+/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent); --unread is the fixed unread blue (systemBlue). Only Settings uses --accent for controls. Literal hex values are fixed colors. */
 :root{--ground:#F5F5F5;--card:#FFFFFF;--window:#FFFFFF;--separator:rgba(0,0,0,.1);--label:rgba(0,0,0,.85);--secondary:rgba(0,0,0,.5);--tertiary:rgba(0,0,0,.26);--placeholder:rgba(0,0,0,.5);--accent:#007AFF;--accent-line:rgba(0,122,255,.5);--selection:rgba(0,122,255,.16);--band:rgba(142,142,147,.12);--fill:rgba(142,142,147,.16);--warning-band:rgba(255,204,0,.18)}
 body{margin:0}
 a{color:var(--accent);text-decoration:none}a:hover{color:var(--accent)}
@@ -223,6 +223,10 @@ body{margin:0;padding:24px;background:#e9e9ee}
    #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); group boxes stay --card. Dark is not verified. */
 :root{--window-ground:#EFEFEF}
 .win,.titlebar,.side,.pane,.sheet{background:var(--window-ground)}
+/* 0.11: the unread marks are the fixed unread blue (systemBlue), never the user's accent color (DESIGN.md, Colors) */
+:root{--unread:#0088FF}
+.dk{--unread:#0091FF}
+.dot,.bdot,.sdot,.fx .bdg2{background:var(--unread)}
 </style>
 </head>
 <body>
