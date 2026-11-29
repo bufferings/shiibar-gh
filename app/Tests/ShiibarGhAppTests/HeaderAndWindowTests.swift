@@ -574,10 +574,17 @@ final class HeaderAndWindowTests: XCTestCase {
         SettingsFocus.clear(window)
         XCTAssertTrue(window.firstResponder === window, "no focus at once")
         // A field that takes the focus in the same turn (as SwiftUI may put
-        // it while showing the window) loses it on the next.
+        // it while showing the window) loses it on the next. The main queue
+        // runs in order, so `turned` is set right after the clear's second
+        // step.
+        var turned = false
+        DispatchQueue.main.async { turned = true }
         window.makeFirstResponder(field)
+        XCTAssertFalse(turned, "the field takes the focus before the next turn")
+        XCTAssertTrue(fieldFocused(), "the field has the focus until the next turn")
         spin()
-        XCTAssertTrue(window.firstResponder === window, "no focus after the turn")
+        XCTAssertTrue(turned, "the next turn has come")
+        XCTAssertTrue(window.firstResponder === window, "no focus after the turn: \(String(describing: window.firstResponder))")
 
         let follow = SettingsFocus.follow(settings, in: window)
         XCTAssertEqual(window.title, "General")

@@ -271,6 +271,22 @@ enum Probe {
     }
 }
 
+/// A window that is never shown, with a backing scale fixed by the test
+/// instead of taken from the screen: AppKit and SwiftUI place views on the
+/// pixel grid of the window's backing scale, so a test that measures
+/// positions runs at both 1 (a display that is not Retina) and 2 whatever
+/// screen it runs on.
+final class ScaledWindow: NSWindow {
+    let scale: CGFloat
+
+    init(contentRect: NSRect, scale: CGFloat) {
+        self.scale = scale
+        super.init(contentRect: contentRect, styleMask: [.borderless], backing: .buffered, defer: true)
+    }
+
+    override var backingScaleFactor: CGFloat { scale }
+}
+
 /// The search row, and the search field (an NSTextField) in it.
 @MainActor
 enum SearchRowProbe {
