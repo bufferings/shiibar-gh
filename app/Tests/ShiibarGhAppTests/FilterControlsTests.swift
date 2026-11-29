@@ -166,7 +166,7 @@ final class FilterControlsTests: XCTestCase {
         view.press = { pressed.append($0) }
         view.state = FilterRowState(
             controls: Self.all, filter: ListFilter(muted: .hide, statuses: [.open, .draft, .merged]), groupBy: .repository,
-            hidden: HiddenUnread(count: 2, hiders: ["Closed", "Muted"])
+            hidden: HiddenUnread(hiders: ["Closed", "Muted"])
         )
         let parts = view.accessibilityParts
         XCTAssertEqual(parts.map(\.control), Self.all)

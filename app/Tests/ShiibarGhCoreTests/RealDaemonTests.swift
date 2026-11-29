@@ -132,8 +132,8 @@ final class RealDaemonTests: XCTestCase {
             ],
             "succeeded_owners": ["example-org"],
         ]])
-        try await wait { model.account("1000001")?.unread == true }
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(try XCTUnwrap(model.account("1000001"))), "Shiibar GH, me, unread")
+        try await wait { model.dots.contains("1000001") }
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(try XCTUnwrap(model.account("1000001")), dot: true), "Shiibar GH, me, unread")
         try await wait { !notifier.shown.isEmpty }
         XCTAssertEqual(notifier.shown.first?.title, "me · Review requested")
         XCTAssertEqual(notifier.shown.first?.account, "1000001")

@@ -1,7 +1,7 @@
 // The Filter of a tab (DESIGN.md, "Filter"): what it hides (Mute, the PR
 // status, `Unread only`), the controls of the Filter row with their texts,
-// the line under the row that counts the unread pull requests the Filter
-// hides, and the cards that `Unread only` keeps for a while after
+// the line under the row that tells that the Filter hides unread pull
+// requests, and the cards that `Unread only` keeps for a while after
 // they are read ("A card read under `Unread only`"). Each of All, Review and
 // Mine has its own settings, kept per account; the Dismissed list has one
 // of its own (status and Mute).
@@ -11,12 +11,11 @@ import Foundation
 /// The texts of the Filter row (DESIGN.md, "Filter").
 public enum FilterText {
     /// The line under the Filter row while the Filter hides a card with a
-    /// colored unread row (DESIGN.md, "Filter", "Hidden unread"):
-    /// `3 unread pull requests hidden by the filter`, `1 unread pull
-    /// request hidden by the filter`.
-    public static func hiddenUnread(_ count: Int) -> String {
-        count == 1 ? "1 unread pull request hidden by the filter" : "\(count) unread pull requests hidden by the filter"
-    }
+    /// colored unread row (DESIGN.md, "Filter", "Hidden unread"). It has no
+    /// number: the line only needs to be noticed, and the tab already
+    /// shows its unread count.
+    public static let hiddenUnread = "Unread pull requests are hidden by the filter"
+
     /// The search field's clear button: its tooltip and its name for
     /// assistive apps.
     public static let clearSearch = "Clear"
@@ -86,44 +85,44 @@ public enum FilterControl: Hashable {
 }
 
 /// The line under the Filter row (DESIGN.md, "Filter", "Hidden unread"):
-/// how many of the tab's cards (not dismissed) with a colored unread row the
-/// Filter hides, and what hides them. An off status toggle hides its
+/// whether the Filter hides any of the tab's cards (not dismissed) with a
+/// colored unread row, and what hides them. An off status toggle hides its
 /// status, the chosen part of the Muted segment hides the muted cards
 /// (`Hide`) or the others (`Only`); `Unread only` never hides such a card.
-/// Gray unread rows of a muted card do not count, its mentions do (they are
-/// colored). The search does not count.
+/// A muted card with gray unread rows only does not bring the line, its
+/// mentions do (they are colored). The search plays no part.
 public struct HiddenUnread: Equatable {
-    public var count: Int
     /// What hides them, in the order of the Filter row: the statuses'
-    /// names, then `Muted` (Hide) or `Only muted` (Only).
+    /// names, then `Muted` (Hide) or `Only muted` (Only). Empty while
+    /// nothing is hidden.
     public var hiders: [String]
 
-    public init(count: Int, hiders: [String]) {
-        self.count = count
+    public init(hiders: [String]) {
         self.hiders = hiders
     }
 
-    public static let none = HiddenUnread(count: 0, hiders: [])
+    public static let none = HiddenUnread(hiders: [])
 
     public static func of(_ cards: [Card], filter: ListFilter) -> HiddenUnread {
-        var count = 0
         var statuses: Set<PRStatus> = []
         var byMute = false
         for card in cards where card.hasBlueUnread {
             let status = filter.hidesByStatus(card)
             let mute = filter.hidesByMute(card)
             guard status || mute else { continue }
-            count += 1
             if status { statuses.insert(Listing.status(card)) }
             if mute { byMute = true }
         }
         var hiders = PRStatus.allCases.filter(statuses.contains).map(\.title)
         if byMute { hiders.append(filter.muted == .only ? "Only muted" : "Muted") }
-        return HiddenUnread(count: count, hiders: hiders)
+        return HiddenUnread(hiders: hiders)
     }
 
+    /// Whether the line shows: the Filter hides at least one such card.
+    public var isShown: Bool { !hiders.isEmpty }
+
     /// The line's text, nil while nothing is hidden (the line does not show).
-    public var text: String? { count > 0 ? FilterText.hiddenUnread(count) : nil }
+    public var text: String? { isShown ? FilterText.hiddenUnread : nil }
 
     /// The tooltip: `Hidden by: Closed, Muted`.
     public var toolTip: String { "Hidden by: " + hiders.joined(separator: ", ") }

@@ -346,7 +346,6 @@ public struct Account: Equatable, Decodable, Identifiable {
     public var color: Lenient<AccountColor>
     public var token: TokenInfo
     public var updatedAt: Int64?
-    public var unread: Bool
     public var warnings: [Warning]
     public var rateLimit: RateLimit?
     public var owners: [Owner]
@@ -355,7 +354,7 @@ public struct Account: Equatable, Decodable, Identifiable {
     public var avatarUrl: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, login, color, token, unread, warnings, owners
+        case id, login, color, token, warnings, owners
         case updatedAt = "updated_at"
         case rateLimit = "rate_limit"
         case avatarUrl = "avatar_url"
@@ -363,7 +362,7 @@ public struct Account: Equatable, Decodable, Identifiable {
 
     public init(
         id: String, login: String? = nil, color: AccountColor = .none, token: TokenInfo = TokenInfo(),
-        updatedAt: Int64? = nil, unread: Bool = false, warnings: [Warning] = [],
+        updatedAt: Int64? = nil, warnings: [Warning] = [],
         rateLimit: RateLimit? = nil, owners: [Owner] = [], avatarUrl: String? = nil
     ) {
         self.id = id
@@ -371,7 +370,6 @@ public struct Account: Equatable, Decodable, Identifiable {
         self.color = .known(color)
         self.token = token
         self.updatedAt = updatedAt
-        self.unread = unread
         self.warnings = warnings
         self.rateLimit = rateLimit
         self.owners = owners

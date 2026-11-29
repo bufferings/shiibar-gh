@@ -594,6 +594,32 @@ final class CardOpenTests: XCTestCase {
         data.moveGroups(.owner, from: IndexSet(integer: owners.count - 1), to: 0)
         XCTAssertEqual(data.groups(.owner).first?.key, owners.last)
     }
+
+    /// `Move to Top` and `Move to Bottom` of a row in Group order, for
+    /// every value; off for the group already at that end.
+    func testMoveToTopAndBottom() async {
+        XCTAssertEqual(GroupOrderMove.allCases.map(\.title), ["Move to Top", "Move to Bottom"])
+        XCTAssertEqual([0, 1, 2].map { GroupOrderMove.top.enabled($0, count: 3) }, [false, true, true])
+        XCTAssertEqual([0, 1, 2].map { GroupOrderMove.bottom.enabled($0, count: 3) }, [true, true, false])
+        XCTAssertFalse(GroupOrderMove.top.enabled(0, count: 1), "a single group")
+        XCTAssertFalse(GroupOrderMove.bottom.enabled(0, count: 1))
+        let list = await loaded(.all)
+        let data = list.data
+        for value in GroupMenuRules.ordered {
+            let keys = data.groups(value).map(\.key)
+            guard keys.count >= 3 else { continue }
+            data.moveGroup(value, key: keys[1], .top)
+            XCTAssertEqual(data.groups(value).map(\.key), [keys[1], keys[0]] + keys.dropFirst(2), "\(value) to top")
+            data.moveGroup(value, key: keys[1], .bottom)
+            XCTAssertEqual(data.groups(value).map(\.key), [keys[0]] + keys.dropFirst(2) + [keys[1]], "\(value) to bottom")
+            let before = data.groups(value).map(\.key)
+            data.moveGroup(value, key: before[0], .top)
+            data.moveGroup(value, key: before[before.count - 1], .bottom)
+            data.moveGroup(value, key: "missing", .top)
+            XCTAssertEqual(data.groups(value).map(\.key), before, "\(value) already at the end")
+        }
+        XCTAssertGreaterThanOrEqual(data.groups(.status).count, 3, "Status always has four groups")
+    }
 }
 
 /// Group by set to None once (DESIGN.md, "Updating from 0.10").
@@ -653,5 +679,281 @@ final class NewRowKindTests: XCTestCase {
         // An app that does not know a kind keeps its text (`Lenient`).
         let unknown = try JSONDecoder().decode(Lenient<RowKind>.self, from: Data(#""auto_merge_paused""#.utf8))
         XCTAssertEqual(RowText.label(unknown), "Auto merge paused")
+    }
+}
+
+/// The cards the daemon takes out on schedule while the account's popover
+/// or window is open stay until it closes (DESIGN.md, "Dismiss",
+/// "Dismissed list").
+@MainActor
+final class CardLingerTests: XCTestCase {
+    var defaults: UserDefaults!
+    var suite = ""
+    var api: FakeAPI!
+    var model: AppModel!
+    let account = "1000001"
+
+    override func setUp() async throws {
+        (defaults, suite) = testDefaults()
+        api = FakeAPI()
+        model = AppModel(
+            api: api, store: UIStateStore(defaults: defaults), opener: FakeOpener(), notifier: FakeNotifier(), copier: FakeCopier(),
+            failureDuration: 0.8, clock: { T0 }
+        )
+        model.handle(.snapshot(accounts: [sampleAccount()], keychain: .known(.ok), dbUnreadable: false))
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    /// D1 (merged, in Review's Done) is due; X9 is in the Dismissed list
+    /// past its m days.
+    func before() -> [Card] {
+        var cards = sampleCards()
+        if let index = cards.firstIndex(where: { $0.id == "D1" }) { cards[index].autoDismissAt = T0 - 10 }
+        cards.append(card("X9", pr: "example-org/api#900", dismissedAt: T0 - 8 * 86_400, expires: T0 - 86_400))
+        return cards
+    }
+
+    /// The daemon's next list: D1 dismissed on schedule, X9 removed.
+    func after() -> [Card] {
+        before().compactMap { card in
+            if card.id == "X9" { return nil }
+            guard card.id == "D1" else { return card }
+            var card = card
+            card.dismissedAt = T0 - 5
+            card.dismissExpiresAt = T0 - 5 + 7 * 86_400
+            card.autoDismissAt = nil
+            return card
+        }
+    }
+
+    func opened(_ surface: Surface = .popover) async -> SurfaceListModel {
+        api.cards = before()
+        model.surfaceDisplayed(surface, account: account, true, opening: true)
+        model.surfaceOpened(surface, account: account)
+        await settle()
+        return model.viewModel(account).list(surface)
+    }
+
+    func next(_ cards: [Card]) async {
+        api.cards = cards
+        model.viewModel(account).reload()
+        await settle()
+    }
+
+    func tabHas(_ list: SurfaceListModel, _ id: String) -> Bool {
+        list.openTab(.review)
+        return list.shownCards.contains(id)
+    }
+
+    func dismissedHas(_ list: SurfaceListModel, _ id: String) -> Bool {
+        list.dismissedCards.contains { $0.id == id }
+    }
+
+    func testBothKindsStayUntilThePopoverCloses() async {
+        let list = await opened()
+        await next(after())
+        XCTAssertTrue(tabHas(list, "D1"), "the dismissed card stays in its tab")
+        XCTAssertEqual(model.viewModel(account).cards.first { $0.id == "D1" }?.dismissedAt, nil)
+        XCTAssertFalse(dismissedHas(list, "D1"), "not in the Dismissed list meanwhile")
+        XCTAssertTrue(dismissedHas(list, "X9"), "the removed card stays in the Dismissed list")
+        XCTAssertEqual(
+            DismissedText.daysLeft(list.dismissedCards.first { $0.id == "X9" }?.dismissExpiresAt, now: T0), "0 days left"
+        )
+        // Another list while open keeps them.
+        await next(after())
+        XCTAssertTrue(tabHas(list, "D1"))
+        XCTAssertTrue(dismissedHas(list, "X9"))
+        model.surfaceClosed(.popover, account: account)
+        XCTAssertFalse(tabHas(list, "D1"), "gone at the close")
+        XCTAssertTrue(dismissedHas(list, "D1"), "in the Dismissed list now")
+        XCTAssertFalse(dismissedHas(list, "X9"))
+        XCTAssertTrue(model.viewModel(account).linger.isEmpty)
+    }
+
+    /// The window counts as open while it has the focus: the cards go when
+    /// it no longer counts as open.
+    func testTheWindowKeepsThemWhileItCountsAsOpen() async {
+        let list = await opened(.window)
+        await next(after())
+        XCTAssertTrue(tabHas(list, "D1"))
+        model.surfaceClosed(.window, account: account)
+        XCTAssertFalse(tabHas(list, "D1"))
+        XCTAssertFalse(dismissedHas(list, "X9"))
+    }
+
+    /// What happened while closed is not kept: the next list after the open
+    /// shows the daemon's cards.
+    func testNothingIsKeptForChangesWhileClosed() async {
+        let data = model.viewModel(account)
+        api.cards = before()
+        data.reload()
+        await settle()
+        // The daemon's change while closed: `account_changed` reads the
+        // list of every account, shown or not.
+        api.cards = after()
+        model.handle(.accountChanged(sampleAccount()))
+        await settle()
+        model.surfaceDisplayed(.popover, account: account, true, opening: true)
+        model.surfaceOpened(.popover, account: account)
+        await settle()
+        let list = data.list(.popover)
+        XCTAssertFalse(tabHas(list, "D1"))
+        XCTAssertFalse(dismissedHas(list, "X9"))
+        XCTAssertTrue(data.linger.isEmpty)
+    }
+
+    /// The list read before the open is what the screen shows at once: a
+    /// card the daemon takes out before the first list after the open
+    /// stays too.
+    func testTheListBeforeTheOpenIsTheStart() async {
+        let data = model.viewModel(account)
+        api.cards = before()
+        data.reload()
+        await settle()
+        // The first list after the open already lacks them.
+        api.cards = after()
+        model.surfaceDisplayed(.popover, account: account, true, opening: true)
+        model.surfaceOpened(.popover, account: account)
+        await settle()
+        let list = data.list(.popover)
+        XCTAssertTrue(tabHas(list, "D1"), "auto-dismissed after the open: kept")
+        XCTAssertTrue(dismissedHas(list, "X9"), "removed after the open: kept")
+        model.surfaceClosed(.popover, account: account)
+        XCTAssertFalse(dismissedHas(list, "X9"))
+    }
+
+    /// The user's own Dismiss and Remove, and a card dismissed before it was
+    /// due (the CLI), leave at once.
+    func testOtherDismissesAndRemovesAreNotKept() async {
+        let list = await opened()
+        var cards = before()
+        let t1 = cards.firstIndex { $0.id == "T1" }!
+        cards[t1].dismissedAt = T0 - 5
+        cards[t1].dismissExpiresAt = T0 + 7 * 86_400
+        cards.removeAll { $0.id == "X1" }
+        await next(cards)
+        XCTAssertFalse(tabHas(list, "T1"), "not due: a Dismiss by someone")
+        XCTAssertFalse(dismissedHas(list, "X1"), "not past its m days: a Remove by someone")
+        list.openDismissedList()
+        list.select(.header(card: "X9"))
+        list.press(.removeFromDismissed)
+        // The daemon removes it on the request.
+        api.cards = cards.filter { $0.id != "X9" }
+        list.answerConfirmation(true)
+        await settle()
+        await next(api.cards)
+        XCTAssertFalse(dismissedHas(list, "X9"), "removed by the user: gone for good")
+        XCTAssertTrue(model.viewModel(account).linger.isEmpty)
+    }
+
+    /// A card that comes back shows as the daemon has it.
+    func testACardThatComesBackShowsAsTheDaemonHasIt() async {
+        let list = await opened()
+        await next(after())
+        var cards = before()
+        cards.removeAll { $0.id == "X9" }
+        cards.append(card("X9", pr: "example-org/api#900", rows: [row("N9", pr: "example-org/api#900", unread: true)]))
+        await next(cards)
+        XCTAssertTrue(tabHas(list, "D1"))
+        XCTAssertNil(model.viewModel(account).cards.first { $0.id == "X9" }?.dismissedAt, "back in the lists")
+        XCTAssertTrue(model.viewModel(account).linger.isEmpty)
+    }
+
+    /// An operation the daemon refuses because the card is gone (Restore of
+    /// a removed card) or already dismissed (Dismiss, a move) takes the kept
+    /// card off without a failure band.
+    func testARefusalForAKeptCardRemovesItSilently() async {
+        let list = await opened()
+        await next(after())
+        api.refuseContaining = [
+            "example-org/api#900": DaemonError(code: .notFound, message: "example-org/api#900 is not in the Dismissed list"),
+        ]
+        list.openDismissedList()
+        list.perform(.restore(card: "X9"))
+        await settle()
+        XCTAssertNil(list.data.failure, "no failure band")
+        XCTAssertFalse(dismissedHas(list, "X9"))
+        XCTAssertFalse(tabHas(list, "X9"))
+        let d1 = model.viewModel(account).cards.first { $0.id == "D1" }!
+        api.refuseContaining = [d1.pr: DaemonError(code: .invalid, message: "\(d1.pr) is dismissed")]
+        model.viewModel(account).dismiss("D1")
+        await settle()
+        XCTAssertNil(list.data.failure)
+        XCTAssertFalse(tabHas(list, "D1"), "off the tab")
+        XCTAssertTrue(dismissedHas(list, "D1"), "where the daemon has it")
+        // Another refusal still shows its band.
+        api.refuseContaining = ["example-org/web#205": DaemonError(code: .internal, message: "disk full")]
+        list.openDismissedList()
+        list.perform(.restore(card: "X1"))
+        await settle()
+        XCTAssertEqual(list.data.failure, "Couldn't restore: disk full")
+    }
+
+    /// Reading a kept card's rows works: the daemon still has them.
+    func testReadingAKeptCardsRowsWorks() async {
+        var before = self.before()
+        let d1 = before.firstIndex { $0.id == "D1" }!
+        before[d1].rows = [row("DR", pr: before[d1].pr, unread: true)]
+        api.cards = before
+        model.surfaceDisplayed(.popover, account: account, true, opening: true)
+        model.surfaceOpened(.popover, account: account)
+        await settle()
+        let list = model.viewModel(account).list(.popover)
+        var after = before
+        after[d1].dismissedAt = T0 - 5
+        after[d1].dismissExpiresAt = T0 + 7 * 86_400
+        after[d1].autoDismissAt = nil
+        await next(after)
+        model.viewModel(account).markRead(["DR"])
+        await settle()
+        XCTAssertEqual(api.calls.filter { $0.hasPrefix("read") }, ["read DR"])
+        XCTAssertNil(list.data.failure)
+        XCTAssertTrue(tabHas(list, "D1"))
+    }
+}
+
+/// The rules of `CardLinger` alone.
+final class CardLingerRuleTests: XCTestCase {
+    func testWhatIsKeptAndHowItShows() {
+        var due = card("A", state: .merged)
+        due.autoDismissAt = T0 - 10
+        var early = card("B", state: .closed)
+        early.autoDismissAt = T0 + 86_400
+        let ended = card("C", dismissedAt: T0 - 8 * 86_400, expires: T0 - 1)
+        let notYet = card("D", dismissedAt: T0 - 86_400, expires: T0 + 86_400)
+        var dismissedA = due
+        dismissedA.dismissedAt = T0
+        dismissedA.dismissExpiresAt = T0 + 7 * 86_400
+        dismissedA.autoDismissAt = nil
+        var dismissedB = early
+        dismissedB.dismissedAt = T0
+        dismissedB.autoDismissAt = nil
+        var linger = CardLinger()
+        linger.update(before: [due, early, ended, notYet], after: [dismissedA, dismissedB], now: T0)
+        XCTAssertEqual(linger.dismissed, ["A": T0 - 10], "B was dismissed before it was due")
+        XCTAssertEqual(Array(linger.removed.keys), ["C"], "D had days left")
+        let shown = linger.apply([dismissedA, dismissedB])
+        XCTAssertEqual(shown.map(\.id), ["A", "B", "C"])
+        XCTAssertNil(shown[0].dismissedAt)
+        XCTAssertNil(shown[0].dismissExpiresAt)
+        XCTAssertEqual(shown[0].autoDismissAt, T0 - 10, "Dismissed in 1 day, as before")
+        XCTAssertEqual(shown[2].dismissExpiresAt, T0 - 1, "0 days left")
+        // Skipped: a local Dismiss or Remove on its way.
+        var skipped = CardLinger()
+        skipped.update(before: [due, ended], after: [dismissedA], now: T0, skipping: ["A", "C"])
+        XCTAssertTrue(skipped.isEmpty)
+        // Back in the lists, or found again: as the daemon has it.
+        linger.update(before: [dismissedA], after: [due, card("C")], now: T0)
+        XCTAssertTrue(linger.isEmpty)
+    }
+
+    func testOnlyAGoneOrAlreadyDismissedRefusalIsLeftBehind() {
+        XCTAssertTrue(CardLinger.leftBehind(DaemonError(code: .notFound, message: "")))
+        XCTAssertTrue(CardLinger.leftBehind(DaemonError(code: .invalid, message: "")))
+        XCTAssertFalse(CardLinger.leftBehind(DaemonError(code: .internal, message: "")))
+        XCTAssertFalse(CardLinger.leftBehind(DaemonError(code: .notFound, message: "", isUnreachable: true)))
     }
 }

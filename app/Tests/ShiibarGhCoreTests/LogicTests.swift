@@ -122,19 +122,19 @@ final class PresentationTests: XCTestCase {
     }
 
     func testMenuBarMarksHaveNoNumber() {
-        let marks = MenuBarMarks(Account(id: "a", unread: true, warnings: [Warning(kind: .tokenExpiring)]))
+        let marks = MenuBarMarks(Account(id: "a", warnings: [Warning(kind: .tokenExpiring)]), dot: true)
         XCTAssertEqual(marks, MenuBarMarks(dot: true, triangle: true))
-        XCTAssertEqual(MenuBarMarks(Account(id: "a", warnings: [Warning(kind: .statusFetchFailed)])), MenuBarMarks(dot: false, triangle: false))
+        XCTAssertEqual(MenuBarMarks(Account(id: "a", warnings: [Warning(kind: .statusFetchFailed)]), dot: false), MenuBarMarks(dot: false, triangle: false))
         XCTAssertEqual(BoardIcons.account, BoardIcons.app, "one glyph for every account")
     }
 
     /// DESIGN.md, "Screens" and MenuBarIcon.html.
     func testTheMenuBarIconsAccessibilityText() {
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "example-work", unread: true, warnings: [Warning(kind: .fetchFailed)])),
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "example-work", warnings: [Warning(kind: .fetchFailed)]), dot: true),
                        "Shiibar GH, example-work, unread, needs attention")
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "example-user", unread: true)), "Shiibar GH, example-user, unread")
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "me", warnings: [Warning(kind: .noToken)])), "Shiibar GH, me, needs attention")
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "me")), "Shiibar GH, me")
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "example-user"), dot: true), "Shiibar GH, example-user, unread")
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "me", warnings: [Warning(kind: .noToken)]), dot: false), "Shiibar GH, me, needs attention")
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "me"), dot: false), "Shiibar GH, me")
         XCTAssertEqual(MenuBarMarks.noAccountsLabel, "Shiibar GH, no accounts")
         XCTAssertEqual(MenuBarMarks.noAccountsToolTip, "Shiibar GH")
     }

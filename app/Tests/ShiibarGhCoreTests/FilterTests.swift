@@ -185,14 +185,14 @@ final class FilterListTests: XCTestCase {
         XCTAssertEqual(Listing.shown(cards, tab: .review, visibility: shows(ListFilter(statuses: [.merged]))).count, 1)
     }
 
-    /// The line of hidden unread pull requests: the cards with a colored
-    /// unread row the Filter hides, each once though two settings hide it,
-    /// with what hides them in the Filter row's order; never by Unread
-    /// only; the search does not count; only the tab given (DESIGN.md,
-    /// "Filter", "Hidden unread").
+    /// The line of hidden unread pull requests: it shows while the Filter
+    /// hides a card with a colored unread row, with what hides them in the
+    /// Filter row's order, a card hidden by two settings naming both; never
+    /// by Unread only; the search plays no part; only the tab given; one
+    /// text without a number (DESIGN.md, "Filter", "Hidden unread").
     func testTheHiddenUnreadLine() {
         let cards = sampleCards()
-        XCTAssertEqual(Listing.hiddenUnread(cards, tab: .review, filter: mutedHidden), HiddenUnread(count: 1, hiders: ["Muted"]),
+        XCTAssertEqual(Listing.hiddenUnread(cards, tab: .review, filter: mutedHidden), HiddenUnread(hiders: ["Muted"]),
                        "T7's unread mention, hidden by Hide")
         XCTAssertEqual(Listing.hiddenUnread(cards, tab: .review, filter: mutedShown), .none)
         let merged = Listing.hiddenUnread(cards, tab: .review, filter: ListFilter(muted: .show, statuses: [.merged]))
@@ -201,29 +201,31 @@ final class FilterListTests: XCTestCase {
         XCTAssertEqual(Listing.hiddenUnread(cards, tab: .review, filter: ListFilter(muted: .show, unreadOnly: true)), .none,
                        "Unread only alone never hides a blue card")
         XCTAssertEqual(Listing.hiddenUnread(cards, tab: .review, filter: ListFilter(muted: .only)).hiders, ["Only muted"], "T1 hidden by Only")
-        // T7 hidden by Hide and by its status off: counted once, both named,
-        // the status first (T1, of the same status, is the other card).
+        // T7 hidden by Hide and by its status off: both named, the status
+        // first (T1, of the same status, is hidden too).
         let t7 = Listing.status(cards[7])
         let both = Listing.hiddenUnread(cards, tab: .review, filter: ListFilter(muted: .hide, statuses: ListFilter.allStatuses.subtracting([t7])))
-        XCTAssertEqual(both, HiddenUnread(count: 2, hiders: [t7.title, "Muted"]))
+        XCTAssertEqual(both, HiddenUnread(hiders: [t7.title, "Muted"]))
         XCTAssertEqual(both.toolTip, "Hidden by: \(t7.title), Muted")
         // Per tab: Mine's M1 is blue, not hidden by Hide.
         XCTAssertEqual(Listing.hiddenUnread(cards, tab: .mine, filter: mutedHidden), .none)
-        XCTAssertGreaterThan(Listing.hiddenUnread(cards, tab: .mine, filter: ListFilter(statuses: [.closed])).count, 0)
+        XCTAssertTrue(Listing.hiddenUnread(cards, tab: .mine, filter: ListFilter(statuses: [.closed])).isShown)
         // Every status off hides every blue card of the tab.
-        XCTAssertEqual(Listing.hiddenUnread(cards, tab: .review, filter: ListFilter(muted: .show, statuses: [])).count,
-                       Listing.unreadCount(cards, tab: .review))
-        // A gray unread row does not count.
+        XCTAssertGreaterThan(Listing.unreadCount(cards, tab: .review), 0)
+        XCTAssertTrue(Listing.hiddenUnread(cards, tab: .review, filter: ListFilter(muted: .show, statuses: [])).isShown)
+        // A gray unread row does not bring the line.
         var gray = cards
         gray[7].rows[0].unread = false
         XCTAssertEqual(Listing.hiddenUnread(gray, tab: .review, filter: mutedHidden), .none, "T6 has a gray unread row only")
-        // A dismissed card does not count.
+        // A dismissed card does not bring the line.
         var dismissed = cards
         dismissed[7].dismissedAt = T0
         XCTAssertEqual(Listing.hiddenUnread(dismissed, tab: .review, filter: mutedHidden), .none)
-        // The text, singular and plural; none while nothing is hidden.
-        XCTAssertEqual(HiddenUnread(count: 1, hiders: ["Closed"]).text, "1 unread pull request hidden by the filter")
-        XCTAssertEqual(HiddenUnread(count: 3, hiders: ["Closed"]).text, "3 unread pull requests hidden by the filter")
+        // One text, without a number, however many cards are hidden; none
+        // while nothing is hidden.
+        XCTAssertEqual(HiddenUnread(hiders: ["Closed"]).text, "Unread pull requests are hidden by the filter")
+        XCTAssertEqual(both.text, "Unread pull requests are hidden by the filter")
+        XCTAssertFalse(HiddenUnread.none.isShown)
         XCTAssertNil(HiddenUnread.none.text)
     }
 
@@ -611,9 +613,9 @@ final class FilterModelTests: XCTestCase {
     /// whatever the search.
     func testTheHiddenUnreadOfTheTabShown() async {
         let list = await loaded(.review, cards: sampleCards())
-        XCTAssertEqual(list.hiddenUnread, HiddenUnread(count: 1, hiders: ["Muted"]), "T7's mention, hidden")
+        XCTAssertEqual(list.hiddenUnread, HiddenUnread(hiders: ["Muted"]), "T7's mention, hidden")
         list.setSearch("cargo")
-        XCTAssertEqual(list.hiddenUnread.count, 1, "the search changes nothing")
+        XCTAssertEqual(list.hiddenUnread, HiddenUnread(hiders: ["Muted"]), "the search changes nothing")
         list.openTab(.mine)
         XCTAssertEqual(list.hiddenUnread, .none, "Mine hides nothing blue")
         list.openTab(.review)

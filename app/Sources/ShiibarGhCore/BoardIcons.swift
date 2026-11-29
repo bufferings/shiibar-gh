@@ -394,15 +394,16 @@ public struct MenuBarMarks: Equatable {
         self.triangle = triangle
     }
 
-    public init(_ account: Account) {
-        self.init(dot: account.unread, triangle: Warnings.hasTriangle(account))
+    /// `dot`: the app's decision (`MenuBarDot`, `AppModel.dots`).
+    public init(_ account: Account, dot: Bool) {
+        self.init(dot: dot, triangle: Warnings.hasTriangle(account))
     }
 
     /// `Shiibar GH, <login>`, then `, unread` with the dot and `, needs
     /// attention` with the triangle (DESIGN.md, "Screens").
-    public static func accessibilityLabel(_ account: Account) -> String {
+    public static func accessibilityLabel(_ account: Account, dot: Bool) -> String {
         var text = MainMenu.appName + ", " + account.login
-        if account.unread { text += ", unread" }
+        if dot { text += ", unread" }
         if Warnings.hasTriangle(account) { text += ", needs attention" }
         return text
     }
@@ -486,5 +487,40 @@ public struct StatusItemUpdate: Equatable {
         update.accessibilityLabel = label
         update.toolTip = tip
         return update
+    }
+}
+
+/// DESIGN.md, "How unread clears": the menu bar dot, decided by the app
+/// alone. It shows while the account has a colored unread row that did not
+/// exist in the account (on any card, the Dismissed ones included, nor in
+/// the rows the daemon keeps out of the cards) the last time a screen of
+/// the account was open.
+public enum MenuBarDot {
+    /// Every row the account's list knows, read or not: the cards' rows,
+    /// `held_rows` (kinds whose List is off) and the rows of the `hidden`
+    /// PRs (a disabled owner's, an unreadable one). What a screen saw while
+    /// open; a read row never turns unread again, so read ones do no harm.
+    public static func knownRows(cards: [Card], hidden: [HiddenCard], heldRows: [String]) -> Set<String> {
+        var out = Set(heldRows)
+        for card in cards {
+            for row in card.rows { out.insert(row.id) }
+        }
+        for card in hidden { out.formUnion(card.rowIds) }
+        return out
+    }
+
+    /// The colored unread rows: those the tabs count (not on a dismissed
+    /// card; a muted row only when it is a mention).
+    public static func coloredRows(_ cards: [Card]) -> Set<String> {
+        var out = Set<String>()
+        for card in cards where card.dismissedAt == nil {
+            for row in card.rows where row.isBlueUnread { out.insert(row.id) }
+        }
+        return out
+    }
+
+    /// Whether the dot shows while every screen of the account is closed.
+    public static func shows(cards: [Card], seen: Set<String>) -> Bool {
+        !coloredRows(cards).isSubset(of: seen)
     }
 }

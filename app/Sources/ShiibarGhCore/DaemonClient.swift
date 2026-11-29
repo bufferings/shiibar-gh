@@ -122,8 +122,6 @@ public protocol DaemonAPI: AnyObject, Sendable {
     /// Every row of the account but the dismissed PRs' (the CLI's `read
     /// --all`; the popover's ⇧R sends `read` instead).
     func readAll(account: String) async throws
-    func popoverOpened(_ account: String) async throws
-    func popoverClosed(_ account: String) async throws
     /// `pr` is `owner/repo#number`.
     func place(account: String, pr: String, target: PlaceTarget, position: PlacePosition) async throws
     func dismiss(account: String, pr: String) async throws
@@ -233,14 +231,6 @@ public final class SocketDaemonAPI: DaemonAPI, @unchecked Sendable {
 
     public func readAll(account: String) async throws {
         try await ack(["cmd": "read_all", "account": account])
-    }
-
-    public func popoverOpened(_ account: String) async throws {
-        try await ack(["cmd": "popover_opened", "account": account])
-    }
-
-    public func popoverClosed(_ account: String) async throws {
-        try await ack(["cmd": "popover_closed", "account": account])
     }
 
     /// The answer's `card` is not read: the next `list` brings it.

@@ -1,7 +1,7 @@
 // The popover's state without a screen: the selection, the keys and their
 // hint line, the right-click menus (DESIGN.md, "Screens", "Keyboard" and
-// "Selection and keys"), and when `popover_opened` and `popover_closed` go
-// out.
+// "Selection and keys"), and when an account counts as open (the menu bar
+// dot and the cards kept until the list closes).
 
 import Foundation
 
@@ -530,8 +530,8 @@ public enum Surface: String, Hashable {
     case window
 }
 
-/// An account is open while any of its surfaces is: 0 to 1 sends
-/// `popover_opened`, 1 to 0 `popover_closed`. Keyed by account id.
+/// An account is open while any of its surfaces is: 0 to 1 opens it, 1 to 0
+/// closes it (the menu bar dot, `CardLinger`). Keyed by account id.
 public struct OpenSurfaces: Equatable {
     private var open: [String: Set<Surface>] = [:]
 
@@ -644,13 +644,17 @@ public enum NoAccountsContent: Equatable {
 /// Where a Settings button goes.
 public enum SettingsDestination: Equatable {
     case general
-    /// Accounts with this account selected.
+    /// Accounts with this account selected on its Account tab (`Settings…`
+    /// of a token warning, whose Token row is there).
     case account(String)
     case accounts
     /// Accounts with the Add account sheet shown (`Add account…` of `No
     /// accounts yet`).
     case addAccount
-    /// Accounts with this account selected and its Group order in view
+    /// Accounts with this account selected on its Owners tab (Settings of
+    /// `No owners yet`, whose `Add owner…` is there).
+    case owners(String)
+    /// Accounts with this account selected on its Group order tab
     /// (`Group Order…` of the Group menu).
     case groupOrder(String)
 }

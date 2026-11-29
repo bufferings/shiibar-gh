@@ -332,7 +332,7 @@ final class SocketClientTests: XCTestCase {
         guard case .accountChanged(let changed) = events.last else { return XCTFail("\(events)") }
         XCTAssertEqual(changed.color, .known(.blue))
         XCTAssertTrue(
-            fake.requests.contains { $0.hasPrefix(#"{"client":"app","cmd":"subscribe","launched_at":"#) },
+            fake.requests.contains { $0.hasPrefix(#"{"cmd":"subscribe","launched_at":"#) },
             "\(fake.requests)"
         )
         supervisor.shutdown(timeout: 1) {}
@@ -357,7 +357,7 @@ final class SocketClientTests: XCTestCase {
         eventually { states == [true] }
         let subscribes = { self.fake.requests.filter { $0.contains(#""cmd":"subscribe""#) } }
         XCTAssertEqual(
-            subscribes(), [#"{"client":"app","cmd":"subscribe","launched_at":1800000000,"shown":[]}"#]
+            subscribes(), [#"{"cmd":"subscribe","launched_at":1800000000,"shown":[]}"#]
         )
         func notify(_ id: String, _ rows: [String]) -> String {
             let list = rows.map { "\"\($0)\"" }.joined(separator: ",")
@@ -369,7 +369,7 @@ final class SocketClientTests: XCTestCase {
         eventually { states == [true, false, true] }
         XCTAssertEqual(
             subscribes().last,
-            #"{"client":"app","cmd":"subscribe","launched_at":1800000000,"shown":["1001:E_1"]}"#
+            #"{"cmd":"subscribe","launched_at":1800000000,"shown":["1001:E_1"]}"#
         )
         // The same row again, then a summary with one new row.
         fake.push(notify("n-2", ["1001:E_1"]))

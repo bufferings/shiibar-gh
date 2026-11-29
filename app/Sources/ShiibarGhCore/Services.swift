@@ -95,6 +95,10 @@ public final class UIStateStore {
     static let formKey = prefix + "form."
     /// The global shortcut, as `GlobalShortcutCodec` writes it.
     static let shortcutKey = prefix + "shortcut."
+    /// Every row id of the account (read ones included) the last time a
+    /// screen of it was open (DESIGN.md, "How unread clears": the menu bar
+    /// dot).
+    static let seenRowsKey = prefix + "seenRows."
     /// Not UI state: whether the Launch at login default was applied once.
     /// Kept from 0.3 so an update does not register the login item again.
     static let didApplyLaunchDefaultKey = "launchAtLogin.didApplyDefault"
@@ -343,11 +347,24 @@ public final class UIStateStore {
         }
     }
 
-    /// The account was removed (`account_removed`): its surface form and
-    /// its global shortcut go (DESIGN.md, "Saving state").
+    /// Every row id the account had (read ones included) while a screen
+    /// of it was open last; nil when nothing is saved yet.
+    public func seenRows(account: String) -> Set<String>? {
+        (defaults.array(forKey: Self.seenRowsKey + account) as? [String]).map(Set.init)
+    }
+
+    public func setSeenRows(_ rows: Set<String>, account: String) {
+        if seenRows(account: account) == rows { return }
+        defaults.set(rows.sorted(), forKey: Self.seenRowsKey + account)
+    }
+
+    /// The account was removed (`account_removed`): its surface form, its
+    /// global shortcut and the rows it saw go (DESIGN.md, "Saving
+    /// state").
     public func forgetRemovedAccount(_ account: String) {
         defaults.removeObject(forKey: Self.formKey + account)
         defaults.removeObject(forKey: Self.shortcutKey + account)
+        defaults.removeObject(forKey: Self.seenRowsKey + account)
     }
 
     public var didApplyLaunchDefault: Bool {

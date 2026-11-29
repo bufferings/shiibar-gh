@@ -267,7 +267,7 @@ struct PopoverView: View {
             case .noOwners:
                 BannerView(lines: Warnings.banner(account?.warnings ?? [], now: now)) { app.bannerButton($0, account: model.accountId) }
                 CenteredMessage(title: EmptyState.noOwnersTitle, detail: EmptyState.noOwnersDetail, button: "Settings") {
-                    actions.openSettings(.account(model.accountId))
+                    actions.openSettings(.owners(model.accountId))
                 }
             case .list:
                 // The bands come and go on their own: the surface's least

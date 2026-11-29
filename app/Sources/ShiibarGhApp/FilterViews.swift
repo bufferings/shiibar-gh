@@ -5,7 +5,7 @@
 // while a setting differs from its default, and in All the Group button at
 // the right end, which opens the Group menu (GroupMenu.swift). While the
 // Filter hides a card with a colored unread row, one line under the row
-// says how many (`HiddenUnread`). While the Dismissed list shows, its own
+// says so (`HiddenUnread`). While the Dismissed list shows, its own
 // row: no Unread only, no Group, no such line. The controls scale with the
 // text size and never take the keyboard focus, so the keys keep working on
 // the list and the search field.
@@ -198,7 +198,7 @@ struct FilterRowSlot: View {
 
 /// The line under the Filter row while the Filter hides a card with a
 /// colored unread row (DESIGN.md, "Filter", "Hidden unread"): the unread
-/// dot and `N unread pull requests hidden by the filter`. No button and no
+/// dot and `Unread pull requests are hidden by the filter`. No button and no
 /// action; its tooltip names what hides them. Like the bands, the
 /// surface's least height leaves it out (the list gets less room).
 struct HiddenUnreadLine: View {

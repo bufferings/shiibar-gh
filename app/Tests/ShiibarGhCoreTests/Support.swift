@@ -310,14 +310,6 @@ final class FakeAPI: DaemonAPI, @unchecked Sendable {
         }
     }
     func readAll(account: String) async throws { try record("read_all \(account)") }
-    /// How long `popover_opened` takes to answer, in nanoseconds.
-    var popoverOpenedDelay: UInt64 = 0
-    func popoverOpened(_ account: String) async throws {
-        try record("popover_opened \(account)")
-        if popoverOpenedDelay > 0 { try? await Task.sleep(nanoseconds: popoverOpenedDelay) }
-        try record("answered popover_opened")
-    }
-    func popoverClosed(_ account: String) async throws { try record("popover_closed \(account)") }
     func place(account: String, pr: String, target: PlaceTarget, position: PlacePosition) async throws {
         let to: String
         switch target {

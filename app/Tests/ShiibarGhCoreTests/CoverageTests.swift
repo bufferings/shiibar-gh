@@ -198,6 +198,8 @@ final class SettingsModelTests: XCTestCase {
         api = FakeAPI()
         app = AppModel(api: api, store: UIStateStore(defaults: defaults), opener: FakeOpener(), notifier: FakeNotifier(), clock: { T0 })
         app.handle(.snapshot(accounts: [sampleAccount(), Account(id: "200001", login: "example-user")], keychain: .known(.ok), dbUnreadable: false))
+        // The snapshot reads every account's list (the menu bar dot).
+        await settle()
     }
 
     override func tearDown() async throws {
@@ -385,17 +387,49 @@ final class SettingsModelTests: XCTestCase {
     }
 
     /// `Group Order…` of the Group menu: Accounts with the account selected
-    /// and a request to bring Group order into view, once per press.
-    func testGroupOrderOpensTheAccountWithItsGroupOrder() {
+    /// on its Group order tab, on every press.
+    func testGroupOrderOpensTheAccountOnItsGroupOrderTab() {
         let settings = SettingsModel(app: app, launch: nil)
         settings.show(.groupOrder("1000001"))
         XCTAssertEqual(settings.tab, .accounts)
         XCTAssertEqual(settings.selection, .account("1000001"))
-        XCTAssertEqual(settings.groupOrderRequest, 1)
+        XCTAssertEqual(settings.accountTab, .groupOrder)
+        settings.accountTab = .muted
         settings.show(.groupOrder("1000001"))
-        XCTAssertEqual(settings.groupOrderRequest, 2, "every press asks again")
-        settings.show(.general)
-        XCTAssertEqual(settings.groupOrderRequest, 2)
+        XCTAssertEqual(settings.accountTab, .groupOrder, "every press")
+        settings.select(.owner(account: "1000001", owner: "o"))
+        settings.show(.groupOrder("1000001"))
+        XCTAssertEqual(settings.selection, .account("1000001"), "from an owner")
+        XCTAssertEqual(settings.accountTab, .groupOrder)
+    }
+
+    /// The account pane opens on Account and goes back to it whenever
+    /// another row is selected; it keeps its tab while the same row stays
+    /// selected and when Settings opens again.
+    func testTheAccountPaneTabs() {
+        let settings = SettingsModel(app: app, launch: nil)
+        XCTAssertEqual(AccountTab.allCases.map(\.rawValue), ["Account", "Owners", "Group order", "Muted"])
+        settings.show(.account("1000001"))
+        XCTAssertEqual(settings.accountTab, .account, "opens on Account")
+        settings.accountTab = .muted
+        settings.select(.account("1000001"))
+        XCTAssertEqual(settings.accountTab, .muted, "the same row")
+        settings.windowClosed()
+        settings.windowOpened()
+        XCTAssertEqual(settings.accountTab, .muted, "Settings opened again")
+        settings.select(.account("2000002"))
+        XCTAssertEqual(settings.accountTab, .account, "another account")
+        settings.accountTab = .owners
+        settings.select(.owner(account: "2000002", owner: "o"))
+        settings.select(.account("2000002"))
+        XCTAssertEqual(settings.accountTab, .account, "back from an owner")
+        // Settings of `No owners yet`: the Owners tab, where Add owner… is.
+        settings.show(.owners("1000001"))
+        XCTAssertEqual(settings.selection, .account("1000001"))
+        XCTAssertEqual(settings.accountTab, .owners)
+        // Settings… of a token warning: the Account tab, where Token is.
+        settings.show(.account("1000001"))
+        XCTAssertEqual(settings.accountTab, .account)
     }
 
     /// Group order shows the current Group by (Owner while None) until a
@@ -497,6 +531,8 @@ final class SheetTests: XCTestCase {
         var me = sampleAccount()
         me.token = TokenInfo(registered: true, lastTest: LastTest(at: 100, results: []))
         app.handle(.snapshot(accounts: [me], keychain: .known(.ok), dbUnreadable: false))
+        // The snapshot reads every account's list (the menu bar dot).
+        await settle()
     }
 
     override func tearDown() async throws {
@@ -640,7 +676,7 @@ final class SheetTests: XCTestCase {
         sheet.addPublic { closed = true }
         await settle()
         XCTAssertTrue(closed)
-        XCTAssertEqual(api.calls.last, "owner_add example-work public")
+        XCTAssertTrue(api.calls.contains("owner_add example-work public"))
         app.handle(.keychainChanged(.known(.unavailable)))
         sheet.name = "example-org"
         XCTAssertFalse(sheet.canAdd, "Add needs the token, which cannot be read")

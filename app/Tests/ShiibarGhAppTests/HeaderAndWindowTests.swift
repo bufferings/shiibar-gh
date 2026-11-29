@@ -204,6 +204,47 @@ final class HeaderAndWindowTests: XCTestCase {
         center.abandonRecording()
     }
 
+    /// The account pane's tabs: AppKit's segmented control with the four
+    /// tabs in order, the selected segment in the accent color, the binding
+    /// both ways, and the accessibility name of the control. No window.
+    func testTheAccountTabControl() throws {
+        let state = TabState()
+        let host = NSHostingView(rootView: TabHost(state: state))
+        host.frame = NSRect(x: 0, y: 0, width: 400, height: 40)
+        host.layoutSubtreeIfNeeded()
+        let control = try XCTUnwrap(Self.segmented(in: host))
+        XCTAssertEqual((0..<control.segmentCount).map { control.label(forSegment: $0) }, ["Account", "Owners", "Group order", "Muted"])
+        XCTAssertEqual(control.trackingMode, .selectOne)
+        XCTAssertEqual(control.segmentDistribution, .fillEqually)
+        XCTAssertEqual(control.selectedSegment, 1)
+        XCTAssertEqual(control.selectedSegmentBezelColor, .controlAccentColor)
+        XCTAssertEqual(control.accessibilityLabel(), "Account settings")
+        control.selectedSegment = 2
+        _ = control.sendAction(control.action, to: control.target)
+        XCTAssertEqual(state.tab, .groupOrder)
+        state.tab = .muted
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(control.selectedSegment, 3)
+    }
+
+    private final class TabState: ObservableObject {
+        @Published var tab = AccountTab.owners
+    }
+
+    private struct TabHost: View {
+        @ObservedObject var state: TabState
+        var body: some View { AccountTabControl(selection: $state.tab).fixedSize() }
+    }
+
+    private static func segmented(in view: NSView) -> NSSegmentedControl? {
+        if let control = view as? NSSegmentedControl { return control }
+        for subview in view.subviews {
+            if let found = segmented(in: subview) { return found }
+        }
+        return nil
+    }
+
     /// Settings and the About panel take the level of the pinned windows:
     /// floating while one is open, normal when none is or it is closing.
     /// The windows are never shown.

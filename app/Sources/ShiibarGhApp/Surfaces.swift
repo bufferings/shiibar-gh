@@ -262,8 +262,8 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         for account in accounts.reversed() {
             let item = items[account.id] ?? makeItem(account.id)
             show(
-                item, color: account.accountColor, marks: MenuBarMarks(account),
-                label: MenuBarMarks.accessibilityLabel(account), toolTip: account.login
+                item, color: account.accountColor, marks: MenuBarMarks(account, dot: app.dots.contains(account.id)),
+                label: MenuBarMarks.accessibilityLabel(account, dot: app.dots.contains(account.id)), toolTip: account.login
             )
         }
         if SurfaceRules.showsAppIcon(accounts) {
@@ -701,7 +701,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             DispatchQueue.main.async { self?.onPinsChanged?(nil) }
         }
         // The window becomes key at once below, and `surfaceOpened` reads
-        // the lists after `popover_opened`.
+        // the lists.
         app.surfaceDisplayed(.window, account: account, true, opening: true)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -790,8 +790,9 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         return .other
     }
 
-    /// The focus moved: `popover_closed` for the window that no longer
-    /// counts as open, `popover_opened` for the one that does now.
+    /// The focus moved: the window that no longer counts as open closes,
+    /// the one that does now opens (`AppModel.surfaceClosed`,
+    /// `surfaceOpened`).
     private func focusMoved(to key: WindowFocus.Key) {
         let (closed, opened) = windowFocus.moved(to: key)
         if let closed, panels[closed] != nil { app.surfaceClosed(.window, account: closed) }

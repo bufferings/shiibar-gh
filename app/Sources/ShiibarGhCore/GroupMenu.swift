@@ -94,3 +94,33 @@ public enum GroupMenuRules {
     /// The four values with a group order, in the order Settings lists them.
     public static let ordered: [GroupBy] = [.owner, .repository, .status, .involvement]
 }
+
+/// `Move to Top` and `Move to Bottom` of a row's context menu in Group
+/// order (DESIGN.md, "Settings › Accounts", "Group order").
+public enum GroupOrderMove: CaseIterable {
+    case top, bottom
+
+    public var title: String {
+        switch self {
+        case .top: return "Move to Top"
+        case .bottom: return "Move to Bottom"
+        }
+    }
+
+    /// Off for the group already at that end.
+    public func enabled(_ index: Int, count: Int) -> Bool {
+        guard index >= 0, index < count else { return false }
+        switch self {
+        case .top: return index > 0
+        case .bottom: return index < count - 1
+        }
+    }
+
+    /// The `onMove` destination that puts the row at that end.
+    public func destination(count: Int) -> Int {
+        switch self {
+        case .top: return 0
+        case .bottom: return count
+        }
+    }
+}

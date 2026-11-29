@@ -147,7 +147,7 @@ public final class ProcessDaemonLauncher: DaemonLauncher {
     }
 }
 
-/// Keeps one `subscribe` connection (`client` `app`) to the daemon and the
+/// Keeps one `subscribe` connection to the daemon and the
 /// daemon itself alive. Callbacks run on `callbackQueue`.
 public final class DaemonSupervisor: @unchecked Sendable {
     public let socketPath: String
@@ -284,7 +284,7 @@ public final class DaemonSupervisor: @unchecked Sendable {
         let rows = shown.sorted()
         shownLock.unlock()
         let request: [String: Any] = [
-            "cmd": "subscribe", "client": "app", "launched_at": launchedAt, "shown": rows,
+            "cmd": "subscribe", "launched_at": launchedAt, "shown": rows,
         ]
         let body = (try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])) ?? Data()
         return body + Data("\n".utf8)

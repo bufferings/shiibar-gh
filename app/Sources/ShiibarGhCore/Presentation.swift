@@ -880,8 +880,9 @@ public enum DismissedText {
     public static let removeOne = "Remove from Dismissed"
 
     /// `6 days left`: whole days to the end, rounded up; `1 day left`;
-    /// `0 days left` once the end has passed while the popover holds the
-    /// card (DESIGN.md, "Dismissed list").
+    /// `0 days left` once the end has passed while the card still shows
+    /// (an open popover or window keeps a card the daemon removed until it
+    /// closes; DESIGN.md, "Dismissed list").
     public static func daysLeft(_ expiresAt: Int64?, now: Int64) -> String {
         guard let expiresAt else { return "" }
         let days = expiresAt <= now ? 0 : (expiresAt - now + 86_399) / 86_400

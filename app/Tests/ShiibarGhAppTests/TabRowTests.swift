@@ -106,9 +106,12 @@ final class TabRowTests: XCTestCase {
         let unit = 14 * k / 16
         let square = CGRect(x: iconInk.minX - 1.8 * unit + 0.7 * unit, y: iconInk.minY - 2.8 * unit + 0.7 * unit, width: 14 * k, height: 14 * k)
         let tabName = try XCTUnwrap(ink(CGRect(x: 0, y: 0, width: 50 * k, height: host.bounds.height - 4)))
+        // The unselected segment draws its glyph in tertiaryLabelColor on
+        // white (darkest pixel about 0.79), so it needs a looser limit; its
+        // region holds nothing else that could count as ink.
         return Measure(
             image: rep, switchFrame: frame, icon: square, count: countInk, tabName: tabName,
-            glyphs: [try XCTUnwrap(ink(inner(.detailed))), try XCTUnwrap(ink(inner(.compact))), iconInk]
+            glyphs: [try XCTUnwrap(ink(inner(.detailed))), try XCTUnwrap(ink(inner(.compact), limit: 0.9)), iconInk]
         )
     }
 
