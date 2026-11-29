@@ -227,20 +227,38 @@ body{margin:0;padding:24px;background:#e9e9ee}
 :root{--unread:#0088FF}
 .dk{--unread:#0091FF}
 .dot,.bdot,.sdot{background:var(--unread)}
-/* M14: Group order (Settings › Accounts, between Owners and API usage): a short line under the heading; at the left the four
-   values, 150 pt wide, 8 pt inner padding, 24 pt rows 2 pt apart, 8 pt side padding, 6 pt corners, the chosen one in the accent
-   color (semibold, accent at 0.16 like the account list), a separator line at the right edge; at the right 8 pt / 12 pt padding
-   and a rounded bordered list (6 pt corners) of 24 pt rows with a tertiary grip, at most 8 rows shown (more scroll) */
+/* The account pane's tabs: AppKit's segmented control with equal segments; the selected segment is accent-filled with white
+   text (selectedSegmentBezelColor = controlAccentColor; DESIGN.md, Colors, the accent color) */
+.pane.tabbed .segtabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;width:max-content;margin:2px auto 6px}
+.pane.tabbed .segtabs span{text-align:center}
+.pane.tabbed .segtabs span.on{background:var(--accent);border-color:var(--accent);color:#FFFFFF;font-weight:400}
+/* M14: the account pane's tabs (Account, Owners, Group order, Muted): a segmented control at the top of the pane, centered,
+   the form of 0.4's owner tabs (.segtabs); it stays while the content under it scrolls */
+.win.tall{height:620px}
+.win.tall > .split{flex:1}
+.split{display:flex;min-height:0}
+.pane.tabbed{gap:12px}
+/* M14: Group order (its own tab): a short line under the heading; at the left the four values, 150 pt wide, 8 pt inner padding,
+   24 pt rows 2 pt apart, 8 pt side padding, 6 pt corners, the chosen one in the accent color (semibold, accent at 0.16 like the
+   account list), a separator line at the right edge down to the bottom; at the right 8 pt / 12 pt padding and a rounded bordered
+   list (6 pt corners) that reaches the bottom of the tab and follows the window's height (at least 8 rows: 8 × 28 + 2 = 226 pt;
+   more rows scroll inside it) of 28 pt rows (List's 20 pt content and 4 pt above and below) with a tertiary grip */
 .gh.gh2{flex-direction:column;align-items:flex-start;gap:2px}
 .gh.gh2 .sub{font-weight:400}
-.gob{display:flex;align-items:flex-start;overflow:hidden}
-.gol{width:150px;flex:0 0 150px;box-sizing:border-box;padding:8px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--separator);align-self:stretch}
+.gosec{flex:1;display:flex;flex-direction:column;min-height:0}
+.gob{display:flex;align-items:stretch;overflow:visible;flex:1;min-height:0}
+.gol{width:150px;flex:0 0 150px;box-sizing:border-box;padding:8px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--separator)}
 .gor{height:24px;line-height:24px;padding:0 8px;border-radius:6px;font-size:12px;color:var(--label);white-space:nowrap}
 .gor.on{background:var(--selection);color:var(--accent);font-weight:600}
-.gorr{flex:1;min-width:0;padding:8px 12px}
-.golist{border:1px solid var(--separator);border-radius:6px;max-height:192px;overflow-y:auto;background:var(--card)}
-.gorow{height:24px;display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;color:var(--label);white-space:nowrap}
+.gorr{flex:1;min-width:0;padding:8px 12px;display:flex;flex-direction:column}
+.golist{border:1px solid var(--separator);border-radius:6px;overflow-y:auto;background:var(--card);flex:1;min-height:226px;position:relative}
+.gorow{height:28px;display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;color:var(--label);white-space:nowrap;border-bottom:1px solid var(--separator)}
 .gorow .h{color:var(--tertiary)}
+.gorow.ctx{box-shadow:inset 0 0 0 2px var(--accent);border-radius:4px}
+/* the context menu of a row: the standard macOS menu, Move to Top and Move to Bottom (gray when the row is already there) */
+.ctxm{position:absolute;z-index:5;background:#FFFFFF;border:1px solid #C9C9CE;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.18);padding:4px 0;font-size:12px;min-width:150px}
+.ctxm div{padding:3px 14px;color:#1D1D1F}
+.ctxm div.off{color:rgba(0,0,0,.26)}
 </style>
 </head>
 <body>
@@ -295,8 +313,8 @@ body{margin:0;padding:24px;background:#e9e9ee}
     </div>
   </section>
 <section class="scene">
-    <div class="cap">Settings › Accounts: an account selected</div>
-    <div class="desc" style="width: 760px">Account list: an account whose color is <b>None</b> (here example-user) has no color square before its name and no room kept for one. Muted: a framed list, below it a field with <b>Add</b> and − (removes the selected row). Enter in the field also adds. <b>Add</b> stays off for an empty value, a name already in the list, and (Repositories) a value that is not <b>owner/repo</b>; above, example-org/sandbox is typed and example-bot is selected. Names are compared without case. <b>Pull requests</b> lists single PRs muted from a card (<b>owner/repo#number</b>); removing one there unmutes it, as does <b>Unmute this pull request</b> in the card’s menu (on a PR whose repository or author is muted, that keeps the PR unmuted; such a PR is not listed). Muted PRs are hidden in the popover unless the Filter shows muted pull requests (Muted: <b>Show</b> or <b>Only</b>). <b>Global shortcut</b> (third row of Account): this account&rsquo;s system-wide key combination, empty by default (see the next scene). <b>API usage</b>: GraphQL and REST, each with the usage and limit of the last response (warning color at 80% or more) and the reset time; <b>–</b> before the first value. The popover header shows only the higher rate as a percentage. <b>Group order</b> (between Owners and API usage, because both set what All shows): the order of All&rsquo;s groups for each Group by value. At the left <b>Owner</b>, <b>Repository</b>, <b>Status</b>, <b>Involvement</b> (the chosen one in the accent color, like the account list; it starts on the current Group by, Owner while that is None, on every opening, on choosing the account again and on the Group menu&rsquo;s <b>Group Order…</b>, which also scrolls here); at the right that value&rsquo;s groups in their order, a row dragged to move it (the change shows in All at once). All four can be changed whatever Group by and Then by are. Owner lists the enabled owners (registration order, Public last), Repository the repositories that have had cards (by name, new ones at the end), Status starts as Merged, Closed, Open, Draft, Involvement as Review requested, Authored by me, Assigned to me, Others. The list shows at most 8 rows and scrolls beyond; owners added or removed and new repositories show at once.</div>
+    <div class="cap">Settings › Accounts: an account selected, the Account tab</div>
+    <div class="desc" style="width: 760px">The account pane has four tabs in a segmented control at its top (the form of 0.4&rsquo;s owner tabs, equal segments, the selected one accent-filled with white text): <b>Account</b>, <b>Owners</b>, <b>Group order</b>, <b>Muted</b>. The account settings have many unrelated sections; tabs show one purpose at a time. The control stays at the top while the content under it scrolls. The pane opens on <b>Account</b> and goes back to it whenever another row of the list is selected (another account, or an owner and then the account again), as 0.4&rsquo;s owner tabs did; clicking the selected row again or opening Settings again keeps the tab. Buttons that open Settings on an account show the tab of their item: the Group menu&rsquo;s <b>Group Order…</b> shows Group order, a token warning&rsquo;s <b>Settings…</b> shows Account, and <b>Settings</b> of an account with no owners shows Owners. The owner pane stays one page without tabs. Account list: an account whose color is <b>None</b> (here example-user) has no color square before its name and no room kept for one. <b>Account</b> tab: Account (<b>Global shortcut</b> is its third row; see the scene after the tabs), <b>API usage</b> (GraphQL and REST, each with the usage and limit of the last response, warning color at 80% or more, and the reset time; <b>–</b> before the first value; the popover header shows only the higher rate as a percentage) and <b>Remove</b>.</div>
     <div class="win" style="width: 760px">
       <div class="titlebar">
         <div class="tl"><div class="dots" aria-hidden="true"><span style="background: #EC6A5E"></span><span style="background: #F4BF4F"></span><span style="background: #61C554"></span></div><div class="wt">Accounts</div><div style="width: 50px"></div></div>
@@ -306,35 +324,133 @@ body{margin:0;padding:24px;background:#e9e9ee}
           <button class="stab"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="3.2" rx="1"></rect><path d="M3 6v7h10V6M6.5 8.8h3"></path></svg><span>Dismissed</span></button>
         </div>
       </div>
-      <div style="display: flex; min-height: 0">
+      <div class="split">
         <div class="side">
           <div class="srow on"><span class="adot" style="background: #C7420D"></span>example-work</div><div class="srow sub ">example-org</div><div class="srow sub">acme-corp</div><div class="srow sub">Public</div><div class="srow"><span class="adot" style="background: #0A66D6"></span>example-user</div><div class="srow sub">example-person</div><div class="srow sub">Public</div><div class="srow">example-user</div><div class="srow sub">Public</div>
           <div style="flex: 1"></div>
           <button class="btn" style="width: 100%">Add account…</button>
         </div>
-        <div class="pane">
+        <div class="pane tabbed">
+          <div class="segtabs" role="radiogroup" aria-label="Account settings"><span class="on" aria-checked="true">Account</span><span>Owners</span><span>Group order</span><span>Muted</span></div>
           <div><div class="gh">Account</div><div class="group">
             <div class="item"><div class="lbl"><span style="font-weight: 600">Token</span><span class="sub">Expires 2026-11-12</span></div><div class="ctl"><span class="st2 warn">Expires in 5 days</span><button class="btn">Edit…</button></div></div>
             <div class="item"><div class="lbl"><span style="font-weight: 600">Menu bar icon color</span><span class="sub">Tints this account's icon and the square next to its name.</span></div><div class="ctl"><span class="sel"><span class="sw" style="background: #C7420D"></span>Red &#8964;</span></div></div>
             <div class="item"><div class="lbl"><span style="font-weight: 600">Global shortcut</span><span class="sub">Opens this account's popover or window from any app.</span></div><div class="ctl"><span class="gsk ph" role="button" aria-label="Global shortcut">Record Shortcut</span></div></div>
           </div></div>
+          <div><div class="gh">API usage</div><div class="group">
+            <div class="item"><div class="lbl"><span style="font-weight: 600">GraphQL API</span><span class="sub">Resets at 14:05</span></div><div class="ctl"><span class="st2 val">1,240 / 5,000</span></div></div>
+            <div class="item"><div class="lbl"><span style="font-weight: 600">REST API</span><span class="sub">Resets at 14:12</span></div><div class="ctl"><span class="st2 val">100 / 5,000</span></div></div>
+          </div></div>
+          <div><div class="gh">Remove</div><div class="group"><div class="item"><div class="lbl"><span style="font-weight: 600">Remove this account</span><span class="sub">Deletes this account and its owners from Shiibar GH: token, PRs, mutes and settings. Nothing changes on GitHub.</span></div><div class="ctl"><button class="btn">Remove…</button></div></div></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+<section class="scene">
+    <div class="cap">Settings › Accounts › an account: the Owners tab</div>
+    <div class="desc" style="width: 760px">The owners of the account in registration order, Public last; › selects the owner in the list. <b>Add owner…</b> opens the Add owner sheet.</div>
+    <div class="win" style="width: 760px">
+      <div class="titlebar">
+        <div class="tl"><div class="dots" aria-hidden="true"><span style="background: #EC6A5E"></span><span style="background: #F4BF4F"></span><span style="background: #61C554"></span></div><div class="wt">Accounts</div><div style="width: 50px"></div></div>
+        <div class="stabs">
+          <button class="stab"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="2.2"></circle><circle cx="8" cy="8" r="6"></circle></svg><span>General</span></button>
+          <button class="stab on"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5.5" r="3"></circle><path d="M2.5 14c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5"></path></svg><span>Accounts</span></button>
+          <button class="stab"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="3.2" rx="1"></rect><path d="M3 6v7h10V6M6.5 8.8h3"></path></svg><span>Dismissed</span></button>
+        </div>
+      </div>
+      <div class="split">
+        <div class="side">
+          <div class="srow on"><span class="adot" style="background: #C7420D"></span>example-work</div><div class="srow sub ">example-org</div><div class="srow sub">acme-corp</div><div class="srow sub">Public</div><div class="srow"><span class="adot" style="background: #0A66D6"></span>example-user</div><div class="srow sub">example-person</div><div class="srow sub">Public</div><div class="srow">example-user</div><div class="srow sub">Public</div>
+          <div style="flex: 1"></div>
+          <button class="btn" style="width: 100%">Add account…</button>
+        </div>
+        <div class="pane tabbed">
+          <div class="segtabs" role="radiogroup" aria-label="Account settings"><span>Account</span><span class="on" aria-checked="true">Owners</span><span>Group order</span><span>Muted</span></div>
           <div><div class="gh">Owners</div><div class="group">
             <div class="item"><div class="lbl"><span style="font-weight: 600">example-org</span><span class="sub">Organization</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
             <div class="item"><div class="lbl"><span style="font-weight: 600">acme-corp</span><span class="sub">Organization</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
             <div class="item"><div class="lbl"><span style="font-weight: 600">Public</span><span class="sub">Public repositories</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
             <div style="padding: 8px 14px; border-top: 1px solid var(--separator); display: flex; justify-content: flex-end"><button class="btn">Add owner…</button></div>
           </div></div>
-          <div><div class="gh gh2">Group order<span class="sub">The order of the groups in All. Drag to reorder.</span></div><div class="group gob"><div class="gol" role="listbox" aria-label="Group by value"><div class="gor">Owner</div><div class="gor on" aria-selected="true">Repository</div><div class="gor">Status</div><div class="gor">Involvement</div></div><div class="gorr"><div class="golist" role="list" aria-label="Order of Repository"><div class="gorow"><span class="h">≡</span>example-org/api</div><div class="gorow"><span class="h">≡</span>example-org/web</div><div class="gorow"><span class="h">≡</span>example-org/docs</div><div class="gorow"><span class="h">≡</span>acme-corp/infra</div><div class="gorow"><span class="h">≡</span>acme-corp/web</div><div class="gorow"><span class="h">≡</span>rust-lang/cargo</div></div></div></div></div>
-          <div><div class="gh">API usage</div><div class="group">
-            <div class="item"><div class="lbl"><span style="font-weight: 600">GraphQL API</span><span class="sub">Resets at 14:05</span></div><div class="ctl"><span class="st2 val">1,240 / 5,000</span></div></div>
-            <div class="item"><div class="lbl"><span style="font-weight: 600">REST API</span><span class="sub">Resets at 14:12</span></div><div class="ctl"><span class="st2 val">100 / 5,000</span></div></div>
-          </div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+<section class="scene">
+    <div class="cap">Settings › Accounts › an account: the Group order tab</div>
+    <div class="desc" style="width: 760px">Group order: the order of All&rsquo;s groups for each Group by value. At the left <b>Owner</b>, <b>Repository</b>, <b>Status</b>, <b>Involvement</b> (the chosen one in the accent color, like the account list; it starts on the current Group by, Owner while that is None, on every opening, on choosing the account again and on the Group menu&rsquo;s <b>Group Order…</b>; switching tabs keeps it); at the right that value&rsquo;s groups in their order, a row dragged to move it (the change shows in All at once). A row&rsquo;s context menu has <b>Move to Top</b> and <b>Move to Bottom</b> (here on example-org/docs), which move that group to the first or last place for any of the four values. All four can be changed whatever Group by and Then by are. Owner lists the enabled owners (registration order, Public last), Repository the repositories that have had cards (by name, new ones at the end), Status starts as Merged, Closed, Open, Draft, Involvement as Review requested, Authored by me, Assigned to me, Others. Both columns reach the bottom of the tab and follow the window&rsquo;s height, whatever the number of rows: few groups leave room at the bottom, many scroll inside the box, never shorter than 8 rows (28 pt each). Owners added or removed and new repositories show at once.</div>
+    <div class="win tall" style="width: 760px">
+      <div class="titlebar">
+        <div class="tl"><div class="dots" aria-hidden="true"><span style="background: #EC6A5E"></span><span style="background: #F4BF4F"></span><span style="background: #61C554"></span></div><div class="wt">Accounts</div><div style="width: 50px"></div></div>
+        <div class="stabs">
+          <button class="stab"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="2.2"></circle><circle cx="8" cy="8" r="6"></circle></svg><span>General</span></button>
+          <button class="stab on"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5.5" r="3"></circle><path d="M2.5 14c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5"></path></svg><span>Accounts</span></button>
+          <button class="stab"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="3.2" rx="1"></rect><path d="M3 6v7h10V6M6.5 8.8h3"></path></svg><span>Dismissed</span></button>
+        </div>
+      </div>
+      <div class="split">
+        <div class="side">
+          <div class="srow on"><span class="adot" style="background: #C7420D"></span>example-work</div><div class="srow sub ">example-org</div><div class="srow sub">acme-corp</div><div class="srow sub">Public</div><div class="srow"><span class="adot" style="background: #0A66D6"></span>example-user</div><div class="srow sub">example-person</div><div class="srow sub">Public</div><div class="srow">example-user</div><div class="srow sub">Public</div>
+          <div style="flex: 1"></div>
+          <button class="btn" style="width: 100%">Add account…</button>
+        </div>
+        <div class="pane tabbed">
+          <div class="segtabs" role="radiogroup" aria-label="Account settings"><span>Account</span><span>Owners</span><span class="on" aria-checked="true">Group order</span><span>Muted</span></div>
+          <div class="gosec"><div class="gh gh2">Group order<span class="sub">The order of the groups in All. Drag to reorder.</span></div><div class="group gob"><div class="gol" role="listbox" aria-label="Group by value"><div class="gor">Owner</div><div class="gor on" aria-selected="true">Repository</div><div class="gor">Status</div><div class="gor">Involvement</div></div><div class="gorr"><div class="golist" role="list" aria-label="Order of Repository"><div class="gorow"><span class="h">≡</span>example-org/api</div><div class="gorow"><span class="h">≡</span>example-org/web</div><div class="gorow ctx"><span class="h">≡</span>example-org/docs</div><div class="gorow"><span class="h">≡</span>acme-corp/infra</div><div class="gorow"><span class="h">≡</span>acme-corp/web</div><div class="gorow"><span class="h">≡</span>rust-lang/cargo</div><div class="ctxm" role="menu" style="left: 150px; top: 72px"><div role="menuitem">Move to Top</div><div role="menuitem">Move to Bottom</div></div></div></div></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+<section class="scene">
+    <div class="cap">Settings › Accounts › an account: Group order with few groups</div>
+    <div class="desc" style="width: 760px">The same tab with Status chosen: four groups leave the rest of the box empty down to the bottom of the tab. <b>Move to Bottom</b> is gray on Draft, the last row (on the first row, <b>Move to Top</b> is gray).</div>
+    <div class="win tall" style="width: 760px">
+      <div class="titlebar">
+        <div class="tl"><div class="dots" aria-hidden="true"><span style="background: #EC6A5E"></span><span style="background: #F4BF4F"></span><span style="background: #61C554"></span></div><div class="wt">Accounts</div><div style="width: 50px"></div></div>
+        <div class="stabs">
+          <button class="stab"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="2.2"></circle><circle cx="8" cy="8" r="6"></circle></svg><span>General</span></button>
+          <button class="stab on"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5.5" r="3"></circle><path d="M2.5 14c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5"></path></svg><span>Accounts</span></button>
+          <button class="stab"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="3.2" rx="1"></rect><path d="M3 6v7h10V6M6.5 8.8h3"></path></svg><span>Dismissed</span></button>
+        </div>
+      </div>
+      <div class="split">
+        <div class="side">
+          <div class="srow on"><span class="adot" style="background: #C7420D"></span>example-work</div><div class="srow sub ">example-org</div><div class="srow sub">acme-corp</div><div class="srow sub">Public</div><div class="srow"><span class="adot" style="background: #0A66D6"></span>example-user</div><div class="srow sub">example-person</div><div class="srow sub">Public</div><div class="srow">example-user</div><div class="srow sub">Public</div>
+          <div style="flex: 1"></div>
+          <button class="btn" style="width: 100%">Add account…</button>
+        </div>
+        <div class="pane tabbed">
+          <div class="segtabs" role="radiogroup" aria-label="Account settings"><span>Account</span><span>Owners</span><span class="on" aria-checked="true">Group order</span><span>Muted</span></div>
+          <div class="gosec"><div class="gh gh2">Group order<span class="sub">The order of the groups in All. Drag to reorder.</span></div><div class="group gob"><div class="gol" role="listbox" aria-label="Group by value"><div class="gor">Owner</div><div class="gor">Repository</div><div class="gor on" aria-selected="true">Status</div><div class="gor">Involvement</div></div><div class="gorr"><div class="golist" role="list" aria-label="Order of Status"><div class="gorow"><span class="h">≡</span>Merged</div><div class="gorow"><span class="h">≡</span>Closed</div><div class="gorow"><span class="h">≡</span>Open</div><div class="gorow ctx"><span class="h">≡</span>Draft</div><div class="ctxm" role="menu" style="left: 120px; top: 100px"><div role="menuitem">Move to Top</div><div role="menuitem" class="off" aria-disabled="true">Move to Bottom</div></div></div></div></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+<section class="scene">
+    <div class="cap">Settings › Accounts › an account: the Muted tab</div>
+    <div class="desc" style="width: 760px">Muted: a framed list, below it a field with <b>Add</b> and − (removes the selected row). Enter in the field also adds. <b>Add</b> stays off for an empty value, a name already in the list, and (Repositories) a value that is not <b>owner/repo</b>; above, example-org/sandbox is typed and example-bot is selected. Names are compared without case. <b>Pull requests</b> lists single PRs muted from a card (<b>owner/repo#number</b>); removing one there unmutes it, as does <b>Unmute this pull request</b> in the card’s menu (on a PR whose repository or author is muted, that keeps the PR unmuted; such a PR is not listed). Muted PRs are hidden in the popover unless the Filter shows muted pull requests (Muted: <b>Show</b> or <b>Only</b>).</div>
+    <div class="win" style="width: 760px">
+      <div class="titlebar">
+        <div class="tl"><div class="dots" aria-hidden="true"><span style="background: #EC6A5E"></span><span style="background: #F4BF4F"></span><span style="background: #61C554"></span></div><div class="wt">Accounts</div><div style="width: 50px"></div></div>
+        <div class="stabs">
+          <button class="stab"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="2.2"></circle><circle cx="8" cy="8" r="6"></circle></svg><span>General</span></button>
+          <button class="stab on"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="5.5" r="3"></circle><path d="M2.5 14c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5"></path></svg><span>Accounts</span></button>
+          <button class="stab"><svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="3.2" rx="1"></rect><path d="M3 6v7h10V6M6.5 8.8h3"></path></svg><span>Dismissed</span></button>
+        </div>
+      </div>
+      <div class="split">
+        <div class="side">
+          <div class="srow on"><span class="adot" style="background: #C7420D"></span>example-work</div><div class="srow sub ">example-org</div><div class="srow sub">acme-corp</div><div class="srow sub">Public</div><div class="srow"><span class="adot" style="background: #0A66D6"></span>example-user</div><div class="srow sub">example-person</div><div class="srow sub">Public</div><div class="srow">example-user</div><div class="srow sub">Public</div>
+          <div style="flex: 1"></div>
+          <button class="btn" style="width: 100%">Add account…</button>
+        </div>
+        <div class="pane tabbed">
+          <div class="segtabs" role="radiogroup" aria-label="Account settings"><span>Account</span><span>Owners</span><span>Group order</span><span class="on" aria-checked="true">Muted</span></div>
           <div><div class="gh">Muted</div><div class="group">
             <div class="item top"><div class="lbl"><span style="font-weight: 600">Repositories</span><span class="sub">Hidden unless Filter shows muted pull requests. Not applied to your own PRs.</span></div><div class="ctl"><div class="mlist"><div class="listbox"><div class="lrow">example-org/legacy</div><div class="lrow">example-org/infra</div></div><div class="madd"><span class="fld">example-org/sandbox</span><button class="btn">Add</button><button class="sq" disabled aria-label="Remove">&minus;</button></div></div></div></div>
             <div class="item top"><div class="lbl"><span style="font-weight: 600">Users</span><span class="sub">Their PRs (not yours) and their events. Bots are users too.</span></div><div class="ctl"><div class="mlist"><div class="listbox"><div class="lrow on">example-bot</div><div class="lrow">octo-release-bot</div></div><div class="madd"><span class="fld ph">&nbsp;</span><button class="btn" disabled>Add</button><button class="sq" aria-label="Remove">&minus;</button></div></div></div></div>
             <div class="item top"><div class="lbl"><span style="font-weight: 600">Pull requests</span><span class="sub">Single pull requests you muted.</span></div><div class="ctl"><div class="mlist"><div class="listbox"><div class="lrow">example-org/api#402</div></div><div class="madd"><span class="fld ph">&nbsp;</span><button class="btn" disabled>Add</button><button class="sq" disabled aria-label="Remove">&minus;</button></div></div></div></div>
           </div></div>
-          <div><div class="gh">Remove</div><div class="group"><div class="item"><div class="lbl"><span style="font-weight: 600">Remove this account</span><span class="sub">Deletes this account and its owners from Shiibar GH: token, PRs, mutes and settings. Nothing changes on GitHub.</span></div><div class="ctl"><button class="btn">Remove…</button></div></div></div></div>
         </div>
       </div>
     </div>

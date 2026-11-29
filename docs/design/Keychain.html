@@ -261,6 +261,11 @@ body{margin:0;padding:24px;background:#e9e9ee}
 :root{--unread:#0088FF}
 .dk{--unread:#0091FF}
 .dot,.bdot,.sdot{background:var(--unread)}
+/* The account pane's tabs: AppKit's segmented control with equal segments; the selected segment is accent-filled with white
+   text (selectedSegmentBezelColor = controlAccentColor; DESIGN.md, Colors, the accent color) */
+.segtabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;width:max-content;margin:2px auto 6px}
+.segtabs span{text-align:center}
+.segtabs span.on{background:var(--accent);border-color:var(--accent);color:#FFFFFF;font-weight:400}
 </style>
 </head>
 <body>
@@ -323,24 +328,14 @@ body{margin:0;padding:24px;background:#e9e9ee}
           <button class="btn" style="width: 100%" disabled>Add account…</button>
         </div>
         <div class="pane">
+          <div class="segtabs" role="radiogroup" aria-label="Account settings"><span class="on" aria-checked="true">Account</span><span>Owners</span><span>Group order</span><span>Muted</span></div>
           <div><div class="gh">Account</div><div class="group">
             <div class="item"><div class="lbl"><span style="font-weight: 600">Token</span><span class="sub">Expires 2026-11-12</span></div><div class="ctl"><span class="st2 warn">Keychain unavailable</span></div></div>
             <div class="item"><div class="lbl"><span style="font-weight: 600">Menu bar icon color</span><span class="sub">Tints this account's icon and the square next to its name.</span></div><div class="ctl"><span class="sel"><span class="sw" style="background: #C7420D"></span>Red &#8964;</span></div></div>
           </div></div>
-          <div><div class="gh">Owners</div><div class="group">
-            <div class="item"><div class="lbl"><span style="font-weight: 600">example-org</span><span class="sub">Organization</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
-            <div class="item"><div class="lbl"><span style="font-weight: 600">acme-corp</span><span class="sub">Organization</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
-            <div class="item"><div class="lbl"><span style="font-weight: 600">Public</span><span class="sub">Public repositories</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
-            <div style="padding: 8px 14px; border-top: 1px solid var(--separator); display: flex; justify-content: flex-end"><button class="btn">Add owner…</button></div>
-          </div></div>
           <div><div class="gh">API usage</div><div class="group">
             <div class="item"><div class="lbl"><span style="font-weight: 600">GraphQL API</span><span class="sub">Resets at 14:05</span></div><div class="ctl"><span class="st2 val">1,240 / 5,000</span></div></div>
             <div class="item"><div class="lbl"><span style="font-weight: 600">REST API</span><span class="sub">Resets at 14:12</span></div><div class="ctl"><span class="st2 val">100 / 5,000</span></div></div>
-          </div></div>
-          <div><div class="gh">Muted</div><div class="group">
-            <div class="item top"><div class="lbl"><span style="font-weight: 600">Repositories</span><span class="sub">Hidden unless Filter shows muted pull requests. Not applied to your own PRs.</span></div><div class="ctl"><div class="mlist"><div class="listbox"><div class="lrow">example-org/legacy</div><div class="lrow">example-org/infra</div></div><div class="madd"><span class="fld ph">&nbsp;</span><button class="btn" disabled>Add</button><button class="sq" disabled aria-label="Remove">&minus;</button></div></div></div></div>
-            <div class="item top"><div class="lbl"><span style="font-weight: 600">Users</span><span class="sub">Their PRs (not yours) and their events. Bots are users too.</span></div><div class="ctl"><div class="mlist"><div class="listbox"><div class="lrow">example-bot</div><div class="lrow">octo-release-bot</div></div><div class="madd"><span class="fld ph">&nbsp;</span><button class="btn" disabled>Add</button><button class="sq" disabled aria-label="Remove">&minus;</button></div></div></div></div>
-            <div class="item top"><div class="lbl"><span style="font-weight: 600">Pull requests</span><span class="sub">Single pull requests you muted.</span></div><div class="ctl"><div class="mlist"><div class="listbox"><div class="lrow">example-org/api#402</div></div><div class="madd"><span class="fld ph">&nbsp;</span><button class="btn" disabled>Add</button><button class="sq" disabled aria-label="Remove">&minus;</button></div></div></div></div>
           </div></div>
           <div><div class="gh">Remove</div><div class="group"><div class="item"><div class="lbl"><span style="font-weight: 600">Remove this account</span><span class="sub">Deletes this account and its owners from Shiibar GH: token, PRs, mutes and settings. Nothing changes on GitHub.</span></div><div class="ctl"><button class="btn" disabled>Remove…</button></div></div></div></div>
         </div>
