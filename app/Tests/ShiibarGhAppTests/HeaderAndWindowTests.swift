@@ -567,7 +567,14 @@ final class HeaderAndWindowTests: XCTestCase {
         func fieldFocused() -> Bool {
             window.firstResponder === field || (window.firstResponder as? NSText)?.delegate === field
         }
-        func spin() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+        /// Waits until the main queue has run what is on it now. XCTest's
+        /// wait runs the main queue on every runner; a bare
+        /// `RunLoop.main.run(until:)` does not on the macOS 15 runner.
+        func nextTurn() {
+            let turn = expectation(description: "the next turn")
+            DispatchQueue.main.async { turn.fulfill() }
+            wait(for: [turn], timeout: 2)
+        }
 
         XCTAssertTrue(window.makeFirstResponder(field))
         XCTAssertTrue(fieldFocused())
@@ -582,7 +589,7 @@ final class HeaderAndWindowTests: XCTestCase {
         window.makeFirstResponder(field)
         XCTAssertFalse(turned, "the field takes the focus before the next turn")
         XCTAssertTrue(fieldFocused(), "the field has the focus until the next turn")
-        spin()
+        nextTurn()
         XCTAssertTrue(turned, "the next turn has come")
         XCTAssertTrue(window.firstResponder === window, "no focus after the turn: \(String(describing: window.firstResponder))")
 
@@ -590,7 +597,7 @@ final class HeaderAndWindowTests: XCTestCase {
         XCTAssertEqual(window.title, "General")
         window.makeFirstResponder(field)
         settings.tab = .accounts
-        spin()
+        nextTurn()
         XCTAssertEqual(window.title, "Accounts")
         XCTAssertTrue(window.firstResponder === window, "a tab change clears the focus")
         follow.cancel()
