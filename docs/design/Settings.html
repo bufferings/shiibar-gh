@@ -255,6 +255,10 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .gorow{height:28px;display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;color:var(--label);white-space:nowrap;border-bottom:1px solid var(--separator)}
 .gorow .h{color:var(--tertiary)}
 .gorow.ctx{box-shadow:inset 0 0 0 2px var(--accent);border-radius:4px}
+/* M15: the row content starts 11 pt in (List's 8 pt and the table's 3 pt inset that keeps AppKit's drop circle inside the box);
+   the separators run from the box's left edge to its right edge */
+.gorow{padding:0 11px}
+.gorow:last-child,.gorow:has(+ .ctxm){border-bottom:0}
 /* the context menu of a row: the standard macOS menu, Move to Top and Move to Bottom (gray when the row is already there) */
 .ctxm{position:absolute;z-index:5;background:#FFFFFF;border:1px solid #C9C9CE;border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.18);padding:4px 0;font-size:12px;min-width:150px}
 .ctxm div{padding:3px 14px;color:#1D1D1F}

@@ -39,7 +39,7 @@ a{color:var(--accent);text-decoration:none}a:hover{color:var(--accent)}
 .iconbtn{width:24px;height:24px;border:none;background:transparent;border-radius:6px;color:var(--secondary);display:flex;align-items:center;justify-content:center;padding:0;flex:0 0 24px}
 .banner{margin:8px 12px 0;padding:7px 10px;border-radius:8px;background:var(--warning-band);color:var(--label);font-size:12px;display:flex;gap:8px;align-items:center}
 .ptabs{display:flex;gap:2px;padding:8px 12px 0;border-bottom:1px solid var(--separator)}
-.ptab{border:none;background:transparent;font:inherit;font-size:12px;color:var(--secondary);padding:4px 10px 6px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.ptab{border:none;background:transparent;font:inherit;font-size:12px;color:var(--secondary);padding:4px 10px 8px;border-bottom:2px solid transparent;margin-bottom:-1px}
 .ptab.on{color:var(--label);font-weight:600;border-bottom-color:var(--label)}
 .chips{display:flex;gap:8px;padding:8px 12px;align-items:center;flex-wrap:wrap}
 .chip{font:inherit;font-size:11px;padding:3px 9px;border-radius:12px;border:1px solid var(--separator);background:var(--card);color:var(--label);white-space:nowrap;line-height:14px}
@@ -222,7 +222,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
 /* 0.4 additions */
 .ptabs{align-items:flex-end}
 .ptab .uc{font-size:10px;font-weight:700;color:var(--accent);margin-left:5px}
-.dbtn{margin-left:auto;align-self:center;height:22px;border:none;background:transparent;border-radius:6px;color:var(--secondary);display:flex;align-items:center;gap:4px;padding:0 6px;font:inherit;font-size:11px;margin-bottom:3px}
+.dbtn{margin-left:auto;align-self:center;height:22px;border:none;background:transparent;border-radius:6px;color:var(--secondary);display:flex;align-items:center;gap:4px;padding:0 6px;font:inherit;font-size:11px;margin-bottom:5px}
 .dbtn.open{background:var(--selection);color:var(--accent)}
 .ptabs.none .ptab.on{font-weight:400;color:var(--secondary);border-bottom-color:transparent}
 .api{white-space:nowrap}
@@ -292,7 +292,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
 
 /* 0.5 additions */
 .op.ln.done{color:#1F8A3E}
-.smt{margin-left:auto;align-self:center;height:22px;border:none;background:transparent;border-radius:6px;color:var(--secondary);display:flex;align-items:center;gap:4px;padding:0 6px;font:inherit;font-size:11px;margin-bottom:3px;position:relative;white-space:nowrap}
+.smt{margin-left:auto;align-self:center;height:22px;border:none;background:transparent;border-radius:6px;color:var(--secondary);display:flex;align-items:center;gap:4px;padding:0 6px;font:inherit;font-size:11px;margin-bottom:5px;position:relative;white-space:nowrap}
 .smt.on{background:var(--selection);color:var(--accent)}
 .smt + .dbtn{margin-left:2px}
 .smt + .smt{margin-left:2px}
@@ -339,7 +339,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .fck input{width:14px;height:14px;accent-color:var(--accent);margin:0}
 .card.fade{opacity:.4}
 /* 0.5 (M8) display mode switch */
-.dmode{margin-left:auto;align-self:center;display:flex;margin-bottom:3px}
+.dmode{margin-left:auto;align-self:center;display:flex;margin-bottom:5px}
 .dmode .dseg{width:26px;height:20px;box-sizing:border-box;border:1px solid var(--separator);background:var(--card);color:var(--secondary);display:flex;align-items:center;justify-content:center;padding:0;margin-left:-1px;position:relative}
 .dmode .dseg:first-child{border-radius:6px 0 0 6px;margin-left:0}
 .dmode .dseg:last-child{border-radius:0 6px 6px 0}
@@ -424,6 +424,13 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .dk{--on:rgba(142,142,147,.32)}
 .dmode .dseg{color:var(--tertiary)}
 .dmode .dseg.on{background:linear-gradient(var(--on),var(--on)) var(--card);border-color:var(--separator);color:var(--label)}
+/* M15: the display mode switch takes the frame of the Filter row's Muted segment: 26 x 22 segments, 7 pt corners; it scales with
+   k = text size / 12 as a whole except the lines, which keep their width as in the Filter row */
+.dmode{--k:1}
+.dmode .dseg{width:calc(26px * var(--k));height:calc(22px * var(--k))}
+.dmode .dseg:first-child{border-radius:calc(7px * var(--k)) 0 0 calc(7px * var(--k))}
+.dmode .dseg:last-child{border-radius:0 calc(7px * var(--k)) calc(7px * var(--k)) 0}
+.dmode .dseg svg{width:calc(14px * var(--k));height:calc(14px * var(--k));stroke-width:calc(1.4 / var(--k))}
 .dbtn{color:var(--tertiary)}
 .dbtn.open{background:var(--on);color:var(--label)}
 .pin{background:var(--on);color:var(--label)}
