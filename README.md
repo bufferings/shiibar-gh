@@ -4,8 +4,9 @@
 
 macOS menu bar app for the GitHub pull requests you are involved in. It
 tells you what happened on them (unread marks and notifications): the tab
-All lists every PR you are involved in, grouped by repository, each card
-with its latest events.
+All lists every PR you are involved in, each card with its latest events.
+You can group the list by owner, repository, status or involvement (here
+by repository).
 
 <img src="docs/assets/popover-all.png" width="450"
      alt="The Shiibar GH popover under its menu bar icon, on the All tab:
@@ -58,7 +59,9 @@ windows.
 Accounts › the account › Global shortcut) that does what a click on its menu
 bar icon does, from any app.
 
-**Upgrading.** Version 0.9 keeps everything from 0.8 and changes only the
+**Upgrading.** Version 0.11 keeps everything from 0.10, and sets Group by
+in All back to None once. Version 0.10 cannot read the saved state once 0.11
+has run. Version 0.9 keeps everything from 0.8 and changes only the
 app. Version 0.8 keeps everything from 0.7, 0.6, 0.5 and 0.4; the
 section Todo is now named Inbox, and from 0.5 and 0.4 the cards of Mine start
 in Inbox. Version 0.7 and earlier cannot read the saved state once 0.8 has
@@ -190,6 +193,10 @@ flowchart LR
   shiibar-gh list --tab review --json
   shiibar-gh place owner/repo#123 review doing --account <login>
   ```
+
+  `shiibar-gh subscribe` prints each event the daemon sends (`--json` for
+  the raw lines) until you stop it, so a script or an AI tool can react to
+  new events.
 
 - All local state (the daemon's socket, its database and its log) lives
   under `~/.local/state/shiibar-gh/`.

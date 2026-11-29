@@ -305,17 +305,18 @@ final class SelectionInvariantTests: XCTestCase {
         assertSelectionConsistent(list)
     }
 
-    func testTheDismissedListSelectsOneCard() async {
+    func testTheDismissedListSelectsSeveralCards() async {
         let list = await loaded(.review)
         list.openDismissedList()
         list.select(.header(card: "X1"))
         list.click(card: "X2", extent: .toggle)
-        XCTAssertEqual(list.selectedCards.cards, ["X2"], "⌘-click is a plain click there")
+        XCTAssertEqual(list.selectedCards.cards, ["X1", "X2"], "⌘-click adds")
         XCTAssertEqual(list.selection, .header(card: "X2"))
-        list.click(card: "X1", extent: .range)
-        XCTAssertEqual(list.selectedCards.cards, ["X1"], "⇧-click too")
-        list.press(.selectAll)
-        XCTAssertEqual(list.selectedCards.cards, ["X1"], "⌘A does nothing")
+        list.click(card: "X2", extent: .toggle)
+        XCTAssertEqual(list.selectedCards.cards, ["X1"], "⌘-click takes it out")
+        list.select(.header(card: "X1"))
+        list.click(card: "X2", extent: .range)
+        XCTAssertEqual(list.selectedCards.cards, ["X1", "X2"], "⇧-click: the range")
         assertSelectionConsistent(list)
     }
 

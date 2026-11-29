@@ -375,6 +375,20 @@ enum Ink {
         let height = lineHeight(font)
         draw(text, font, color, in: CGRect(x: rect.minX, y: rect.midY - height / 2, width: rect.width, height: height))
     }
+
+    /// The underline of a text button drawn by `drawLine` (DESIGN.md,
+    /// "Colors": `more`, `less`, `Show less`, "+ N more"): under the text's
+    /// width, at the font's underline position and thickness.
+    static func underline(_ text: String, _ font: NSFont, _ color: NSColor, in rect: CGRect) {
+        let height = lineHeight(font)
+        let top = rect.midY - height / 2
+        let baseline = top + (height - fragmentHeight(font)) / 2 + font.ascender
+        let thickness = max(1, font.underlineThickness)
+        let y = baseline - font.underlinePosition
+        let width = min(self.width(text, font), rect.width)
+        color.setFill()
+        CGRect(x: rect.minX, y: y.rounded(), width: width, height: thickness).fill()
+    }
 }
 
 // MARK: - Labels
@@ -571,11 +585,11 @@ enum Shapes {
         }
     }
 
-    /// The accent-colored dot, the gray ring, or nothing (7k across).
+    /// The unread blue dot, the gray ring, or nothing (7k across).
     static func dot(_ mark: UnreadMark, in rect: CGRect) {
         switch mark {
         case .blue:
-            Palette.accent.nsColor.setFill()
+            Palette.unread.nsColor.setFill()
             NSBezierPath(ovalIn: rect).fill()
         case .ring:
             let path = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
@@ -649,7 +663,8 @@ final class ListButton: NSView {
     enum Look: Equatable {
         case icon(BoardIcon, size: CGFloat, color: Tone)
         case status(StatusLook)
-        /// Plain text in the accent color (`Show less`, `more`, `less`);
+        /// Underlined text in the label color (`Show less`, `more`, `less`,
+        /// `Dismiss all`);
         /// `marked`: on the yellow background of a search match (a `more`
         /// that hides a match of its row body).
         case text(String, size: CGFloat, marked: Bool = false)
@@ -657,6 +672,9 @@ final class ListButton: NSView {
         case tag(String)
         /// The board's `.btn.sm`.
         case restore
+        /// A card's open and close toggle (Main.html `.ctg`): three lines
+        /// and the chevron (down while open, right while closed).
+        case activity(open: Bool)
     }
 
     var look: Look = .text("", size: 11) { didSet { if look != oldValue { needsDisplay = true } } }
@@ -830,13 +848,28 @@ final class ListButton: NSView {
         case .text(let text, let size, let marked):
             let font = Ink.font(size)
             if marked { Ink.drawLineMatches(text, font, [0..<(text as NSString).length], in: bounds) }
-            Ink.drawLine(text, font, Palette.accent.nsColor, in: bounds)
+            Ink.drawLine(text, font, Palette.text.nsColor, in: bounds)
+            Ink.underline(text, font, Palette.text.nsColor, in: bounds)
         case .tag(let text):
             let capsule = bounds.insetBy(dx: 0.5, dy: 0.5)
             // A neutral chip: the placement is not a state or a mark.
             Shapes.rounded(capsule, radius: capsule.height / 2, fill: Palette.band.nsColor)
             let font = Ink.font(10 * k, .semibold)
             Ink.drawLine(text, font, Palette.secondary.nsColor, in: bounds.insetBy(dx: 6 * k, dy: 0))
+        case .activity(let open):
+            if hovering { Shapes.rounded(bounds, radius: LineLayout.toggleRadius * k, fill: Palette.fill.nsColor) }
+            let lines = LineLayout.toggleLines * k
+            let chevron = LineLayout.toggleChevron * k
+            var x = bounds.minX + LineLayout.togglePadding * k
+            // The lines keep their width at every text size.
+            let linesIcon = BoardIcons.activityLines.withLineWidth(BoardIcons.activityLines.lineWidth / k)
+            Shapes.icon(linesIcon, in: CGRect(x: x, y: bounds.midY - lines / 2, width: lines, height: lines), color: Palette.secondary.nsColor)
+            x += lines + LineLayout.toggleGlyphGap * k
+            let mark = open ? BoardIcons.activityOpen : BoardIcons.activityClosed
+            Shapes.icon(
+                mark.withLineWidth(mark.lineWidth / k), in: CGRect(x: x, y: bounds.midY - chevron / 2, width: chevron, height: chevron),
+                color: Palette.secondary.nsColor
+            )
         case .restore:
             let box = bounds.insetBy(dx: 0.5, dy: 0.5)
             Shapes.rounded(box, radius: 6, fill: Palette.surface.nsColor, stroke: Palette.border.nsColor)
@@ -908,10 +941,15 @@ struct CardGeometry {
     var title: CGRect
     var tag: CGRect?
     var baseHead: CGRect
-    /// The band of line 3 the times end at its right (with `Dismissed in N
-    /// days` before them): on line 3, or on a line of their own.
+    /// `Dismissed in N days` at the right end of line 3, never cut.
+    var dismissedIn: CGRect?
+    /// Line 4 (DESIGN.md, "Card"): its band, the times right-aligned in it
+    /// after the open and close toggle (or `No activity`) and 8 points.
     var timesBand: CGRect
-    var line3Fits: Bool
+    /// The open and close toggle at the left of line 4, over the line's
+    /// height; nil for a card without rows, which shows `No activity`.
+    var toggle: CGRect?
+    var noActivity: CGRect?
     /// The label line, the last of the heading (DESIGN.md, "Card", "GitHub
     /// labels"): every label shown, wrapped; empty for a card without
     /// labels or while `Show labels` is off.
@@ -922,18 +960,11 @@ struct CardGeometry {
     var myReview: MyReviewFrame?
     var rows: [RowFrame]
 
-    /// Where the times and `Dismissed in N days` are now. Worked out when
-    /// drawn, from the time, so a minute passing does not work the whole
-    /// card out again (only whether line 3 wraps is part of the geometry).
+    /// Where `Dismissed in N days` and the times are now. The times are
+    /// worked out when drawn, from the time, so a minute passing does not
+    /// work the whole card out again.
     @MainActor func timeParts(_ card: Card, k: CGFloat, now: Int64) -> (dismissedIn: CGRect?, times: CGRect) {
-        let f11 = Ink.font(11 * k)
-        let lh11 = Ink.lineHeight(f11)
-        let y = LineLayout.center(lh11, in: timesBand)
-        let timesWidth = Ink.width(CardText.times(card, now: now), f11)
-        let times = CGRect(x: timesBand.maxX - timesWidth, y: y, width: timesWidth, height: lh11)
-        guard let text = DismissedText.dismissedIn(card.autoDismissAt, now: now) else { return (nil, times) }
-        let width = Ink.width(text, f11)
-        return (CGRect(x: times.minX - 8 - width, y: y, width: width, height: lh11), times)
+        (dismissedIn, LineLayout.times(card, in: timesBand, k: k, now: now).frame)
     }
     var feet: [FootFrame]
     /// Compact: the card's unread mark at the left of line 1.
@@ -994,11 +1025,17 @@ struct DismissedGeometry {
     var title: CGRect
     var daysLeft: CGRect
     var restore: CGRect
+    /// × at the right end of line 1: `Remove from Dismissed` (the tab
+    /// cards' × place, size and look).
+    var remove: CGRect
     /// Line 3 at the left: `base ← head`, cut first, then `by <login>`
     /// (nil when the author is unknown), its login cut once the branches
     /// show only "…" (DESIGN.md, "Dismissed list").
     var branches: CGRect
     var by: CGRect?
+    /// `Muted` after the chain icon, for a muted card the list's Filter
+    /// shows (`Show` or `Only`; DESIGN.md, "Dismissed list").
+    var muted: CGRect?
 }
 
 /// The geometry of each kind of line. A cell is the line's full width; the
@@ -1097,25 +1134,20 @@ enum LineLayout {
         let titleX = avatar.maxX + 6
         let title = CGRect(x: titleX, y: center(lh12, in: row2), width: max(0, right - 6 - titleX), height: lh12)
 
-        // Line 3: the times wrap to a line of their own rather than shorten.
+        // Line 3: the placement tag (All) and `base ← head` at the left,
+        // `Dismissed in N days` right-aligned and never cut; the branches
+        // give way first, down to one "…" (DESIGN.md, "Card").
         let tagText = line.showsTag ? card.placementTag : nil
         let tagSize = tagText.map { ListButton.tagSize($0, k: k) }
         let baseHeadWidth = Ink.width("\(card.base) \u{2190} \(card.head)", f11)
-        let leftHeight = max(tagSize?.height ?? 0, lh11)
+        let line3 = max(tagSize?.height ?? 0, lh11)
         let room3 = right - left
-        let fits = line3Fits(line, width: cellWidth, k: k, now: now)
         let top3 = row2.maxY + 5 * k
-        let line3: CGFloat
-        let leftRow: CGRect
-        let rightRow: CGRect
-        if fits {
-            line3 = max(leftHeight, lh11)
-            leftRow = CGRect(x: left, y: top3, width: room3, height: line3)
-            rightRow = CGRect(x: left, y: top3, width: room3, height: line3)
-        } else {
-            line3 = leftHeight + 4 * k + lh11
-            leftRow = CGRect(x: left, y: top3, width: room3, height: leftHeight)
-            rightRow = CGRect(x: left, y: top3 + leftHeight + 4 * k, width: room3, height: lh11)
+        let leftRow = CGRect(x: left, y: top3, width: room3, height: line3)
+        var dismissedIn: CGRect?
+        if let text = DismissedText.dismissedIn(card.autoDismissAt, now: now) {
+            let w = Ink.width(text, f11)
+            dismissedIn = CGRect(x: right - w, y: center(lh11, in: leftRow), width: w, height: lh11)
         }
         var lx = leftRow.minX
         var tag: CGRect?
@@ -1123,13 +1155,35 @@ enum LineLayout {
             tag = CGRect(x: lx, y: center(tagSize.height, in: leftRow), width: tagSize.width, height: tagSize.height)
             lx += tagSize.width + 6
         }
-        let baseHead = CGRect(x: lx, y: center(lh11, in: leftRow), width: max(0, min(baseHeadWidth, leftRow.maxX - lx)), height: lh11)
-        // The label line under line 3 (or the times' line 4).
+        let branchesEnd = dismissedIn.map { $0.minX - Self.line3Gap * k } ?? leftRow.maxX
+        let ellipsis = Ink.width("\u{2026}", f11).rounded(.up)
+        let baseHead = CGRect(
+            x: lx, y: center(lh11, in: leftRow), width: max(0, min(baseHeadWidth, max(branchesEnd - lx, ellipsis))), height: lh11
+        )
+        // Line 4, always under line 3: the toggle (or `No activity`) at the
+        // left, its three lines at the heading's text edge, over the line's
+        // height; the times right-aligned.
+        let top4 = leftRow.maxY + Self.line4Gap * k
+        let row4 = CGRect(x: left, y: top4, width: room3, height: lh11)
+        var toggle: CGRect?
+        var noActivity: CGRect?
+        let timesLeft: CGFloat
+        if card.rows.isEmpty {
+            let w = Ink.width(CardOpenState.noActivity, f11)
+            noActivity = CGRect(x: left, y: row4.minY, width: w, height: lh11)
+            timesLeft = left + w + Self.timesGap * k
+        } else {
+            let size = CGSize(width: Self.toggleWidth * k, height: Self.toggleHeight * k)
+            toggle = CGRect(x: left - Self.togglePadding * k, y: center(size.height, in: row4), width: size.width, height: size.height)
+            timesLeft = toggle!.maxX + Self.timesGap * k
+        }
+        let timesBand = CGRect(x: timesLeft, y: row4.minY, width: max(0, right - timesLeft), height: lh11)
+        // The label line under line 4.
         let shownLabels = line.shownLabels
         var labelLine = LabelLine(frames: [], more: nil, height: 0)
-        var headerHeight = top3 + line3 + 6 * k
+        var headerHeight = row4.maxY + 6 * k
         if !shownLabels.isEmpty {
-            let top = top3 + line3 + labelGap * k
+            let top = row4.maxY + labelGap * k
             labelLine = labels(shownLabels, more: card.labelsMore, left: left, top: top, room: room3, k: k)
             headerHeight = top + labelLine.height + 6 * k
         }
@@ -1139,7 +1193,8 @@ enum LineLayout {
         var y = headerHeight
         var rows: [CardGeometry.RowFrame] = []
         let f11b = Ink.font(11 * k, .semibold)
-        // Compact: no rows and no footers (DESIGN.md, "Compact").
+        // A closed card: no rows and no footers (DESIGN.md, "Card",
+        // "Opening and closing a card").
         for row in line.compact ? [] : Listing.visibleRows(card, expanded: line.expanded) {
             let p = RowPresentation(row, now: now, cardMuted: card.isMuted, expanded: line.expandedBodies.contains(row.id))
             let rowLeft: CGFloat = 14
@@ -1226,7 +1281,8 @@ enum LineLayout {
         return CardGeometry(
             size: CGSize(width: width, height: y), header: header, stateLabel: stateRect, prLabel: prLabel,
             marks: markRects, status: status, chain: chain, dismiss: dismiss, avatar: avatar, title: title, tag: tag,
-            baseHead: baseHead, timesBand: rightRow, line3Fits: fits, labels: labelLine.frames, labelsMore: labelLine.more,
+            baseHead: baseHead, dismissedIn: dismissedIn, timesBand: timesBand, toggle: toggle, noActivity: noActivity,
+            labels: labelLine.frames, labelsMore: labelLine.more,
             myReview: myReview, rows: rows, feet: feet, unreadDot: unreadDot
         )
     }
@@ -1323,30 +1379,72 @@ enum LineLayout {
         return RowLine(avatar: avatarRect, name: name, time: time)
     }
 
-    /// Whether line 3 of a card holds its left part and the times (else the
-    /// times go to a line of their own).
-    static func line3Fits(_ line: CardLine, width cellWidth: CGFloat, k: CGFloat, now: Int64) -> Bool {
-        let card = line.card
+    /// The card's line 3 and line 4 at text size 12 (DESIGN.md, "Card",
+    /// "Constants"): at least 8 between the branches' "…" and `Dismissed
+    /// in N days`, 4 between line 3 and line 4; the toggle 31 × 18 with 3 of
+    /// room at either side of its glyphs (12 for the lines, 3, 10 for the
+    /// chevron), its corners 5; at least 8 between it (or `No activity`)
+    /// and the times.
+    static let line3Gap: CGFloat = 8
+    static let line4Gap: CGFloat = 4
+    static let toggleWidth: CGFloat = 31
+    static let toggleHeight: CGFloat = 18
+    static let togglePadding: CGFloat = 3
+    static let toggleRadius: CGFloat = 5
+    static let toggleLines: CGFloat = 12
+    static let toggleChevron: CGFloat = 10
+    static let toggleGlyphGap: CGFloat = 3
+    static let timesGap: CGFloat = 8
+
+    /// The times of line 4 as they fit `band`: in full, right-aligned;
+    /// else the author's login cut with "…" (`by …`); else without `by …`;
+    /// else from the band's left, cut at the card's inner right edge.
+    struct TimesLine: Equatable {
+        /// Where the times are drawn (the band's end clips them).
+        var frame: CGRect
+        /// `opened 3d ago by ` (or `opened 3d ago ` without the
+        /// author, nothing without `created_at`).
+        var head: String
+        /// The login and the width it is shown in; nil when `by …` is left
+        /// out or there is no author.
+        var login: String?
+        var loginWidth: CGFloat
+        /// `· updated 2h ago` (with its leading space).
+        var tail: String
+        var clipped: Bool
+    }
+
+    static func times(_ card: Card, in band: CGRect, k: CGFloat, now: Int64) -> TimesLine {
         let f11 = Ink.font(11 * k)
-        let width = max(80, cellWidth - 24)
-        let room = width - 10 - 12
-        let tag = (line.showsTag ? card.placementTag : nil).map { ListButton.tagSize($0, k: k).width + 6 } ?? 0
-        let left = tag + Ink.width("\(card.base) \u{2190} \(card.head)", f11)
-        let dismissedText = DismissedText.dismissedIn(card.autoDismissAt, now: now)
-        let timesText = CardText.times(card, now: now)
-        // The times change every minute, for every card: measured exactly
-        // only when the answer is close (a new text measured costs about
-        // 0.1 ms, and a minute passing measured about a hundred of them in
-        // one frame of a scroll).
-        func measure(_ exact: Bool) -> CGFloat {
-            let width = { (text: String) in
-                exact ? Ink.width(text, f11) : (Ink.knownWidth(text, f11) ?? Ink.estimatedWidth(text, f11))
-            }
-            return left + 8 + (dismissedText.map { width($0) + 8 } ?? 0) + width(timesText)
+        let lh11 = Ink.lineHeight(f11)
+        let y = center(lh11, in: band)
+        let opened = card.createdAt.map { "opened " + RelativeTime.ago(now - $0) }
+        let updated = "updated " + RelativeTime.ago(now - card.updatedAt)
+        let author = card.author.isEmpty ? nil : card.author
+        func line(_ head: String, _ login: String?, _ loginWidth: CGFloat) -> TimesLine {
+            let tail = (head.isEmpty && login == nil ? "" : " \u{00B7} ") + updated
+            let width = Ink.width(head, f11) + loginWidth + Ink.width(tail, f11)
+            let fits = width <= band.width + 0.5
+            let x = fits ? band.maxX - width : band.minX
+            return TimesLine(frame: CGRect(x: x, y: y, width: fits ? width : band.width, height: lh11), head: head, login: login,
+                             loginWidth: loginWidth, tail: tail, clipped: !fits)
         }
-        let estimate = measure(false)
-        if abs(estimate - room) > 8 { return estimate <= room }
-        return measure(true) <= room
+        let openedHead = opened.map { $0 + " " } ?? ""
+        let tail = " \u{00B7} " + updated
+        guard let author else {
+            return line(opened ?? "", nil, 0)
+        }
+        let byHead = openedHead + "by "
+        let full = line(byHead, author, Ink.width(author, f11))
+        if !full.clipped { return full }
+        // The login cut, down to its "…".
+        let room = band.width - Ink.width(byHead, f11) - Ink.width(tail, f11)
+        let ellipsis = Ink.width("\u{2026}", f11).rounded(.up)
+        if room >= ellipsis {
+            return line(byHead, author, room)
+        }
+        // Without `by …`.
+        return line(opened ?? "", nil, 0)
     }
 
     // MARK: Dismissed card
@@ -1369,9 +1467,17 @@ enum LineLayout {
             stateRect = CGRect(x: x, y: center(16 * k, in: row1), width: w, height: 16 * k)
             x += w + 7
         }
-        let prLabel = CGRect(x: x, y: center(lh11, in: row1), width: max(0, min(Ink.width(Warnings.prLabel(card.pr), f11), right - op - 2 - x)), height: lh11)
-        // The chain icon right after owner/repo #number.
+        let mutedWidth: CGFloat? = card.isMuted ? Ink.width("Muted", Ink.font(10 * k, .semibold)) + 10 * k : nil
+        let mutedRoom = mutedWidth.map { $0 + 7 } ?? 0
+        // × at the right end, where a tab card has its ×.
+        let remove = CGRect(x: right - op, y: center(op, in: row1), width: op, height: op)
+        let prLabel = CGRect(
+            x: x, y: center(lh11, in: row1),
+            width: max(0, min(Ink.width(Warnings.prLabel(card.pr), f11), remove.minX - 8 - op - 2 - mutedRoom - x)), height: lh11
+        )
+        // The chain icon right after owner/repo #number, then `Muted`.
         let chain = CGRect(x: prLabel.maxX + 2, y: center(op, in: row1), width: op, height: op)
+        let muted = mutedWidth.map { CGRect(x: chain.maxX + 7, y: center(14 * k, in: row1), width: $0, height: 14 * k) }
         let row2 = CGRect(x: 0, y: row1.maxY + 3 * k, width: width, height: max(16 * k, lh12))
         let avatar = CGRect(x: left, y: center(16 * k, in: row2), width: 16 * k, height: 16 * k)
         let title = CGRect(x: avatar.maxX + 6, y: center(lh12, in: row2), width: max(0, right - 6 - avatar.maxX - 6), height: lh12)
@@ -1410,7 +1516,7 @@ enum LineLayout {
         }
         return DismissedGeometry(
             size: CGSize(width: width, height: row3.maxY + 6 * k), stateLabel: stateRect, prLabel: prLabel, chain: chain,
-            avatar: avatar, title: title, daysLeft: daysLeft, restore: restore, branches: branches, by: by
+            avatar: avatar, title: title, daysLeft: daysLeft, restore: restore, remove: remove, branches: branches, by: by, muted: muted
         )
     }
 
@@ -1466,10 +1572,11 @@ enum LineLayout {
         return (frame, frame.maxY + 8)
     }
 
-    static func message(_ text: String, width: CGFloat, k: CGFloat) -> CGFloat {
+    static func message(_ text: String, reset: Bool, width: CGFloat, k: CGFloat) -> CGFloat {
         let font = Ink.font(12 * k)
         let lines = Ink.lines(text, font, width: max(1, width - 24))
-        return 18 * k + Ink.height(font, lines: lines) + 22 * k
+        let button = reset ? MessageLineView.resetGap * k + Ink.lineHeight(font) : 0
+        return 18 * k + Ink.height(font, lines: lines) + button + 22 * k
     }
 }
 
@@ -1559,16 +1666,10 @@ struct LineEnvironment {
 }
 
 /// What a line's colors depend on besides its appearance: the system
-/// colors (an accent color change resolves the same appearance to other
-/// colors) and whether the list has the keys (the selection's tint).
+/// colors (a change resolves the same appearance to other colors).
 struct ListLook: Equatable {
     /// `SystemColors.epoch` when the line was configured.
     var colors = 0
-    /// `SystemColors.accent` when the line was configured.
-    var accent: [CGFloat] = []
-    /// The list's window is key and the search field does not have the
-    /// keys: the selection is in the accent color, gray otherwise.
-    var selectionActive = true
 }
 
 /// The base of the line views: a press view (CardInput.swift) bound to one
@@ -1585,11 +1686,27 @@ class LineView: PressView {
         }
     }
 
-    /// The fill of a selected item: the accent tint while the list has the
-    /// keys, a neutral gray otherwise (DESIGN.md, "Colors").
-    var selectionFill: NSColor {
-        env?.look.selectionActive ?? true ? Palette.selection.nsColor : Palette.inactiveSelection.nsColor
+    /// A selected row-style item: the veil inside `rect` (rounded by
+    /// `radius`) and, with `line`, a line on its left edge (DESIGN.md,
+    /// "Colors", "Selection"). Headings and `+ N more PRs`, outside any
+    /// card, take the line; the items of a card take the veil alone, their
+    /// card showing the ring.
+    func drawRowSelection(in rect: CGRect, radius: CGFloat = 0, line: Bool = true) {
+        NSGraphicsContext.saveGraphicsState()
+        if radius > 0 { NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip() }
+        Palette.rowSelection.nsColor.setFill()
+        rect.fill(using: .sourceOver)
+        if line {
+            Palette.selectionLine.nsColor.setFill()
+            CGRect(x: rect.minX, y: rect.minY, width: Palette.rowLineWidth, height: rect.height).fill(using: .sourceOver)
+        }
+        NSGraphicsContext.restoreGraphicsState()
     }
+
+    /// A card drawn as selected (its heading, an item in it, or one of
+    /// several selected cards): the ring round it (`CardRing`, shown by
+    /// its cell in `updateLayer`).
+    var cardOutlined: Bool { false }
     /// The control views, by their control id.
     private var controls: [String: ListButton] = [:]
     private var used: Set<String> = []
@@ -1684,11 +1801,15 @@ class LineView: PressView {
         if cardShape, let layer {
             effectiveAppearance.performAsCurrentDrawingAppearance {
                 layer.backgroundColor = Palette.surface.nsColor.cgColor
-                layer.borderColor = Palette.border.nsColor.cgColor
+                layer.borderColor = Palette.cardBorder.nsColor.cgColor
             }
-            layer.cornerRadius = 10
+            layer.cornerRadius = CardRing.cardRadius
+            // The card keeps its 1-point border selected too; the ring is
+            // outside it (DESIGN.md, "Colors", "Selection").
             layer.borderWidth = 1
             layer.masksToBounds = true
+            // A dragged card is drawn faint; its ring goes with it.
+            (superview as? LineCell)?.showsRing = cardOutlined && !snapshot.dragged
         }
         let key = currentDrawKey()
         if key.content != nil, key == drawnKey, layer?.contents != nil { return }
@@ -1767,7 +1888,7 @@ class LineView: PressView {
         button.look = look
         button.k = env?.k ?? 1
         switch look {
-        case .icon, .status: button.lineDrawsIdle = true
+        case .icon, .status, .activity: button.lineDrawsIdle = true
         default: button.lineDrawsIdle = false
         }
         button.action = action
@@ -2030,22 +2151,30 @@ final class HeadingLineView: LineView {
     override func draw(_ dirtyRect: NSRect) {
         guard let heading, let parts = parts() else { return }
         let state = snapshot
-        let highlighted = state.selected != nil || state.over
-        // A drop target takes the accent tint whatever has the keys.
-        let highlight = state.over ? Palette.selection.nsColor : selectionFill
+        let selected = state.selected != nil
         if heading.level == 1 {
             // The whole band, square, a 1-point line on its top and bottom
-            // edges in every state.
-            (highlighted ? highlight : Palette.band.nsColor).setFill()
+            // edges in every state; selected, the row's veil and left line
+            // over it; a drop target, the veil and a label-colored frame.
+            Palette.band.nsColor.setFill()
             bounds.fill()
+            if selected && !state.over { drawRowSelection(in: bounds) }
+            if state.over {
+                Palette.rowSelection.nsColor.setFill()
+                bounds.fill(using: .sourceOver)
+            }
             Palette.border.nsColor.setFill()
             CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: 1).fill()
             CGRect(x: bounds.minX, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
-            if state.over { Shapes.rounded(bounds.insetBy(dx: 1, dy: 1), radius: 0, stroke: Palette.accent.nsColor, lineWidth: 2) }
+            if state.over { Shapes.rounded(bounds.insetBy(dx: 1, dy: 1), radius: 0, stroke: Palette.text.nsColor, lineWidth: 2) }
             Ink.draw(heading.title, Ink.font(12 * k, .semibold), heading.collapsed ? Palette.secondary.nsColor : Palette.text.nsColor, in: parts.title)
             Ink.draw(heading.detail, Ink.font(11 * k), Palette.secondary.nsColor, in: parts.detail)
         } else {
-            if highlighted { Shapes.rounded(bounds, radius: 6, fill: highlight) }
+            if state.over {
+                Shapes.rounded(bounds, radius: 6, fill: Palette.rowSelection.nsColor)
+            } else if selected {
+                drawRowSelection(in: bounds, radius: 6)
+            }
             if let rule = parts.rule {
                 Palette.border.nsColor.setFill()
                 rule.fill()
@@ -2088,7 +2217,9 @@ final class FoldLineView: LineView {
     override func draw(_ dirtyRect: NSRect) {
         guard let fold else { return }
         let k = env?.k ?? 1
-        if snapshot.selected != nil { Shapes.rounded(bounds, radius: 6, fill: selectionFill) }
+        // Selected as a row: the veil and the left line (DESIGN.md,
+        // "Colors", "Selection").
+        if snapshot.selected != nil { drawRowSelection(in: bounds, radius: 6) }
         let line = CGRect(x: 0, y: 2 * k, width: bounds.width, height: bounds.height - 4 * k)
         Shapes.dot(fold.mark, in: CGRect(x: 16, y: LineLayout.center(7 * k, in: line), width: 7 * k, height: 7 * k))
         let x = 16 + 7 * k + 8
@@ -2115,9 +2246,9 @@ final class EmptyLineView: LineView {
         let k = env?.k ?? 1
         let over = snapshot.over
         let box = bounds
-        if over { Shapes.rounded(box, radius: 10, fill: Palette.selection.nsColor) }
+        if over { Shapes.rounded(box, radius: 10, fill: Palette.rowSelection.nsColor) }
         Shapes.rounded(
-            box, radius: 10, stroke: over ? Palette.accent.nsColor : Palette.border.nsColor, lineWidth: over ? 2 : 1, inset: true, dash: [4, 3]
+            box, radius: 10, stroke: over ? Palette.text.nsColor : Palette.border.nsColor, lineWidth: over ? 2 : 1, inset: true, dash: [4, 3]
         )
         let font = Ink.font(11 * k)
         let width = Ink.width("No pull requests", font)
@@ -2129,6 +2260,16 @@ final class EmptyLineView: LineView {
 /// under them.
 final class CardLineView: LineView {
     private(set) var line: CardLine?
+
+    /// The state stripe on the card's left edge (Mergeable, Draft, Merged,
+    /// Closed), in points.
+    static let stripeWidth: CGFloat = 4
+
+    /// The heading or an item of the card selected, or one of several
+    /// selected cards.
+    override var cardOutlined: Bool {
+        line != nil && (snapshot.selected != nil || snapshot.marked)
+    }
     private var geometry: CardGeometry?
     /// What the search matched in the card (DESIGN.md, "Showing what
     /// matched"), worked out from `line` and the geometry when configured;
@@ -2161,7 +2302,6 @@ final class CardLineView: LineView {
     private struct Inputs: Equatable {
         var line: CardLine?
         var size: CGSize?
-        var line3Fits: Bool?
         var k: CGFloat
         var now: Int64
         var avatar: Bool
@@ -2200,7 +2340,6 @@ final class CardLineView: LineView {
             }
         }
         if old.size != new.size { parts.append("size") }
-        if old.line3Fits != new.line3Fits { parts.append("line 3") }
         if old.k != new.k { parts.append("k") }
         if old.now != new.now { parts.append("now \(old.now) -> \(new.now)") }
         if old.avatar != new.avatar { parts.append("avatar") }
@@ -2215,7 +2354,7 @@ final class CardLineView: LineView {
     private func currentInputs() -> Inputs {
         let url = line?.card.authorAvatarUrl
         return Inputs(
-            line: line, size: geometry?.size, line3Fits: geometry?.line3Fits, k: env?.k ?? 1, now: env?.now ?? 0,
+            line: line, size: geometry?.size, k: env?.k ?? 1, now: env?.now ?? 0,
             avatar: env?.context.avatars.image(for: url) != nil,
             rowAvatars: shownRows().map { rowImage($0) != nil }
         )
@@ -2299,6 +2438,14 @@ final class CardLineView: LineView {
         if let tag = geometry.tag, let text = card.placementTag {
             control("tag", .tag(text), frame: tag, help: "Open in its tab", label: text) { [weak list] in
                 list?.perform(.showInTab(card: id))
+            }
+        }
+        // The open and close toggle (DESIGN.md, "Card", "Opening and
+        // closing a card").
+        if let toggle = geometry.toggle {
+            let name = line.compact ? CardOpenState.showActivity : CardOpenState.hideActivity
+            control("activity", .activity(open: !line.compact), frame: toggle, help: name, label: name) { [weak list] in
+                list?.perform(.toggleOpen(card: id))
             }
         }
         // The controls of the rows go by the row's place in the card, so a
@@ -2478,17 +2625,19 @@ final class CardLineView: LineView {
         // as on an opaque card.
         Palette.surface.nsColor.setFill()
         bounds.intersection(dirty).fill()
-        // The selected heading, or one of several selected cards.
+        // The selected heading, or one of several selected cards: the veil
+        // over the heading; the ring is the cell's (`cardOutlined`).
         if state.selected == .header(card: card.id) || state.marked {
-            selectionFill.setFill()
-            geometry.header.intersection(dirty).fill()
+            Palette.cardSelection.nsColor.setFill()
+            geometry.header.intersection(dirty).fill(using: .sourceOver)
         }
         if geometry.header.intersects(dirty) {
             if let rect = geometry.unreadDot { Shapes.dot(line.unread, in: rect) }
             drawHeader(card, geometry, k: k, now: now, muted: muted)
         }
 
-        // Rows.
+        // Rows. A selected row takes the veil alone: the card shows the
+        // ring, and the state stripe and border stay as they are.
         let f11 = Ink.font(11 * k)
         let f11b = Ink.font(11 * k, .semibold)
         let f12 = Ink.font(12 * k)
@@ -2497,8 +2646,7 @@ final class CardLineView: LineView {
             let p = RowPresentation(row, now: now, cardMuted: muted, expanded: line.expandedBodies.contains(row.id))
             // The card is filled with the surface color already.
             if state.selected == .row(id: row.id, card: card.id) {
-                selectionFill.setFill()
-                frame.frame.fill()
+                drawRowSelection(in: frame.frame, line: false)
             }
             Palette.border.nsColor.setFill()
             CGRect(x: frame.frame.minX, y: frame.frame.minY, width: frame.frame.width, height: 1).fill()
@@ -2528,8 +2676,7 @@ final class CardLineView: LineView {
         }
         for foot in geometry.feet where foot.frame.intersects(dirty) {
             if state.selected == foot.item {
-                selectionFill.setFill()
-                foot.frame.fill()
+                drawRowSelection(in: foot.frame, line: false)
             }
             Palette.border.nsColor.setFill()
             CGRect(x: foot.frame.minX, y: foot.frame.minY, width: foot.frame.width, height: 1).fill()
@@ -2541,12 +2688,20 @@ final class CardLineView: LineView {
             if case .moreRows = foot.item, matches?.moreRows == true {
                 Ink.drawLineMatches(foot.text, f12, [0..<(foot.text as NSString).length], in: textRect)
             }
-            Ink.drawLine(foot.text, f12, Palette.secondary.nsColor, in: textRect)
+            // "+ N more" and `Show less` are text buttons: underlined in the
+            // label color; `Older activity on GitHub` stays secondary.
+            switch foot.item {
+            case .moreRows, .lessRows:
+                Ink.drawLine(foot.text, f12, Palette.text.nsColor, in: textRect)
+                Ink.underline(foot.text, f12, Palette.text.nsColor, in: textRect)
+            default:
+                Ink.drawLine(foot.text, f12, Palette.secondary.nsColor, in: textRect)
+            }
         }
 
         if let bar = Shapes.stateColor(card.stateLabel) {
             bar.setFill()
-            CGRect(x: 0, y: 0, width: 4, height: bounds.height).intersection(dirty).fill()
+            CGRect(x: 0, y: 0, width: Self.stripeWidth, height: bounds.height).intersection(dirty).fill()
         }
     }
 
@@ -2580,14 +2735,31 @@ final class CardLineView: LineView {
         let baseHead = "\(card.base) \u{2190} \(card.head)"
         if let matches { Ink.drawMarks(baseHead, f11, matches.baseHead, in: geometry.baseHead) }
         Ink.draw(baseHead, f11, muted ? Palette.secondary.nsColor : Palette.secondary.nsColor, in: geometry.baseHead)
-        let parts = geometry.timeParts(card, k: k, now: now)
-        if let rect = parts.dismissedIn, let text = DismissedText.dismissedIn(card.autoDismissAt, now: now) {
-            Ink.draw(text, f11, Palette.secondary.nsColor, in: rect)
+        if let rect = geometry.dismissedIn, let text = DismissedText.dismissedIn(card.autoDismissAt, now: now) {
+            Ink.draw(text, f11, Palette.secondary.nsColor, in: rect.insetBy(dx: -1, dy: 0))
         }
-        let times = CardText.times(card, now: now)
-        let timesRect = parts.times.insetBy(dx: -1, dy: 0)
-        if let matches { Ink.drawMatches(times, f11, matches.author, in: timesRect) }
-        Ink.draw(times, f11, muted ? Palette.secondary.nsColor : Palette.secondary.nsColor, in: timesRect)
+
+        // Line 4: `No activity`, or the toggle (a control, drawn here
+        // while idle); the times, the login cut or `by …` left out when
+        // short of room, clipped at the card's inner right edge last.
+        if let rect = geometry.noActivity {
+            Ink.drawLine(CardOpenState.noActivity, f11, Palette.tertiary.nsColor, in: rect.insetBy(dx: -1, dy: 0))
+        }
+        let times = LineLayout.times(card, in: geometry.timesBand, k: k, now: now)
+        NSGraphicsContext.saveGraphicsState()
+        CGRect(x: geometry.timesBand.minX, y: times.frame.minY - 2, width: geometry.timesBand.width + 1, height: times.frame.height + 4).clip()
+        var x = times.frame.minX
+        let headWidth = Ink.width(times.head, f11)
+        Ink.draw(times.head, f11, Palette.secondary.nsColor, in: CGRect(x: x, y: times.frame.minY, width: headWidth + 1, height: times.frame.height))
+        x += headWidth
+        if let login = times.login {
+            let rect = CGRect(x: x, y: times.frame.minY, width: times.loginWidth, height: times.frame.height)
+            if matches?.author.isEmpty == false { Ink.drawLineMatches(login, f11, Highlight.ranges(line?.search ?? [], in: login), in: rect.insetBy(dx: -0.5, dy: 0)) }
+            Ink.drawLine(login, f11, Palette.secondary.nsColor, in: rect.insetBy(dx: -0.5, dy: 0))
+            x += times.loginWidth
+        }
+        Ink.draw(times.tail, f11, Palette.secondary.nsColor, in: CGRect(x: x, y: times.frame.minY, width: Ink.width(times.tail, f11) + 1, height: times.frame.height))
+        NSGraphicsContext.restoreGraphicsState()
 
         // The label line.
         if !geometry.labels.isEmpty {
@@ -2636,11 +2808,14 @@ final class CardLineView: LineView {
 }
 
 /// A card of the Dismissed list (Main.html): the state label, owner/repo
-/// #number, the chain icon; the avatar and the title; `base ← head by
-/// <login>`, the days left and Restore. No rows, no status icons, no ×, no
-/// labels, no times.
+/// #number, the chain icon, × (`Remove from Dismissed`) at the right end;
+/// the avatar and the title; `base ← head by <login>`, the days left and
+/// Restore. No rows, no status icons, no labels, no times.
 final class DismissedLineView: LineView {
     private(set) var card: Card?
+
+    /// Selected alone, or one of several selected cards.
+    override var cardOutlined: Bool { snapshot.selected != nil || snapshot.marked }
     private var search: [String] = []
     private var geometry: DismissedGeometry?
 
@@ -2697,6 +2872,14 @@ final class DismissedLineView: LineView {
         control("restore", .restore, frame: geometry.restore, help: nil, label: "Restore") { [weak list] in
             list?.perform(.restore(card: id))
         }
+        // This card alone, whatever is selected, always after the Remove
+        // confirmation (DESIGN.md, "Dismissed list").
+        control(
+            "remove", .icon(BoardIcons.dismiss, size: 12 * k, color: Palette.secondary), frame: geometry.remove,
+            help: DismissedText.removeOne, label: DismissedText.removeOne
+        ) { [weak list] in
+            list?.perform(.confirmRemove(cards: [id]))
+        }
         endControls()
     }
 
@@ -2717,9 +2900,12 @@ final class DismissedLineView: LineView {
         let k = env.k
         Palette.surface.nsColor.setFill()
         bounds.fill()
-        if snapshot.selected != nil {
-            selectionFill.setFill()
-            bounds.fill()
+        // Selected alone, or one of several selected cards: the veil over
+        // the whole card (it is all heading); the ring is the cell's
+        // (`cardOutlined`).
+        if snapshot.selected != nil || snapshot.marked {
+            Palette.cardSelection.nsColor.setFill()
+            bounds.fill(using: .sourceOver)
         }
         if let rect = geometry.stateLabel, let style = StateStyle.of(card.stateLabel) {
             Shapes.rounded(rect, radius: 4, fill: style.background.nsColor)
@@ -2732,21 +2918,28 @@ final class DismissedLineView: LineView {
             Ink.drawMarks(label, f11, marks, in: geometry.prLabel)
         }
         Ink.draw(Warnings.prLabel(card.pr), f11, Palette.secondary.nsColor, in: geometry.prLabel)
+        // A muted card the list's Filter shows: gray, with `Muted`, as in
+        // the tabs (DESIGN.md, "Dismissed list", "Card").
+        let muted = card.isMuted
+        if let rect = geometry.muted {
+            Shapes.rounded(rect.insetBy(dx: 0.5, dy: 0.5), radius: 4, stroke: Palette.tertiary.nsColor)
+            Ink.drawLine("Muted", Ink.font(10 * k, .semibold), Palette.secondary.nsColor, in: rect.insetBy(dx: 5 * k, dy: 0))
+        }
         if let image = DecodedAvatars.image(card.authorAvatarUrl, data: env.context.avatars.image(for: card.authorAvatarUrl)) {
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(ovalIn: geometry.avatar).addClip()
-            image.draw(in: geometry.avatar, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            image.draw(in: geometry.avatar, from: .zero, operation: .sourceOver, fraction: muted ? 0.6 : 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
         } else {
             Palette.quaternary.nsColor.setFill()
             NSBezierPath(ovalIn: geometry.avatar).fill()
         }
+        let titleFont = Ink.font(12 * k, muted ? .regular : .semibold)
         if !search.isEmpty {
-            let font = Ink.font(12 * k, .semibold)
-            let marks = Highlight.TextMarks(Highlight.ranges(search, in: card.title)) { Ink.shownEnd(card.title, font, width: geometry.title.width) }
-            Ink.drawMarks(card.title, font, marks, in: geometry.title)
+            let marks = Highlight.TextMarks(Highlight.ranges(search, in: card.title)) { Ink.shownEnd(card.title, titleFont, width: geometry.title.width) }
+            Ink.drawMarks(card.title, titleFont, marks, in: geometry.title)
         }
-        Ink.draw(card.title, Ink.font(12 * k, .semibold), Palette.text.nsColor, in: geometry.title)
+        Ink.draw(card.title, titleFont, muted ? Palette.secondary.nsColor : Palette.text.nsColor, in: geometry.title)
         // Line 3 at the left: the branches and the author, in the faint text
         // of a tab card's line 3.
         let branches = "\(card.base) \u{2190} \(card.head)"
@@ -2774,10 +2967,19 @@ final class DismissedLineView: LineView {
     }
 }
 
-/// The text of an empty list.
+/// The text of an empty list and, while every status of the Filter is
+/// off, the `Reset` text button under it (DESIGN.md, "First run, failure
+/// and empty"): the label color, underlined, as the list's other text
+/// buttons; it resets the Filter that shows.
 final class MessageLineView: NSView {
+    /// Between the text and `Reset`, at text size 12.
+    static let resetGap: CGFloat = 8
+    static let resetTitle = "Reset"
+
     var text = "" { didSet { if text != oldValue { needsDisplay = true } } }
-    var k: CGFloat = 1 { didSet { if k != oldValue { needsDisplay = true } } }
+    var k: CGFloat = 1 { didSet { if k != oldValue { needsDisplay = true; layoutReset() } } }
+    var reset: (() -> Void)? { didSet { layoutReset() } }
+    private var resetButton: TextLinkButton?
 
     override var isFlipped: Bool { true }
 
@@ -2786,10 +2988,144 @@ final class MessageLineView: NSView {
         needsDisplay = true
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        layoutReset()
+    }
+
+    private var textLines: (font: NSFont, lines: Int) {
         let font = Ink.font(12 * k)
-        let lines = Ink.lines(text, font, width: max(1, bounds.width - 24))
+        return (font, Ink.lines(text, font, width: max(1, bounds.width - 24)))
+    }
+
+    /// `Reset`, centered under the text.
+    var resetFrame: CGRect? {
+        guard reset != nil else { return nil }
+        let (font, lines) = textLines
+        let size = CGSize(width: Ink.width(Self.resetTitle, font).rounded(.up), height: Ink.lineHeight(font))
+        let y = 18 * k + Ink.height(font, lines: lines) + Self.resetGap * k
+        return CGRect(x: ((bounds.width - size.width) / 2).rounded(), y: y, width: size.width, height: size.height)
+    }
+
+    private func layoutReset() {
+        guard let frame = resetFrame, let reset else {
+            resetButton?.removeFromSuperview()
+            resetButton = nil
+            return
+        }
+        let button = resetButton ?? TextLinkButton(title: Self.resetTitle)
+        if resetButton == nil {
+            addSubview(button)
+            resetButton = button
+        }
+        button.font = Ink.font(12 * k)
+        button.action = reset
+        button.frame = frame
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let (font, lines) = textLines
         Ink.draw(text, font, Palette.secondary.nsColor, in: CGRect(x: 12, y: 18 * k, width: max(0, bounds.width - 24), height: 0), lines: lines, center: true)
+    }
+}
+
+/// A text button of the list: its title in the label color, underlined;
+/// pressed when the mouse goes up over it. Mouse only, as the list's other
+/// text buttons; assistive apps see a button named by its title.
+final class TextLinkButton: NSView {
+    let title: String
+    var font = NSFont.systemFont(ofSize: 12) { didSet { if font != oldValue { needsDisplay = true } } }
+    var action: () -> Void = {}
+    private var pressing = false { didSet { if pressing != oldValue { needsDisplay = true } } }
+
+    init(title: String) {
+        self.title = title
+        super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(title)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func accessibilityPerformPress() -> Bool {
+        action()
+        return true
+    }
+
+    override func mouseDown(with event: NSEvent) { pressing = true }
+
+    override func mouseDragged(with event: NSEvent) {
+        pressing = bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressing = false
+        if inside { action() }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let color = pressing ? Palette.secondary.nsColor : Palette.control.nsColor
+        let text = NSAttributedString(string: title, attributes: [
+            .font: font, .foregroundColor: color, .underlineStyle: NSUnderlineStyle.single.rawValue,
+        ])
+        text.draw(at: CGPoint(x: 0, y: (bounds.height - text.size().height) / 2))
+    }
+}
+
+/// The ring round a selected card (DESIGN.md, "Colors", "Selection"):
+/// outside the card as a focus ring, a gap of the list's ground and then a
+/// ring in the label color, so the card's border and state stripe stay as
+/// they are. It reaches `room` points past the card on every side: into the
+/// card's margins at the sides, the 8 points between the lines, and the
+/// list's top line (`ListEntry.top`) over the first card.
+enum CardRing {
+    static let cardRadius: CGFloat = 10
+    static var room: CGFloat { Palette.cardRingGap + Palette.cardRingWidth }
+
+    /// The ring's frame round a card's frame.
+    static func frame(around card: CGRect) -> CGRect {
+        card.insetBy(dx: -room, dy: -room)
+    }
+}
+
+/// `CardRing` drawn by its layer: a rounded border, no fill.
+final class CardRingView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateLayer() {
+        guard let layer else { return }
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer.borderColor = Palette.selectionLine.nsColor.cgColor
+        }
+        layer.borderWidth = Palette.cardRingWidth
+        layer.cornerRadius = CardRing.cardRadius + CardRing.room
+        layer.backgroundColor = nil
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 
@@ -2801,7 +3137,26 @@ final class LineCell: NSView {
     /// measurement mode's consistency check).
     var lineID: String?
     var contentFrame: CGRect = .zero {
-        didSet { if content.frame != contentFrame { content.frame = contentFrame } }
+        didSet {
+            if content.frame != contentFrame { content.frame = contentFrame }
+            ring?.frame = CardRing.frame(around: contentFrame)
+        }
+    }
+
+    /// The ring round the card, while it is selected (`CardRing`).
+    private var ring: CardRingView?
+    /// The ring's view once one was made (tests).
+    var ringView: CardRingView? { ring }
+    var showsRing = false {
+        didSet {
+            guard showsRing != oldValue else { return }
+            if showsRing, ring == nil {
+                let view = CardRingView(frame: CardRing.frame(around: contentFrame))
+                addSubview(view, positioned: .below, relativeTo: content)
+                ring = view
+            }
+            ring?.isHidden = !showsRing
+        }
     }
 
     /// A card's height after `more`, `less`, "+ N more" or `Show less`
@@ -2819,12 +3174,23 @@ final class LineCell: NSView {
         animation.duration = duration
         animation.timingFunction = timing
         layer.add(animation, forKey: "height")
+        // The ring follows the card's height.
+        if let ringLayer = ring?.layer, showsRing {
+            let grow = CABasicAnimation(keyPath: "bounds.size.height")
+            grow.fromValue = old + 2 * CardRing.room
+            grow.toValue = frame.height + 2 * CardRing.room
+            grow.duration = duration
+            grow.timingFunction = timing
+            ringLayer.add(grow, forKey: "height")
+        }
     }
 
     init(_ content: NSView, identifier: NSUserInterfaceItemIdentifier) {
         self.content = content
         super.init(frame: .zero)
         self.identifier = identifier
+        // A selected card's ring is drawn outside the cell's bounds.
+        clipsToBounds = false
         addSubview(content)
     }
 

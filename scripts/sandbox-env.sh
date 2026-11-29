@@ -8,6 +8,13 @@
 #                                        (scripts/lib/make-data.py)
 #   scripts/sandbox-env.sh notify        one new event of the set: the app
 #                                        shows a notification banner
+#   scripts/sandbox-env.sh checks        edge-cases: one status fetch that
+#                                        flips the checks of PR #209
+#   scripts/sandbox-env.sh restart-daemon
+#                                        stops the sandbox's daemon only;
+#                                        the app starts it again
+#   scripts/sandbox-env.sh cli <args>    the bundled CLI against the
+#                                        sandbox's daemon
 #   scripts/sandbox-env.sh stop          quits the app and removes what
 #                                        start made
 #
@@ -30,6 +37,23 @@
 # - The sandbox registers no login item, and runs next to an installed
 #   Shiibar GH (a second set of menu bar icons) without touching it. Quit
 #   the installed app first when its icons must not show in a picture.
+#
+# Every row of the sets happened before the load, so the app, launched
+# after it, notifies none of them (DESIGN.md, "Notification decisions").
+# notify makes an event after the launch: one notification. checks is one
+# status fetch of the own PR #209 of edge-cases (passed to failed, or back):
+# the first after the launch compares with the status saved at load and
+# makes a row without a notification; later ones notify.
+#
+# restart-daemon stops the daemon of this sandbox's bundle by its process id
+# (never `pkill -x shiibar-ghd`, which would stop an installed app's daemon
+# too) and waits until the app has started it again. The notifications the
+# app showed before are not shown again.
+#
+# cli runs the bundled shiibar-gh with SHIIBAR_GH_STATE_DIR set to the
+# sandbox's state directory, in place of this script, so its output and exit
+# code are the CLI's (`scripts/sandbox-env.sh cli subscribe`). After the
+# sandbox app quits (its own Quit) and before stop, it reaches no daemon.
 #
 # SHIIBAR_GH_SANDBOX_REFRESH_SECONDS=5 (0 to 60) holds the answer of Refresh
 # for that many seconds, so the turning Refresh icon can be looked at; the
@@ -59,7 +83,7 @@ WORK="${SHIIBAR_GH_PERF_WORK:-/tmp/shiibar-gh-perf-work}"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 usage() {
-  sed -n '2,13p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -146,6 +170,46 @@ notify() {
   python3 "$ROOT/scripts/lib/make-data.py" --notify "$state" "$set"
 }
 
+checks() {
+  [ -e "$POINTER" ] || { echo "error: no sandbox; run '$0 start edge-cases' first" >&2; exit 1; }
+  local state
+  state="$(pointed_state)"
+  [ "$(sed -n 2p "$POINTER")" = edge-cases ] || { echo "error: checks needs the set edge-cases" >&2; exit 1; }
+  python3 "$ROOT/scripts/lib/make-data.py" --checks "$state"
+}
+
+# The process ids of the daemon in the sandbox's bundle, one per line.
+sandbox_daemon_pids() {
+  pgrep -f "^$SANDBOX_APP/Contents/Helpers/shiibar-ghd" || true
+}
+
+restart_daemon() {
+  [ -e "$POINTER" ] || { echo "error: no sandbox; run '$0 start <set>' first" >&2; exit 1; }
+  local old new
+  old="$(sandbox_daemon_pids)"
+  [ -n "$old" ] || { echo "error: the sandbox's daemon is not running" >&2; exit 1; }
+  # shellcheck disable=SC2086 # one id per word
+  kill -TERM $old
+  echo "==> Stopped the sandbox's daemon ($(printf '%s\n' "$old" | paste -sd, -))"
+  for _ in $(seq 1 300); do
+    new="$(sandbox_daemon_pids)"
+    if [ -n "$new" ] && [ "$new" != "$old" ]; then
+      echo "The app started the sandbox's daemon again ($(printf '%s\n' "$new" | paste -sd, -))."
+      return
+    fi
+    sleep 0.2
+  done
+  echo "error: the app did not start the daemon again within 60 seconds" >&2
+  exit 1
+}
+
+cli() {
+  [ -e "$POINTER" ] || { echo "error: no sandbox; run '$0 start <set>' first" >&2; exit 1; }
+  local state
+  state="$(pointed_state)"
+  SHIIBAR_GH_STATE_DIR="$state" exec "$SANDBOX_APP/Contents/Helpers/shiibar-gh" "$@"
+}
+
 stop() {
   local state=""
   [ -e "$POINTER" ] && state="$(pointed_state)"
@@ -173,6 +237,9 @@ stop() {
 case "${1:-}" in
   start) [ $# -eq 2 ] || usage; start "$2" ;;
   notify) [ $# -eq 1 ] || usage; notify ;;
+  checks) [ $# -eq 1 ] || usage; checks ;;
+  restart-daemon) [ $# -eq 1 ] || usage; restart_daemon ;;
+  cli) shift; cli "$@" ;;
   stop) [ $# -eq 1 ] || usage; stop ;;
   *) usage ;;
 esac

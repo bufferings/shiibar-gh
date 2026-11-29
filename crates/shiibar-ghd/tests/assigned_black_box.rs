@@ -99,7 +99,7 @@ fn the_events_fetch_makes_assigned_rows_for_assignments_of_the_account() {
             )],
         );
     });
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
     daemon.clock(f + 100);
 

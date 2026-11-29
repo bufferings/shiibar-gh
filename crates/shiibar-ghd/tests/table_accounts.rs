@@ -108,7 +108,7 @@ fn changing_the_table_leaves_existing_rows() {
     let ev = h.ev("E_1", "PR_1", IngestKind::Comment);
     h.push(vec![pr("PR_1")], vec![ev], vec![]);
     h.table(EventKind::Comment, EventColumn::Notify, false);
-    assert_eq!(h.row("E_1").notify, NotifyState::Pending, "made to notify");
+    assert_eq!(h.row("E_1").notify, NotifyState::Notify, "made to notify");
     let ev = h.ev("E_2", "PR_1", IngestKind::Comment);
     h.events(vec![ev]);
     assert_eq!(
@@ -164,16 +164,27 @@ fn list_off_turns_notify_off_and_notify_needs_list() {
 #[test]
 fn the_table_has_two_columns_with_the_design_defaults() {
     // DESIGN.md, "Row kinds and states": every kind List on; Notify off for
-    // My review (no Notify column), Converted to draft, Added to merge queue
-    // and Merged / Closed only.
+    // My review (no Notify column), Conflicts resolved, Converted to draft,
+    // Auto-merge enabled, Auto-merge disabled, Added to merge queue and
+    // Merged / Closed only.
     let h = H::new();
     let events = h.engine.owner_events(&h.owner_id(ORG));
-    assert_eq!(events.len(), 23);
+    assert_eq!(events.len(), 26);
     assert!(events.contains_key("assigned"));
+    for kind in [
+        "conflicts_resolved",
+        "auto_merge_enabled",
+        "auto_merge_disabled",
+    ] {
+        assert!(events.contains_key(kind), "{kind}");
+    }
     for (name, cell) in &events {
         let quiet = [
             "my_review",
+            "conflicts_resolved",
             "converted_to_draft",
+            "auto_merge_enabled",
+            "auto_merge_disabled",
             "merge_queue_added",
             "merged_closed",
         ]

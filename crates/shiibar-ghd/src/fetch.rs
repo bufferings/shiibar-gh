@@ -65,19 +65,40 @@ const ASSIGNEE: &str = "assignee { __typename ... on User { login } }";
 const COMMENT: &str = "id url createdAt publishedAt bodyText bodyHTML author { __typename login avatarUrl(size: 32) }";
 /// DESIGN.md, "API usage": each hit carries its `updatedAt` and state.
 const SEARCH_NODES: &str = "pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { id updatedAt state repository { owner { login } } } }";
+/// DESIGN.md, "Row kind decisions": the three auto-merge enablings (one per
+/// merge method) and the disabling are values of
+/// `PullRequestTimelineItemsItemType` (public schema, 2026-11-26).
 const ITEM_TYPES: &str = "[ISSUE_COMMENT, PULL_REQUEST_REVIEW, REVIEW_REQUESTED_EVENT, \
-    ASSIGNED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, MERGED_EVENT, CLOSED_EVENT, \
-    REOPENED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]";
+    ASSIGNED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, AUTO_MERGE_ENABLED_EVENT, \
+    AUTO_SQUASH_ENABLED_EVENT, AUTO_REBASE_ENABLED_EVENT, AUTO_MERGE_DISABLED_EVENT, \
+    MERGED_EVENT, CLOSED_EVENT, REOPENED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT, \
+    REMOVED_FROM_MERGE_QUEUE_EVENT]";
 /// DESIGN.md, "API usage": the checks of the commit a merge queue made, with
 /// `isRequired` for the PR (`$number`). Checked against the public schema and
 /// bevyengine/bevy#26450 (2026-11-13).
 const BEFORE_COMMIT: &str = "beforeCommit { statusCheckRollup { contexts(first: 100) { nodes { __typename \
     ... on CheckRun { name conclusion detailsUrl isRequired(pullRequestNumber: $number) } \
     ... on StatusContext { context state targetUrl isRequired(pullRequestNumber: $number) } } } } }";
+/// DESIGN.md, "API usage": the run's first request, whose login the account
+/// follows. The check after a 401 of another request asks it too.
+const VIEWER_QUERY: &str = "query Viewer { viewer { databaseId login avatarUrl(size: 32) } }";
+
+/// The `Viewer` that checks the token after a 401 of another request
+/// (DESIGN.md, "Fetch success and failure").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Recheck {
+    Valid,
+    Invalid,
+    /// It failed another way.
+    Unknown,
+}
+
 /// The message of `fetch_failed`.
 pub const UNREACHABLE: &str = "Couldn't reach GitHub";
 
-/// The timeline items of the `Events` query. `beforeCommit` needs the PR
+/// The timeline items of the `Events` query. The four auto-merge types have
+/// no URL; `AutoMergeDisabledEvent.reason` is a nullable `String` (public
+/// schema, 2026-11-26; DESIGN.md, "Row kind decisions"). `beforeCommit` needs the PR
 /// number as a variable, which a query over several PRs cannot give, so it is
 /// read by the `MergeQueue` query of one PR, which every removal that makes a
 /// row needs anyway.
@@ -90,6 +111,10 @@ fn timeline_nodes() -> String {
          ... on AssignedEvent {{ id createdAt actor {ACTOR} {ASSIGNEE} }} \
          ... on ReadyForReviewEvent {{ id createdAt url actor {ACTOR} }} \
          ... on ConvertToDraftEvent {{ id createdAt url actor {ACTOR} }} \
+         ... on AutoMergeEnabledEvent {{ id createdAt actor {ACTOR} }} \
+         ... on AutoSquashEnabledEvent {{ id createdAt actor {ACTOR} }} \
+         ... on AutoRebaseEnabledEvent {{ id createdAt actor {ACTOR} }} \
+         ... on AutoMergeDisabledEvent {{ id createdAt actor {ACTOR} reason }} \
          ... on MergedEvent {{ id createdAt url actor {ACTOR} }} \
          ... on ClosedEvent {{ id createdAt url actor {ACTOR} }} \
          ... on ReopenedEvent {{ id createdAt actor {ACTOR} }} \
@@ -177,13 +202,7 @@ fn has_next(connection: &Value) -> Option<String> {
 /// the log line of a failed request (DESIGN.md, "Logs"). A request that
 /// passes `ids` counts them; any other counts its variables.
 pub fn describe_query(query: &str, vars: &Value) -> String {
-    let name = query
-        .trim_start()
-        .strip_prefix("query")
-        .map(str::trim_start)
-        .and_then(|rest| rest.split(|c: char| !c.is_ascii_alphanumeric()).next())
-        .filter(|name| !name.is_empty())
-        .unwrap_or("query");
+    let name = query_name(query);
     let size = match vars.get("ids").and_then(Value::as_array) {
         Some(ids) => format!("ids: {}", ids.len()),
         None => format!(
@@ -191,7 +210,20 @@ pub fn describe_query(query: &str, vars: &Value) -> String {
             vars.as_object().map_or(0, serde_json::Map::len)
         ),
     };
-    format!("GraphQL {name} ({size})")
+    format!("{name} ({size})")
+}
+
+/// The request as the 401 recheck line names it (DESIGN.md, "Logs"):
+/// `GraphQL Search`, without the count of the failed request's line.
+fn query_name(query: &str) -> String {
+    let name = query
+        .trim_start()
+        .strip_prefix("query")
+        .map(str::trim_start)
+        .and_then(|rest| rest.split(|c: char| !c.is_ascii_alphanumeric()).next())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("query");
+    format!("GraphQL {name}")
 }
 
 /// Keep going after this error: the rest of the run still makes sense.
@@ -282,6 +314,8 @@ pub struct Run<'a> {
     /// PRs whose events start earlier than their owner's window: those a
     /// team mention search with an older window found.
     since_override: BTreeMap<String, i64>,
+    /// The check of the token after a 401, at most once a run.
+    recheck: Option<Recheck>,
 }
 
 /// The key of a team mention search of an owner, whatever its time:
@@ -331,22 +365,32 @@ pub async fn run(api: &Api, plan: &Plan) -> Outcome {
         team_only: BTreeSet::new(),
         team_windows: plan.team_windows.clone(),
         since_override: BTreeMap::new(),
+        recheck: None,
     };
     run.execute().await;
     run.finish()
 }
 
 impl Run<'_> {
+    /// A GraphQL request. Every request but the run's first `Viewer` goes
+    /// through [`Run::after_401`].
     async fn gql(&mut self, query: &str, vars: Value) -> Result<Gql, CallError> {
+        let viewer = query == VIEWER_QUERY;
         let what = describe_query(query, &vars);
         let query = query.replacen('{', &format!("{{ {RATE} "), 1);
+        let invalid_before = self.rec.token.invalid;
         let started = Instant::now();
         let answer = self
             .api
             .graphql(&mut self.rec, &self.plan.token, &query, vars)
             .await;
         self.log_failed_request(&what, started, answer.as_ref().err());
-        answer
+        match answer {
+            Err(CallError::Unauthorized) if !viewer => {
+                Err(self.after_401(&query_name(&query), invalid_before).await)
+            }
+            answer => answer,
+        }
     }
 
     async fn rest(
@@ -354,13 +398,82 @@ impl Run<'_> {
         path: &str,
         if_modified_since: Option<&str>,
     ) -> Result<crate::github::Rest, CallError> {
+        let what = format!("GET {path}");
+        let invalid_before = self.rec.token.invalid;
         let started = Instant::now();
         let answer = self
             .api
             .rest(&mut self.rec, &self.plan.token, path, if_modified_since)
             .await;
-        self.log_failed_request(&format!("GET {path}"), started, answer.as_ref().err());
-        answer
+        self.log_failed_request(&what, started, answer.as_ref().err());
+        match answer {
+            Err(CallError::Unauthorized) => Err(self.after_401(&what, invalid_before).await),
+            answer => answer,
+        }
+    }
+
+    /// DESIGN.md, "Fetch success and failure": a 401 from any request but
+    /// the run's first `Viewer` does not stop the account at once. The run
+    /// asks `Viewer` once to check the token. When that answers 401 too,
+    /// the 401 stands and stops the run (`token_invalid`). Otherwise (a
+    /// success, or another failure) the request is treated exactly like the
+    /// same request answered with a 5xx, and the run goes on; a later 401 in
+    /// the same run is treated so without asking again. The check updates
+    /// neither the login nor the avatar, and its failure does not end the
+    /// run.
+    async fn after_401(&mut self, what: &str, invalid_before: Option<bool>) -> CallError {
+        let recheck = match self.recheck {
+            Some(done) => done,
+            None => {
+                // What the 401 answer left on the recorder stays for the
+                // caller: the check's answer must not read as the request's.
+                let last = (
+                    self.rec.last_status,
+                    self.rec.last_sso.clone(),
+                    self.rec.last_request_id.clone(),
+                );
+                let started = Instant::now();
+                let query = VIEWER_QUERY.replacen('{', &format!("{{ {RATE} "), 1);
+                let answer = self
+                    .api
+                    .graphql(&mut self.rec, &self.plan.token, &query, json!({}))
+                    .await;
+                let error = answer.as_ref().err();
+                self.log_failed_request(&describe_query(VIEWER_QUERY, &json!({})), started, error);
+                let (recheck, result) = match error {
+                    None => (Recheck::Valid, "valid".to_string()),
+                    Some(CallError::Unauthorized) => (Recheck::Invalid, "invalid".to_string()),
+                    Some(e) => (Recheck::Unknown, format!("unknown: {e}")),
+                };
+                logging::info(format_args!(
+                    "token of {} rechecked after 401 from {what}: {result}",
+                    self.plan.login
+                ));
+                (
+                    self.rec.last_status,
+                    self.rec.last_sso,
+                    self.rec.last_request_id,
+                ) = last;
+                self.recheck = Some(recheck);
+                recheck
+            }
+        };
+        match recheck {
+            Recheck::Invalid => {
+                self.rec.token.invalid = Some(true);
+                CallError::Unauthorized
+            }
+            Recheck::Valid | Recheck::Unknown => {
+                // The 401 says nothing about the token any more: what the
+                // check said stands, or what was known before the request.
+                self.rec.token.invalid = if recheck == Recheck::Valid {
+                    Some(false)
+                } else {
+                    invalid_before
+                };
+                CallError::Network("GitHub answered 401".into())
+            }
+        }
     }
 
     /// DESIGN.md, "Logs": one line per failed request, with what it was, its
@@ -530,13 +643,7 @@ impl Run<'_> {
         }
         // DESIGN.md, "Tokens": the login follows GitHub's. DESIGN.md, "API
         // usage": the account's own avatar for the My review mark.
-        match self
-            .gql(
-                "query Viewer { viewer { databaseId login avatarUrl(size: 32) } }",
-                json!({}),
-            )
-            .await
-        {
+        match self.gql(VIEWER_QUERY, json!({})).await {
             Ok(answer) => {
                 let viewer = &answer.data["viewer"];
                 self.out.login = viewer["login"].as_str().map(str::to_string);
@@ -931,7 +1038,7 @@ impl Run<'_> {
             std::mem::take(&mut work.searches)
         };
         // PRs that show only through a return trigger: closed ones the core
-        // does not know, those with a Dismiss record, and open ones only a
+        // does not know, those with a Remove record, and open ones only a
         // team mention search found (DESIGN.md, "API usage").
         let mut candidates: BTreeSet<String> = std::mem::take(&mut work.candidates);
         let mut team_only: BTreeSet<String> = std::mem::take(&mut work.team_only);
@@ -1020,7 +1127,7 @@ impl Run<'_> {
             return Ok(false);
         };
         // A PR the core does not know is a candidate unless it is open
-        // without a Dismiss record (a retried one may have been reopened).
+        // without a Remove record (a retried one may have been reopened).
         candidates.retain(|id| {
             plan.records.contains_key(id)
                 || team_only.contains(id)

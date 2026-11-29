@@ -191,8 +191,6 @@ final class NamesAndKeysTests: XCTestCase {
         XCTAssertEqual(KeyRules.decide(r, inSearch: true, hasSearchText: true), .refresh)
         XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, inDismissed: true), .refresh)
         XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, confirming: true), .ignore)
-        XCTAssertEqual(KeyRules.decide(r, inSearch: false, hasSearchText: false, sheet: true), .ignore, "the Grouping sheet")
-        XCTAssertEqual(KeyRules.decide(r, inSearch: true, hasSearchText: false, sheet: true), .ignore)
         XCTAssertEqual(KeyRules.decide(KeyPress(characters: "R", modifiers: [.shift]), inSearch: false, hasSearchText: false), .key(.markAllRead))
     }
 
@@ -202,5 +200,111 @@ final class NamesAndKeysTests: XCTestCase {
         XCTAssertTrue(SurfaceRules.closesPopoverOnResign(shown: true, measuring: false))
         XCTAssertFalse(SurfaceRules.closesPopoverOnResign(shown: true, measuring: true))
         XCTAssertFalse(SurfaceRules.closesPopoverOnResign(shown: false, measuring: false))
+    }
+
+    /// The popover's own close goes ahead (another window of the app,
+    /// Settings among them) but during the switch to a regular app; the
+    /// app's own closes always go ahead.
+    func testThePopoverClosesButDuringTheActivationSwitch() {
+        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: false, switching: false), "another window of the app")
+        XCTAssertFalse(SurfaceRules.allowsPopoverClose(inCode: false, switching: true))
+        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: true, switching: false), "the icon, a shortcut, Settings")
+        XCTAssertTrue(SurfaceRules.allowsPopoverClose(inCode: true, switching: true))
+    }
+
+    /// The Dock bounce: the resign it causes is dropped once the app is
+    /// active again.
+    func testTheResignDuringTheActivationSwitchIsDropped() {
+        var s = ActivationSwitch()
+        XCTAssertTrue(s.resigned(), "no switch: applies now")
+        s.began()
+        XCTAssertFalse(s.resigned())
+        s.becameActive()
+        XCTAssertTrue(s.inProgress, "before the app's own activation call")
+        s.reactivating()
+        s.becameActive()
+        XCTAssertFalse(s.inProgress)
+        XCTAssertFalse(s.deadline(active: true))
+        XCTAssertFalse(s.deadline(active: false), "already ended")
+        XCTAssertTrue(s.resigned(), "after the switch: applies now")
+    }
+
+    /// The app is still not active at the deadline: the deferred resign
+    /// applies then.
+    func testTheDeferredResignAppliesAtTheDeadline() {
+        var s = ActivationSwitch()
+        s.began()
+        XCTAssertFalse(s.resigned())
+        s.reactivating()
+        XCTAssertTrue(s.deadline(active: false))
+        XCTAssertFalse(s.inProgress)
+
+        s.began()
+        XCTAssertFalse(s.resigned())
+        s.reactivating()
+        XCTAssertFalse(s.deadline(active: true), "active again")
+
+        s.began()
+        s.reactivating()
+        XCTAssertFalse(s.deadline(active: false), "no resign happened")
+    }
+
+    /// The always-on-top window stays open while Settings opened from it
+    /// has the focus, and back on the window; it closes when another app is
+    /// used.
+    /// A menu's window taking the key (the Group menu) moves nothing,
+    /// before or after the menu's tracking is reported: the window stays
+    /// open, and a closed one stays closed.
+    func testAMenuWindowDoesNotMoveTheFocus() {
+        var f = WindowFocus()
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, "a"))
+        XCTAssertTrue(f.moved(to: .menu) == (nil, nil), "the Group menu over the window")
+        XCTAssertEqual(f.account, "a")
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, nil), "the menu closed")
+        XCTAssertTrue(f.moved(to: .other) == ("a", nil))
+        XCTAssertTrue(f.moved(to: .menu) == (nil, nil), "a popover's menu")
+        XCTAssertNil(f.account)
+    }
+
+    func testTheWindowStaysOpenOnSettings() {
+        var f = WindowFocus()
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, "a"))
+        XCTAssertEqual(f.account, "a")
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, nil), "the window again")
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "Settings")
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "a sheet on Settings")
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, nil), "Settings closed, back on the window")
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil))
+        XCTAssertTrue(f.moved(to: .inactive) == ("a", nil), "another app while Settings has the focus")
+        XCTAssertNil(f.account)
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "back on Settings: no window had the focus right before")
+        XCTAssertNil(f.account)
+    }
+
+    /// Two accounts' windows: the one losing the focus to the other closes.
+    /// Settings counts for the window that had the focus right before it.
+    func testTheFocusMovesBetweenTwoWindows() {
+        var f = WindowFocus()
+        XCTAssertTrue(f.moved(to: .window("a")) == (nil, "a"))
+        XCTAssertTrue(f.moved(to: .window("b")) == ("a", "b"))
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil))
+        XCTAssertEqual(f.account, "b", "Settings opened from b")
+        XCTAssertTrue(f.moved(to: .window("a")) == ("b", "a"))
+        XCTAssertTrue(f.moved(to: .other) == ("a", nil), "a popover or About")
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "Settings after a popover: no window")
+        XCTAssertNil(f.account)
+    }
+
+    /// Closed or minimized, the window no longer counts as open; another
+    /// window's close changes nothing.
+    func testClosingOrMinimizingTheWindowEndsIt() {
+        var f = WindowFocus()
+        _ = f.moved(to: .window("a"))
+        XCTAssertFalse(f.closed("b"))
+        XCTAssertEqual(f.account, "a")
+        XCTAssertTrue(f.closed("a"))
+        XCTAssertNil(f.account)
+        XCTAssertTrue(f.moved(to: .settings) == (nil, nil), "Settings takes the key after it: no window")
+        XCTAssertFalse(f.closed("a"))
     }
 }

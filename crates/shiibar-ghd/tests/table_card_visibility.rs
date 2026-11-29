@@ -480,3 +480,76 @@ fn ties_go_by_the_key_as_a_string() {
     h.prs(vec![other("PR_9"), other("PR_10"), other("PR_2")]);
     assert_eq!(h.card_ids(ListArgs::default()), ["PR_10", "PR_2", "PR_9"]);
 }
+
+/// DESIGN.md, "Wire format": `list`'s `hidden` names the PRs the daemon
+/// keeps but does not list (an unreadable PR, a disabled owner's PR) with
+/// every row they hold, so the app keeps their cards' memories; a listed
+/// PR is not in it.
+#[test]
+fn hidden_names_the_unreadable_and_the_disabled_owners_prs_with_their_rows() {
+    let mut h = H::new();
+    let e = h.ev("E_1", "PR_1", IngestKind::Comment);
+    h.push(vec![pr("PR_1"), pr("PR_2")], vec![e], vec![]);
+    let card = h.card(&key("PR_1")).unwrap();
+    let one = card.id.clone();
+    let two = h.card(&key("PR_2")).unwrap().id;
+    let row_ids: Vec<String> = card.rows.iter().map(|r| r.id.clone()).collect();
+    assert_eq!(row_ids.len(), 1);
+    assert!(
+        h.engine.hidden_cards(Some(ME)).unwrap().is_empty(),
+        "all listed"
+    );
+
+    h.missing("PR_1");
+    assert!(!h.visible("PR_1"));
+    assert_eq!(
+        h.engine.hidden_cards(Some(ME)).unwrap(),
+        vec![HiddenCard {
+            id: one.clone(),
+            row_ids: row_ids.clone(),
+        }],
+        "unreadable"
+    );
+
+    let owner = h.owner_id(ORG);
+    h.engine.owner_enable(&owner, false, &h.now);
+    let hidden = h.engine.hidden_cards(Some(ME)).unwrap();
+    let ids: Vec<&str> = hidden.iter().map(|c| c.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [one.as_str(), two.as_str()],
+        "the disabled owner's PRs"
+    );
+    assert_eq!(hidden[0].row_ids, row_ids);
+    assert!(hidden[1].row_ids.is_empty());
+    assert!(
+        h.engine.hidden_cards(None).unwrap().len() == 2,
+        "every account"
+    );
+}
+
+/// DESIGN.md, "Wire format", "Row body": `held_rows` names every row of the
+/// listed PRs, a row of a kind whose List is off included (the card's
+/// `rows` leaves it out), so the app keeps that row's memories.
+#[test]
+fn held_rows_name_the_rows_a_list_off_kind_hides() {
+    let mut h = H::new();
+    let a = h.ev("E_1", "PR_1", IngestKind::Comment);
+    let b = h.ev("E_2", "PR_1", IngestKind::Approved);
+    h.push(vec![pr("PR_1")], vec![a, b], vec![]);
+    h.table(EventKind::Approved, EventColumn::List, false);
+    let card = h.card(&key("PR_1")).unwrap();
+    let shown: Vec<String> = card.rows.iter().map(|r| r.id.clone()).collect();
+    let (hidden, held) = h.engine.kept_rows(Some(ME)).unwrap();
+    assert!(hidden.is_empty());
+    assert!(held.len() > shown.len(), "held {held:?}, shown {shown:?}");
+    for id in &shown {
+        assert!(held.contains(id), "{id}");
+    }
+    // Unreadable: the PR's rows move to `hidden`, none stays in `held_rows`.
+    h.missing("PR_1");
+    let (hidden, held) = h.engine.kept_rows(Some(ME)).unwrap();
+    assert!(held.is_empty());
+    assert_eq!(hidden.len(), 1);
+    assert_eq!(hidden[0].row_ids.len(), 2);
+}

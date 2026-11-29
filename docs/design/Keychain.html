@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>shiibar-gh — Keychain unavailable</title>
 <style>
-/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent). Literal hex values are fixed colors. */
+/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent); --unread is the fixed unread blue (systemBlue). Only Settings uses --accent for controls. Literal hex values are fixed colors. */
 :root{--ground:#F5F5F5;--card:#FFFFFF;--window:#FFFFFF;--separator:rgba(0,0,0,.1);--label:rgba(0,0,0,.85);--secondary:rgba(0,0,0,.5);--tertiary:rgba(0,0,0,.26);--quaternary:rgba(0,0,0,.1);--placeholder:rgba(0,0,0,.5);--accent:#007AFF;--accent-line:rgba(0,122,255,.5);--selection:rgba(0,122,255,.16);--band:rgba(142,142,147,.12);--fill:rgba(142,142,147,.16);--warning-band:rgba(255,204,0,.18)}
 body{margin:0}
 a{color:var(--accent);text-decoration:none}a:hover{color:var(--accent)}
@@ -199,7 +199,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
 
 /* 0.4 tab row and header usage */
 .ptabs{align-items:flex-end}
-.ptab .uc{font-size:10px;font-weight:700;color:var(--accent);margin-left:5px}
+.ptab .uc{font-size:10px;font-weight:700;color:var(--label);margin-left:5px}
 .dbtn{margin-left:auto;align-self:center;height:22px;border:none;background:transparent;border-radius:6px;color:var(--secondary);display:flex;align-items:center;gap:4px;padding:0 6px;font:inherit;font-size:11px;margin-bottom:3px}
 .api{white-space:nowrap}
 .apibar{display:inline-block;width:36px;height:4px;border-radius:2px;background:var(--quaternary);vertical-align:middle;position:relative;overflow:hidden;margin:0 5px 1px 4px}
@@ -230,7 +230,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .batt b{position:absolute;left:0;right:0;top:0;bottom:0;font-size:9px;line-height:12px;font-weight:700;text-align:center;color:var(--label)}
 .api.w .batt i{background:#E0A526}
 .api.w .batt b{color:#6B4E00}
-.mre{font-size:11px;color:var(--accent);white-space:nowrap;margin-top:2px;flex:0 0 auto}
+.mre{font-size:11px;color:var(--label);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;margin-top:2px;flex:0 0 auto}
 .t.x5{white-space:normal;line-height:16px;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical}
 .band.drop{background:var(--selection);box-shadow:inset 0 0 0 1.5px var(--accent)}
 .dcount{position:absolute;right:-6px;top:-6px;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:var(--accent);color:#FFFFFF;font-size:10px;font-weight:700;line-height:16px;text-align:center}
@@ -249,6 +249,23 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .win2 .tbar{position:relative;height:28px;padding:0 12px;gap:0;background:var(--band);border-bottom:1px solid var(--separator)}
 .win2 .tbar .ttl{position:absolute;left:76px;right:76px;top:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:7px;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden}
 .win2 .tbar .ttl>span:last-child{overflow:hidden;text-overflow:ellipsis}
+/* M14 (0.11): Mark all as read left of Refresh; on and selected states without the accent color (labelColor glyph on --fill) */
+.iconbtn.dis{opacity:.4}
+.dmode .dseg.on{background:linear-gradient(var(--fill),var(--fill)) var(--card);border-color:var(--separator);color:var(--label)}
+.dbtn.open{background:var(--fill);color:var(--label)}
+/* M14 (0.11): the Settings window, its sheets and the popover's sheets are drawn on the ground the real window shows,
+   #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); group boxes stay --card. Dark is not verified. */
+:root{--window-ground:#EFEFEF}
+.win,.titlebar,.side,.pane,.sheet{background:var(--window-ground)}
+/* 0.11: the unread marks are the fixed unread blue (systemBlue), never the user's accent color (DESIGN.md, Colors) */
+:root{--unread:#0088FF}
+.dk{--unread:#0091FF}
+.dot,.bdot,.sdot{background:var(--unread)}
+/* The account pane's tabs: AppKit's segmented control with equal segments; the selected segment is accent-filled with white
+   text (selectedSegmentBezelColor = controlAccentColor; DESIGN.md, Colors, the accent color) */
+.segtabs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;width:max-content;margin:2px auto 6px}
+.segtabs span{text-align:center}
+.segtabs span.on{background:var(--accent);border-color:var(--accent);color:#FFFFFF;font-weight:400}
 </style>
 </head>
 <body>
@@ -262,8 +279,8 @@ body{margin:0;padding:24px;background:#e9e9ee}
         <div class="alert"><div class="aicon"></div><div class="atitle">Saved tokens are unreadable</div><div class="atext">Reset deletes the Keychain item. You enter every token again. PRs and settings stay.</div><button class="abtn pri">Reset tokens</button><button class="abtn">Not now</button></div>
       </div>
       <div class="pop" style="width: 460px">
-        <div class="pbar"><span class="adot"></span><span>example-work</span></div><div class="phead"><div style="flex: 1; min-width: 0"><div class="m">Updated 1 min ago · <span class="api">API<span class="batt"><i style="width: 25%"></i><b>25%</b></span></span></div></div>
-          <button class="iconbtn" aria-label="Refresh" title="Refresh (⌘R)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"></path><path d="M13.5 2.5v3h-3"></path></svg></button>
+        <div class="pbar"><span class="adot"></span><span>example-work</span></div><div class="phead"><div style="flex: 1; min-width: 0"><div class="m">Updated 1m ago · <span class="api">API<span class="batt"><i style="width: 25%"></i><b>25%</b></span></span></div></div>
+          <button class="iconbtn mread" aria-label="Mark all as read" title="Mark all as read (⇧R)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-7"></path><path d="M8.2 10.9l.6.6 6-7"></path></svg></button><button class="iconbtn" aria-label="Refresh" title="Refresh (⌘R)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"></path><path d="M13.5 2.5v3h-3"></path></svg></button>
           <button class="iconbtn" aria-label="Open in window"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"></rect><path d="M2 6h12"></path></svg></button>
           <button class="iconbtn" aria-label="Settings"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.4l1.29.13.59 1.94.84.46 1.95-.6.82 1 -.96 1.79.28.92 1.79.96-.13 1.29-1.94.59-.46.84.6 1.95-1 .82-1.79-.96-.92.28-.96 1.79-1.29-.13-.59-1.94-.84-.46-1.95.6-.82-1 .96-1.79-.28-.92L1.4 8l.13-1.29 1.94-.59.46-.84-.6-1.95 1-.82 1.79.96.92-.28z"></path><circle cx="8" cy="8" r="2.2"></circle></svg></button>
           <button class="iconbtn" aria-label="More"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"></path></svg></button>
@@ -278,8 +295,8 @@ body{margin:0;padding:24px;background:#e9e9ee}
       </div>
       <div class="cap" style="margin: 0">Same popover when the saved tokens are unreadable (one banner at a time)</div>
       <div class="pop" style="width: 460px">
-        <div class="pbar"><span class="adot"></span><span>example-work</span></div><div class="phead"><div style="flex: 1; min-width: 0"><div class="m">Updated 1 min ago · <span class="api">API<span class="batt"><i style="width: 25%"></i><b>25%</b></span></span></div></div>
-          <button class="iconbtn" aria-label="Refresh" title="Refresh (⌘R)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"></path><path d="M13.5 2.5v3h-3"></path></svg></button>
+        <div class="pbar"><span class="adot"></span><span>example-work</span></div><div class="phead"><div style="flex: 1; min-width: 0"><div class="m">Updated 1m ago · <span class="api">API<span class="batt"><i style="width: 25%"></i><b>25%</b></span></span></div></div>
+          <button class="iconbtn mread" aria-label="Mark all as read" title="Mark all as read (⇧R)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-7"></path><path d="M8.2 10.9l.6.6 6-7"></path></svg></button><button class="iconbtn" aria-label="Refresh" title="Refresh (⌘R)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"></path><path d="M13.5 2.5v3h-3"></path></svg></button>
           <button class="iconbtn" aria-label="Open in window"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"></rect><path d="M2 6h12"></path></svg></button>
           <button class="iconbtn" aria-label="Settings"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.4l1.29.13.59 1.94.84.46 1.95-.6.82 1 -.96 1.79.28.92 1.79.96-.13 1.29-1.94.59-.46.84.6 1.95-1 .82-1.79-.96-.92.28-.96 1.79-1.29-.13-.59-1.94-.84-.46-1.95.6-.82-1 .96-1.79-.28-.92L1.4 8l.13-1.29 1.94-.59.46-.84-.6-1.95 1-.82 1.79.96.92-.28z"></path><circle cx="8" cy="8" r="2.2"></circle></svg></button>
           <button class="iconbtn" aria-label="More"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"></path></svg></button>
@@ -311,24 +328,14 @@ body{margin:0;padding:24px;background:#e9e9ee}
           <button class="btn" style="width: 100%" disabled>Add account…</button>
         </div>
         <div class="pane">
+          <div class="segtabs" role="radiogroup" aria-label="Account settings"><span class="on" aria-checked="true">Account</span><span>Owners</span><span>Group order</span><span>Muted</span></div>
           <div><div class="gh">Account</div><div class="group">
             <div class="item"><div class="lbl"><span style="font-weight: 600">Token</span><span class="sub">Expires 2026-11-12</span></div><div class="ctl"><span class="st2 warn">Keychain unavailable</span></div></div>
             <div class="item"><div class="lbl"><span style="font-weight: 600">Menu bar icon color</span><span class="sub">Tints this account's icon and the square next to its name.</span></div><div class="ctl"><span class="sel"><span class="sw" style="background: #C7420D"></span>Red &#8964;</span></div></div>
           </div></div>
-          <div><div class="gh">Owners</div><div class="group">
-            <div class="item"><div class="lbl"><span style="font-weight: 600">example-org</span><span class="sub">Organization</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
-            <div class="item"><div class="lbl"><span style="font-weight: 600">acme-corp</span><span class="sub">Organization</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
-            <div class="item"><div class="lbl"><span style="font-weight: 600">Public</span><span class="sub">Public repositories</span></div><div class="ctl"><span class="gray">&rsaquo;</span></div></div>
-            <div style="padding: 8px 14px; border-top: 1px solid var(--separator); display: flex; justify-content: flex-end"><button class="btn">Add owner…</button></div>
-          </div></div>
           <div><div class="gh">API usage</div><div class="group">
             <div class="item"><div class="lbl"><span style="font-weight: 600">GraphQL API</span><span class="sub">Resets at 14:05</span></div><div class="ctl"><span class="st2 val">1,240 / 5,000</span></div></div>
             <div class="item"><div class="lbl"><span style="font-weight: 600">REST API</span><span class="sub">Resets at 14:12</span></div><div class="ctl"><span class="st2 val">100 / 5,000</span></div></div>
-          </div></div>
-          <div><div class="gh">Muted</div><div class="group">
-            <div class="item top"><div class="lbl"><span style="font-weight: 600">Repositories</span><span class="sub">Hidden unless Filter shows muted pull requests. Not applied to your own PRs.</span></div><div class="ctl"><div class="mlist"><div class="listbox"><div class="lrow">example-org/legacy</div><div class="lrow">example-org/infra</div></div><div class="madd"><span class="fld ph">&nbsp;</span><button class="btn" disabled>Add</button><button class="sq" disabled aria-label="Remove">&minus;</button></div></div></div></div>
-            <div class="item top"><div class="lbl"><span style="font-weight: 600">Users</span><span class="sub">Their PRs (not yours) and their events. Bots are users too.</span></div><div class="ctl"><div class="mlist"><div class="listbox"><div class="lrow">example-bot</div><div class="lrow">octo-release-bot</div></div><div class="madd"><span class="fld ph">&nbsp;</span><button class="btn" disabled>Add</button><button class="sq" disabled aria-label="Remove">&minus;</button></div></div></div></div>
-            <div class="item top"><div class="lbl"><span style="font-weight: 600">Pull requests</span><span class="sub">Single pull requests you muted.</span></div><div class="ctl"><div class="mlist"><div class="listbox"><div class="lrow">example-org/api#402</div></div><div class="madd"><span class="fld ph">&nbsp;</span><button class="btn" disabled>Add</button><button class="sq" disabled aria-label="Remove">&minus;</button></div></div></div></div>
           </div></div>
           <div><div class="gh">Remove</div><div class="group"><div class="item"><div class="lbl"><span style="font-weight: 600">Remove this account</span><span class="sub">Deletes this account and its owners from Shiibar GH: token, PRs, mutes and settings. Nothing changes on GitHub.</span></div><div class="ctl"><button class="btn" disabled>Remove…</button></div></div></div></div>
         </div>

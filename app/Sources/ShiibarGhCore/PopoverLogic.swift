@@ -1,7 +1,7 @@
 // The popover's state without a screen: the selection, the keys and their
 // hint line, the right-click menus (DESIGN.md, "Screens", "Keyboard" and
-// "Selection and keys"), and when `popover_opened` and `popover_closed` go
-// out.
+// "Selection and keys"), and when an account counts as open (the menu bar
+// dot and the cards kept until the list closes).
 
 import Foundation
 
@@ -72,6 +72,29 @@ public enum Key: Equatable {
     case selectAll
     /// Esc in a tab while something is selected.
     case clearSelection
+    /// ←: the selected cards close (DESIGN.md, "Keyboard").
+    case hideActivity
+    /// →: the selected cards open.
+    case showActivity
+    /// ⌘⌫ in the Dismissed list: Remove from Dismissed, after the
+    /// confirmation.
+    case removeFromDismissed
+}
+
+/// The open or closed state of a card of the tabs (DESIGN.md, "Card",
+/// "Opening and closing a card"): the display mode decides (Detailed open,
+/// Compact closed) unless the card was toggled against it. A card without
+/// rows shows `No activity` and has no state.
+public enum CardOpenState {
+    public static func isOpen(_ card: Card, compact: Bool, toggled: Set<String>) -> Bool {
+        !card.rows.isEmpty && toggled.contains(card.id) == compact
+    }
+
+    /// The toggle's tooltip and name.
+    public static let hideActivity = "Hide activity"
+    public static let showActivity = "Show activity"
+    /// In place of the toggle on a card without rows.
+    public static let noActivity = "No activity"
 }
 
 /// What a key, a click or a menu item asks for. The app carries it out.
@@ -89,6 +112,15 @@ public enum PopoverAction: Equatable {
     /// "`Dismiss all`").
     case dismissAll(section: String)
     case restore(card: String)
+    /// ⌫ and the menu's `Restore` in the Dismissed list: every selected card.
+    case restoreSelected
+    /// `Remove from Dismissed…` in the Dismissed list: these cards, after
+    /// the confirmation (DESIGN.md, "Dismissed list", "Remove from
+    /// Dismissed").
+    case confirmRemove(cards: [String])
+    /// The card's open and close toggle (DESIGN.md, "Card", "Opening and
+    /// closing a card").
+    case toggleOpen(card: String)
     case mute(MuteKind, String)
     case unmute(MuteKind, String)
     /// A heading: fold or unfold the section.
@@ -135,6 +167,21 @@ public enum DismissConfirmation: Equatable {
     }
 }
 
+/// What the Remove confirmation sheet asks about: the cards selected when
+/// `Remove from Dismissed…` or ⌘⌫ was pressed, with the title and the text
+/// worded for their count then. Neither changes while the sheet shows.
+public struct RemoveConfirmation: Equatable {
+    public var cards: [String]
+    public var title: String
+    public var text: String
+
+    public init(cards: [Card]) {
+        self.cards = cards.map(\.id)
+        title = DismissedText.removeTitle(cards: cards)
+        text = DismissedText.removeText(count: cards.count)
+    }
+}
+
 public struct KeyHint: Equatable {
     public var key: String
     public var text: String
@@ -170,12 +217,14 @@ public struct ListView: Equatable {
     /// Every card of the account, before the search: the whole section a
     /// reorder moves in.
     public var cards: [Card]
-    /// Compact (DESIGN.md, "Compact"): the cards show their heading only.
+    /// Compact (DESIGN.md, "Compact"): the cards are closed unless opened.
     public var compact: Bool
+    /// The cards opened or closed against the display mode.
+    public var toggled: Set<String>
 
     public init(
         tab: ListTab?, sections: [SectionLayout] = [], dismissed: [Card] = [], expandedRows: Set<String> = [], cards: [Card] = [],
-        compact: Bool = false
+        compact: Bool = false, toggled: Set<String> = []
     ) {
         self.tab = tab
         self.sections = sections
@@ -183,9 +232,15 @@ public struct ListView: Equatable {
         self.expandedRows = expandedRows
         self.cards = cards
         self.compact = compact
+        self.toggled = toggled
     }
 
     public var isDismissed: Bool { tab == nil }
+
+    /// Whether a card of the tab shows its rows (`CardOpenState`).
+    public func isOpen(_ card: Card) -> Bool {
+        CardOpenState.isOpen(card, compact: compact, toggled: toggled)
+    }
 
     /// A card shown or folded in this view, with its section.
     public func card(_ id: String) -> (Card, SectionLayout?)? {
@@ -218,8 +273,8 @@ public enum PopoverLogic {
             for card in section.cards {
                 let expanded = view.expandedRows.contains(card.id)
                 items.append(.header(card: card.id))
-                // Compact: no rows and no footers in a card.
-                if view.compact { continue }
+                // A closed card: no rows and no footers.
+                if !view.isOpen(card) { continue }
                 items += Listing.visibleRows(card, expanded: expanded).map { .row(id: $0.id, card: card.id) }
                 if Listing.moreRows(card, expanded: expanded) != nil { items.append(.moreRows(card: card.id)) }
                 if Listing.showsOlderActivity(card, expanded: expanded) { items.append(.olderActivity(card: card.id)) }
@@ -301,8 +356,9 @@ public enum PopoverLogic {
     /// The hint line while several cards are selected (DESIGN.md,
     /// "Keyboard"): `⌥↑↓ Reorder` only when it moves them, `I D W Move to`
     /// in Review and Mine only.
-    public static func multipleHints(tab: ListTab, canReorder: Bool) -> [KeyHint] {
+    public static func multipleHints(tab: ListTab, canReorder: Bool, canToggle: Bool = false) -> [KeyHint] {
         var hints = [moveHint]
+        if canToggle { hints.append(KeyHint("\u{2190}\u{2192}", "Hide/Show activity")) }
         if canReorder { hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")) }
         if tab != .all { hints.append(KeyHint("I D W", "Move to")) }
         hints += [KeyHint("\u{232B}", "Dismiss"), KeyHint("esc", "Clear"), markAllHint, searchHint]
@@ -314,6 +370,13 @@ public enum PopoverLogic {
     static let moveHint = KeyHint("\u{2191}\u{2193}", "Move")
     static let openHint = KeyHint("\u{23CE}", "Open")
     static let backHint = KeyHint("esc", "Back")
+    static let restoreHint = KeyHint("\u{232B}", "Restore")
+    static let removeHint = KeyHint("\u{2318}\u{232B}", "Remove")
+    static let hideHint = KeyHint("\u{2190}", "Hide activity")
+    static let showHint = KeyHint("\u{2192}", "Show activity")
+
+    /// The hint line while several cards of the Dismissed list are selected.
+    public static let multipleDismissedHints = [moveHint, restoreHint, removeHint, backHint, searchHint]
 
     /// The hint line for the selection (DESIGN.md, "Keyboard"): only the
     /// keys that do something, named by what they do. ⇧R and ⌘F always in
@@ -321,7 +384,7 @@ public enum PopoverLogic {
     public static func hints(selection: SelectionItem?, view: ListView) -> [KeyHint] {
         if view.isDismissed {
             guard case .header(let id)? = selection, view.card(id) != nil else { return [backHint, searchHint] }
-            return [moveHint, openHint, KeyHint("\u{232B}", "Restore"), backHint, searchHint]
+            return [moveHint, openHint, restoreHint, removeHint, backHint, searchHint]
         }
         var hints = [moveHint]
         switch selection {
@@ -334,15 +397,17 @@ public enum PopoverLogic {
             let less = view.sections.first { $0.key == key }.map { $0.more == 0 && $0.showLess } ?? false
             hints.append(KeyHint("\u{23CE}", less ? "Show less" : "Expand"))
         case .moreRows?:
-            hints.append(KeyHint("\u{23CE}", "Expand"))
+            hints += [KeyHint("\u{23CE}", "Expand"), hideHint]
         case .lessRows?:
-            hints.append(KeyHint("\u{23CE}", "Show less"))
+            hints += [KeyHint("\u{23CE}", "Show less"), hideHint]
         case .olderActivity?:
-            hints.append(openHint)
+            hints += [openHint, hideHint]
         case .row?:
-            hints.append(openHint)
+            hints += [openHint, hideHint]
         case .header(let id)?:
             hints.append(openHint)
+            // ← on an open card, → on a closed one, neither without rows.
+            if let (card, _) = view.card(id), !card.rows.isEmpty { hints.append(view.isOpen(card) ? hideHint : showHint) }
             if let (card, _) = view.card(id), view.tab != .all, let placement = card.placement {
                 if !placement.isDone { hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")) }
                 hints.append(KeyHint("I D W", "Move to"))
@@ -380,7 +445,9 @@ public enum PopoverLogic {
         case .header(let id):
             guard let (card, _) = view.card(id) else { return [] }
             if view.isDismissed {
-                return head(card.url, read: nil) + [nil, MenuEntry("Restore", .restore(card: card.id))]
+                return head(card.url, read: nil) + [
+                    MenuEntry("Restore", .restore(card: card.id)), nil, MenuEntry("Remove from Dismissed\u{2026}", .confirmRemove(cards: [card.id])),
+                ]
             }
             var entries = head(card.url, read: nil)
             let placing = placementEntries(card)
@@ -456,14 +523,15 @@ public enum PopoverLogic {
 
 // MARK: - Open surfaces
 
-/// The popover, or the always-on-top window while it has the focus.
+/// The popover, or the always-on-top window while it counts as open
+/// (`WindowFocus`).
 public enum Surface: String, Hashable {
     case popover
     case window
 }
 
-/// An account is open while any of its surfaces is: 0 to 1 sends
-/// `popover_opened`, 1 to 0 `popover_closed`. Keyed by account id.
+/// An account is open while any of its surfaces is: 0 to 1 opens it, 1 to 0
+/// closes it (the menu bar dot, `CardLinger`). Keyed by account id.
 public struct OpenSurfaces: Equatable {
     private var open: [String: Set<Surface>] = [:]
 
@@ -499,6 +567,61 @@ public struct OpenSurfaces: Equatable {
     }
 }
 
+/// DESIGN.md, "How unread clears": the always-on-top window counts as open
+/// while the focus is on it or on Settings opened from it, which counts for
+/// the window that had the focus right before Settings got it (none when
+/// the focus came from elsewhere). Its confirmation sheets are drawn inside
+/// the window and take no focus, and so is the Group menu's (the focus on a
+/// menu does not move the window's state). The focus on any other window
+/// of the app (another account's window, a popover, About), the app no
+/// longer active, or the window closing makes it closed, and so does
+/// minimizing it.
+public struct WindowFocus: Equatable {
+    /// Where the focus is now.
+    public enum Key: Equatable {
+        /// An account's window.
+        case window(String)
+        /// Settings, or a sheet on it.
+        case settings
+        /// A menu's window (at the pop-up menu level): a menu with view
+        /// items, the Group menu, takes the key while it shows. Not a move
+        /// of the focus, whichever comes first, the menu's tracking or its
+        /// window's key.
+        case menu
+        /// Any other window of the app, or no window.
+        case other
+        /// The app is no longer active.
+        case inactive
+    }
+
+    /// The account whose window counts as open.
+    public private(set) var account: String?
+
+    public init() {}
+
+    /// The focus moved: the account whose window closes and the one whose
+    /// window opens (nil when none).
+    public mutating func moved(to key: Key) -> (closed: String?, opened: String?) {
+        let next: String?
+        switch key {
+        case .window(let id): next = id
+        case .settings, .menu: next = account
+        case .other, .inactive: next = nil
+        }
+        defer { account = next }
+        return next == account ? (nil, nil) : (account, next)
+    }
+
+    /// The window closed or was minimized: true when it counted as open
+    /// (the caller reports its close).
+    @discardableResult
+    public mutating func closed(_ id: String) -> Bool {
+        guard account == id else { return false }
+        account = nil
+        return true
+    }
+}
+
 // MARK: - What a surface shows
 
 /// The body of an account's popover and window (DESIGN.md, "First run,
@@ -521,12 +644,19 @@ public enum NoAccountsContent: Equatable {
 /// Where a Settings button goes.
 public enum SettingsDestination: Equatable {
     case general
-    /// Accounts with this account selected.
+    /// Accounts with this account selected on its Account tab (`Settings…`
+    /// of a token warning, whose Token row is there).
     case account(String)
     case accounts
     /// Accounts with the Add account sheet shown (`Add account…` of `No
     /// accounts yet`).
     case addAccount
+    /// Accounts with this account selected on its Owners tab (Settings of
+    /// `No owners yet`, whose `Add owner…` is there).
+    case owners(String)
+    /// Accounts with this account selected on its Group order tab
+    /// (`Group Order…` of the Group menu).
+    case groupOrder(String)
 }
 
 public enum SurfaceRules {
@@ -569,6 +699,73 @@ public enum SurfaceRules {
     public static func closesPopoverOnResign(shown: Bool, measuring: Bool) -> Bool {
         shown && !measuring
     }
+
+    /// DESIGN.md, "UI": `popoverShouldClose`. A `.transient` popover
+    /// closes by itself when another window of the app becomes key or is
+    /// pressed (Settings closes it in code before it opens). That close is
+    /// refused while the switch to a regular app is in progress
+    /// (`ActivationSwitch`). A close the app asks for itself (`inCode`: the
+    /// icon, a global shortcut, Settings, the app resigning) always goes
+    /// ahead.
+    public static func allowsPopoverClose(inCode: Bool, switching: Bool) -> Bool {
+        inCode || !switching
+    }
+}
+
+/// DESIGN.md, "UI" and "Switching to a regular app": becoming a regular
+/// app bounces activation through the Dock, so the app resigns and becomes
+/// active again right away. The switch runs from before the Dock is
+/// activated until the first `didBecomeActive` after the app's own
+/// activation call, or until the deadline. A `didResignActive` meanwhile is
+/// deferred: when the switch ends at the deadline with the app not active,
+/// it applies then; when the app became active again, it is dropped.
+public struct ActivationSwitch: Equatable {
+    public enum Phase: Equatable { case idle, bouncing, reactivating }
+    public private(set) var phase: Phase = .idle
+    public private(set) var resignDeferred = false
+
+    public init() {}
+
+    public var inProgress: Bool { phase != .idle }
+
+    /// Before the Dock is activated.
+    public mutating func began() {
+        phase = .bouncing
+        resignDeferred = false
+    }
+
+    /// The app's own activation call after the bounce.
+    public mutating func reactivating() {
+        if phase == .bouncing { phase = .reactivating }
+    }
+
+    /// `didResignActive`: true when it applies now (no switch in progress).
+    public mutating func resigned() -> Bool {
+        guard inProgress else { return true }
+        resignDeferred = true
+        return false
+    }
+
+    /// `didBecomeActive`: ends the switch once the app's own activation
+    /// call was made; the deferred resign is dropped.
+    public mutating func becameActive() {
+        guard phase == .reactivating else { return }
+        phase = .idle
+        resignDeferred = false
+    }
+
+    /// The deadline: ends a switch still in progress. True when a deferred
+    /// resign applies now (the app is not active).
+    public mutating func deadline(active: Bool) -> Bool {
+        guard inProgress else { return false }
+        let applies = resignDeferred && !active
+        phase = .idle
+        resignDeferred = false
+        return applies
+    }
+}
+
+extension SurfaceRules {
 
     /// The app's icon shows when there is no account (DESIGN.md,
     /// "Screens").

@@ -206,7 +206,7 @@ fn from_a_token_to_list_the_rows_match_a_dev_ingest() {
     let dir = tempfile::tempdir().unwrap();
     let daemon = start(dir.path(), &github);
     setup(&daemon);
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
     daemon.clock(T0 + 100);
     let fetched_cards = daemon.cards();
@@ -216,7 +216,7 @@ fn from_a_token_to_list_the_rows_match_a_dev_ingest() {
     let other = tempfile::tempdir().unwrap();
     let injected = TestDaemon::start(other.path());
     injected.setup_account();
-    let mut app2 = injected.subscribe("app");
+    let mut app2 = injected.subscribe();
     app2.snapshot();
     injected.clock(T0 + 100);
     injected.ok(json!({"cmd":"dev_ingest","account":ME,"ingest":seed_ingest()}));
@@ -356,7 +356,7 @@ fn two_accounts_on_the_same_owner_fetch_with_their_own_tokens_apart() {
     setup(&daemon);
     add_account(&daemon, "1002", YOU, YOU_TOKEN);
     add_owner(&daemon, YOU, "org");
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
     daemon.clock(T0 + 100);
     let ids = |login: &str| {
@@ -585,7 +585,7 @@ fn tokens_never_reach_the_log_the_database_or_an_answer() {
         daemon.request(json!({"cmd":"refresh"})),
         daemon.request(json!({"cmd":"account_list"})),
     ];
-    answers.push(daemon.subscribe("cli").snapshot());
+    answers.push(daemon.subscribe().snapshot());
     daemon.stop();
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir.path())
         .unwrap()
@@ -646,7 +646,7 @@ fn account_add_makes_the_account_of_the_token_owner_and_tests_it() {
     });
     let dir = tempfile::tempdir().unwrap();
     let daemon = start(dir.path(), &github);
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     let added = daemon.ok(json!({"cmd":"account_add","token":format!("  {TOKEN}\n")}));
     let account = &added["account"];
@@ -1136,7 +1136,7 @@ fn an_empty_state_never_reads_the_keychain() {
     let daemon = start(dir.path(), &github);
     daemon.ok(json!({"cmd":"refresh"}));
     daemon.clock(T0 + 100);
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["keychain"], "ok", "no account, no read");
     assert_eq!(snapshot["accounts"], json!([]));
     daemon.stop();
@@ -1154,7 +1154,7 @@ fn an_unavailable_keychain_stops_fetching_and_refuses_token_requests() {
     std::fs::create_dir(keychain(dir.path())).unwrap();
     github.clear_requests();
     let daemon = start(dir.path(), &github);
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     assert_eq!(cli.snapshot()["keychain"], "ok", "until the first read");
     daemon.clock(T0 + 100);
     let changed = cli.until(|e| e["event"] == "keychain_changed");
@@ -1205,7 +1205,7 @@ fn unreadable_tokens_are_reset_and_every_account_is_left_without_one() {
     std::fs::write(keychain(dir.path()), "{not json").unwrap();
     let daemon = start(dir.path(), &github);
     daemon.clock(T0 + 100);
-    assert_eq!(daemon.subscribe("cli").snapshot()["keychain"], "unreadable");
+    assert_eq!(daemon.subscribe().snapshot()["keychain"], "unreadable");
     assert_eq!(kinds(&daemon, ME)[0], "tokens_unreadable");
     assert_eq!(
         warning(&daemon, ME, "tokens_unreadable")["message"],
@@ -1213,7 +1213,7 @@ fn unreadable_tokens_are_reset_and_every_account_is_left_without_one() {
     );
     daemon.ok(json!({"cmd":"token_reset"}));
     assert!(!keychain(dir.path()).exists(), "the item is deleted");
-    assert_eq!(daemon.subscribe("cli").snapshot()["keychain"], "ok");
+    assert_eq!(daemon.subscribe().snapshot()["keychain"], "ok");
     assert_eq!(kinds(&daemon, ME), ["no_token"]);
     assert_eq!(daemon.account(ME)["token"]["registered"], false);
     assert_eq!(
@@ -1236,7 +1236,7 @@ fn removing_an_account_deletes_its_token_and_tells_subscribers() {
     let daemon = start(dir.path(), &github);
     setup(&daemon);
     add_account(&daemon, "1002", YOU, YOU_TOKEN);
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.ok(json!({"cmd":"account_remove","account":"ME"}));
     let removed = cli.until(|e| e["event"] == "account_removed");
@@ -1269,7 +1269,7 @@ fn reset_brings_the_accounts_back_from_the_keychain_without_owners() {
     .unwrap();
     std::fs::write(dir.path().join("state.db"), vec![0xAB; 8192]).unwrap();
     let daemon = start(dir.path(), &github);
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["db_unreadable"], true);
     assert_eq!(snapshot["accounts"], json!([]), "nothing while unreadable");
     daemon.ok(json!({"cmd":"reset"}));
@@ -2320,7 +2320,7 @@ fn a_failed_first_account_add_sends_keychain_changed_and_recovers_after_refresh(
     let path = keychain(dir.path());
     std::fs::create_dir(&path).unwrap();
     let daemon = start(dir.path(), &github);
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     assert_eq!(cli.snapshot()["keychain"], "ok");
     assert_eq!(
         daemon.code(json!({"cmd":"account_add","token":TOKEN})),
@@ -2408,7 +2408,7 @@ fn a_failed_token_set_sends_keychain_changed_at_once() {
     let path = keychain(dir.path());
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     assert_eq!(cli.snapshot()["keychain"], "ok");
     assert_eq!(
         daemon.code(json!({"cmd":"token_set","account":ME,"token":TOKEN})),

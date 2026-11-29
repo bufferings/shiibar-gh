@@ -120,8 +120,7 @@ final class StoreTests: XCTestCase {
     /// DESIGN.md, "Colors": on light the list's ground is the control
     /// background with 10% system gray and the band system gray at 0.12; on
     /// dark the ground is the window background with 30% black and the band
-    /// system gray at 0.08. The Filter options' grounds differ by 0.10 or
-    /// more between off and on in either appearance.
+    /// system gray at 0.08.
     func testTheGroundAndTheBandValues() {
         XCTAssertEqual(Palette.lightGroundGray, 0.10)
         let light = Palette.background.resolved(dark: false)
@@ -140,25 +139,49 @@ final class StoreTests: XCTestCase {
             let band = Palette.band.resolved(dark: dark)
             XCTAssertEqual(band.redComponent, gray.resolved(dark: dark).redComponent, accuracy: 0.001, "dark=\(dark)")
         }
-        XCTAssertEqual(Palette.optionOff.resolved(dark: false).alphaComponent, 0.04, accuracy: 0.001)
-        XCTAssertEqual(Palette.optionOff.resolved(dark: true).alphaComponent, 0.06, accuracy: 0.001)
+        // The hover ground (DESIGN.md, "Colors"): system gray at 0.16; the
+        // ground of a button that is on at 0.32; a card's outer border
+        // black at 0.20 on light, white at 0.24 on dark.
+        XCTAssertEqual(Palette.fill.resolved(dark: false).alphaComponent, 0.16, accuracy: 0.001)
+        XCTAssertEqual(Palette.fill.resolved(dark: false).redComponent, gray.resolved(dark: false).redComponent, accuracy: 0.001)
+        for dark in [false, true] {
+            XCTAssertEqual(Palette.onFill.resolved(dark: dark).alphaComponent, 0.32, accuracy: 0.001, "dark=\(dark)")
+            XCTAssertEqual(Palette.onFill.resolved(dark: dark).redComponent, gray.resolved(dark: dark).redComponent, accuracy: 0.001)
+        }
+        let lightBorder = Palette.cardBorder.resolved(dark: false)
+        XCTAssertEqual(lightBorder.alphaComponent, 0.20, accuracy: 0.001)
+        XCTAssertEqual(lightBorder.redComponent, 0, accuracy: 0.001)
+        let darkBorder = Palette.cardBorder.resolved(dark: true)
+        XCTAssertEqual(darkBorder.alphaComponent, 0.24, accuracy: 0.001)
+        XCTAssertEqual(darkBorder.redComponent, 1, accuracy: 0.001)
     }
 
-    /// Text grays are the label colors; the selection is the accent color
-    /// at 0.16, and gray while the list does not have the keys.
+    /// Text grays are the label colors. The list's selection is the label
+    /// color: the ring and the left line in it (with or without the keys),
+    /// the veils in it at 0.06 and 0.10, black on light and white on dark. The unread marks are systemBlue; only Settings is in the accent color.
     func testTextAndSelectionFollowTheSystemColors() {
         for dark in [false, true] {
             XCTAssertEqual(Palette.text.resolved(dark: dark), Tone(.labelColor).resolved(dark: dark), "dark=\(dark)")
             XCTAssertEqual(Palette.secondary.resolved(dark: dark), Tone(.secondaryLabelColor).resolved(dark: dark))
             XCTAssertEqual(Palette.border.resolved(dark: dark), Tone(.separatorColor).resolved(dark: dark))
+            // The unread marks are systemBlue, the app's controls the label
+            // color; Settings alone takes the user's accent color.
             let accent = Tone(.controlAccentColor).resolved(dark: dark)
-            let selection = Palette.selection.resolved(dark: dark)
-            XCTAssertEqual(selection.alphaComponent, 0.16, accuracy: 0.001)
-            XCTAssertEqual(selection.redComponent, accent.redComponent, accuracy: 0.001)
-            XCTAssertEqual(
-                Palette.inactiveSelection.resolved(dark: dark),
-                Tone(.unemphasizedSelectedContentBackgroundColor).resolved(dark: dark)
-            )
+            XCTAssertEqual(Palette.accent.resolved(dark: dark), accent)
+            XCTAssertEqual(Palette.selection.resolved(dark: dark).alphaComponent, 0.16, accuracy: 0.001)
+            XCTAssertEqual(Palette.selection.resolved(dark: dark).redComponent, accent.redComponent, accuracy: 0.001)
+            XCTAssertEqual(Palette.unread.resolved(dark: dark), Tone(.systemBlue).resolved(dark: dark))
+            XCTAssertEqual(Palette.control.resolved(dark: dark), Tone(.labelColor).resolved(dark: dark))
+            let label = Palette.text.resolved(dark: dark)
+            XCTAssertEqual(Palette.selectionLine.resolved(dark: dark), label)
+            for (tone, alpha) in [
+                (Palette.cardSelection, 0.06), (Palette.rowSelection, 0.10),
+            ] {
+                let color = tone.resolved(dark: dark)
+                XCTAssertEqual(color.alphaComponent, CGFloat(alpha), accuracy: 0.001, "dark=\(dark)")
+                XCTAssertEqual(color.redComponent, dark ? 1 : 0, accuracy: 0.001, "the label color of the appearance, dark=\(dark)")
+                XCTAssertEqual(color.redComponent, label.redComponent, accuracy: 0.001)
+            }
         }
     }
 }
@@ -175,6 +198,8 @@ final class SettingsModelTests: XCTestCase {
         api = FakeAPI()
         app = AppModel(api: api, store: UIStateStore(defaults: defaults), opener: FakeOpener(), notifier: FakeNotifier(), clock: { T0 })
         app.handle(.snapshot(accounts: [sampleAccount(), Account(id: "200001", login: "example-user")], keychain: .known(.ok), dbUnreadable: false))
+        // The snapshot reads every account's list (the menu bar dot).
+        await settle()
     }
 
     override func tearDown() async throws {
@@ -361,6 +386,75 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(SettingsModel.keys.suffix(4), ["auto_dismiss_after_days", "dismissed_keep_days", "confirm_dismiss", "show_labels"])
     }
 
+    /// `Group Order…` of the Group menu: Accounts with the account selected
+    /// on its Group order tab, on every press.
+    func testGroupOrderOpensTheAccountOnItsGroupOrderTab() {
+        let settings = SettingsModel(app: app, launch: nil)
+        settings.show(.groupOrder("1000001"))
+        XCTAssertEqual(settings.tab, .accounts)
+        XCTAssertEqual(settings.selection, .account("1000001"))
+        XCTAssertEqual(settings.accountTab, .groupOrder)
+        settings.accountTab = .muted
+        settings.show(.groupOrder("1000001"))
+        XCTAssertEqual(settings.accountTab, .groupOrder, "every press")
+        settings.select(.owner(account: "1000001", owner: "o"))
+        settings.show(.groupOrder("1000001"))
+        XCTAssertEqual(settings.selection, .account("1000001"), "from an owner")
+        XCTAssertEqual(settings.accountTab, .groupOrder)
+    }
+
+    /// The account pane opens on Account and goes back to it whenever
+    /// another row is selected; it keeps its tab while the same row stays
+    /// selected and when Settings opens again.
+    func testTheAccountPaneTabs() {
+        let settings = SettingsModel(app: app, launch: nil)
+        XCTAssertEqual(AccountTab.allCases.map(\.rawValue), ["Account", "Owners", "Group order", "Muted"])
+        settings.show(.account("1000001"))
+        XCTAssertEqual(settings.accountTab, .account, "opens on Account")
+        settings.accountTab = .muted
+        settings.select(.account("1000001"))
+        XCTAssertEqual(settings.accountTab, .muted, "the same row")
+        settings.windowClosed()
+        settings.windowOpened()
+        XCTAssertEqual(settings.accountTab, .muted, "Settings opened again")
+        settings.select(.account("2000002"))
+        XCTAssertEqual(settings.accountTab, .account, "another account")
+        settings.accountTab = .owners
+        settings.select(.owner(account: "2000002", owner: "o"))
+        settings.select(.account("2000002"))
+        XCTAssertEqual(settings.accountTab, .account, "back from an owner")
+        // Settings of `No owners yet`: the Owners tab, where Add owner… is.
+        settings.show(.owners("1000001"))
+        XCTAssertEqual(settings.selection, .account("1000001"))
+        XCTAssertEqual(settings.accountTab, .owners)
+        // Settings… of a token warning: the Account tab, where Token is.
+        settings.show(.account("1000001"))
+        XCTAssertEqual(settings.accountTab, .account)
+    }
+
+    /// Group order shows the current Group by (Owner while None) until a
+    /// value is picked, and again on every opening of Settings, another
+    /// account and `Group Order…`.
+    func testGroupOrderStartsOnTheCurrentGroupBy() {
+        let settings = SettingsModel(app: app, launch: nil)
+        settings.show(.account("1000001"))
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .none), .owner)
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .status), .status)
+        settings.pickGroupOrder(.involvement)
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .status), .involvement)
+        settings.windowClosed()
+        settings.windowOpened()
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .status), .status, "the window opened again")
+        settings.pickGroupOrder(.involvement)
+        settings.show(.groupOrder("1000001"))
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .repository), .repository, "Group Order… again")
+        settings.pickGroupOrder(.involvement)
+        settings.select(.owner(account: "1000001", owner: "o"))
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .repository), .involvement, "the same account")
+        settings.select(.account("2000002"))
+        XCTAssertEqual(settings.groupOrderValue(groupBy: .repository), .repository, "another account")
+    }
+
     func testAddAccountAndRemoveNeedTheKeychain() {
         let settings = SettingsModel(app: app, launch: nil)
         XCTAssertTrue(settings.canAddAccount)
@@ -437,6 +531,8 @@ final class SheetTests: XCTestCase {
         var me = sampleAccount()
         me.token = TokenInfo(registered: true, lastTest: LastTest(at: 100, results: []))
         app.handle(.snapshot(accounts: [me], keychain: .known(.ok), dbUnreadable: false))
+        // The snapshot reads every account's list (the menu bar dot).
+        await settle()
     }
 
     override func tearDown() async throws {
@@ -580,7 +676,7 @@ final class SheetTests: XCTestCase {
         sheet.addPublic { closed = true }
         await settle()
         XCTAssertTrue(closed)
-        XCTAssertEqual(api.calls.last, "owner_add example-work public")
+        XCTAssertTrue(api.calls.contains("owner_add example-work public"))
         app.handle(.keychainChanged(.known(.unavailable)))
         sheet.name = "example-org"
         XCTAssertFalse(sheet.canAdd, "Add needs the token, which cannot be read")

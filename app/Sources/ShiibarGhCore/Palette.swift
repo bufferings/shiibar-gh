@@ -1,7 +1,7 @@
 // The fixed colors of the boards, as sRGB hex values, each with a dark
 // variant: the app follows the macOS light and dark appearance (DESIGN.md,
-// "UI"). Every other color follows the system colors and the accent color
-// (Colors.swift), as do the account colors.
+// "UI"). Every other color follows the system colors (Colors.swift), as do
+// the account colors; Settings alone also takes the user's accent color.
 
 import Foundation
 
@@ -37,7 +37,8 @@ public enum Palette {
     // drawn in them, the yellow of a usage warning, the texts of a status in
     // Settings, white on a filled mark, and the search match. They read the
     // same in every accent color. The grounds, the lines, the text grays,
-    // the selection and the accent color are system colors (Colors.swift).
+    // the selection, the unread blue and Settings' accent color are system
+    // colors (Colors.swift).
 
     /// The state colors of a card (Main.html `.st`, `.sbar`) and the ✓ and
     /// × of its status icons.

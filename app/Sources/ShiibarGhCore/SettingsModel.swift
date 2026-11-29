@@ -23,6 +23,12 @@ public enum AccountsSelection: Equatable, Hashable {
     }
 }
 
+/// The tabs of the account pane in Settings › Accounts (DESIGN.md,
+/// "Settings › Accounts"), in the order of the segmented control.
+public enum AccountTab: String, CaseIterable {
+    case account = "Account", owners = "Owners", groupOrder = "Group order", muted = "Muted"
+}
+
 /// A sheet Settings › Accounts shows by itself: Add account from `No
 /// accounts yet` of the popover (DESIGN.md, "Screens").
 public enum SettingsSheetRequest: Equatable {
@@ -80,7 +86,16 @@ public final class SettingsModel: ObservableObject {
     @Published public private(set) var mutes: [String: Mutes] = [:]
     /// A sheet to show by itself, taken by the Accounts tab.
     @Published public var requestedSheet: SettingsSheetRequest?
+    /// The tab of the account pane. Back to Account whenever another row
+    /// of the sidebar is selected; kept when Settings opens again;
+    /// `Group Order…` shows Group order (DESIGN.md, "Settings › Accounts").
+    @Published public var accountTab: AccountTab = .account
     public private(set) var isOpen = false
+    /// The value Group order shows, once picked at its left; nil shows the
+    /// current Group by (Owner while it is None). Back to nil on every
+    /// opening of the window, another account and every `Group Order…`
+    /// (DESIGN.md, "Settings › Accounts", "Group order").
+    @Published public private(set) var groupOrderPicked: GroupBy?
     /// Bumped by every change the user makes to an owner's table: a read
     /// started before it is dropped, so it cannot undo the change.
     private var ownerEdits: [String: Int] = [:]
@@ -110,6 +125,7 @@ public final class SettingsModel: ObservableObject {
 
     public func windowOpened() {
         isOpen = true
+        groupOrderPicked = nil
         reload()
     }
 
@@ -128,10 +144,20 @@ public final class SettingsModel: ObservableObject {
         case .account(let id):
             tab = .accounts
             select(.account(id))
+            accountTab = .account
         case .addAccount:
             tab = .accounts
             ensureSelection()
             requestedSheet = .addAccount
+        case .owners(let id):
+            tab = .accounts
+            select(.account(id))
+            accountTab = .owners
+        case .groupOrder(let id):
+            tab = .accounts
+            select(.account(id))
+            accountTab = .groupOrder
+            groupOrderPicked = nil
         }
     }
 
@@ -159,6 +185,8 @@ public final class SettingsModel: ObservableObject {
     // MARK: - Selection
 
     public func select(_ selection: AccountsSelection) {
+        if selection.account != self.selection?.account { groupOrderPicked = nil }
+        if selection != self.selection { accountTab = .account }
         self.selection = selection
         switch selection {
         case .owner(let account, let owner):
@@ -168,16 +196,29 @@ public final class SettingsModel: ObservableObject {
         }
     }
 
+    /// The value Group order shows for an account whose Group by is
+    /// `groupBy`.
+    public func groupOrderValue(groupBy: GroupBy) -> GroupBy {
+        groupOrderPicked ?? GroupMenuRules.groupOrderStart(groupBy)
+    }
+
+    /// A value picked at the left of Group order.
+    public func pickGroupOrder(_ value: GroupBy) {
+        groupOrderPicked = value
+    }
+
     /// The selection, or the first account when it went away.
     public func ensureSelection() {
         let accounts = app.accounts
         if let selection, let account = accounts.first(where: { $0.id == selection.account }) {
             if case .owner(_, let owner) = selection, account.owner(owner) == nil {
                 self.selection = .account(account.id)
+                accountTab = .account
             }
             return
         }
         selection = accounts.first.map { .account($0.id) }
+        accountTab = .account
         if case .account(let id)? = selection, mutes[id] == nil { loadMutes(id) }
     }
 

@@ -3,7 +3,7 @@
 
 use serde::de::DeserializeOwned;
 use shiibar_gh_proto::paths::StateDir;
-use shiibar_gh_proto::{ClientKind, ErrorCode, Lenient, Request, SubscribeEvent, codec};
+use shiibar_gh_proto::{ErrorCode, Lenient, Request, SubscribeEvent, codec};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -127,13 +127,19 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    pub fn open(socket: &Path, client: ClientKind) -> Result<Self, ClientError> {
+    pub fn open(socket: &Path) -> Result<Self, ClientError> {
         let mut stream = UnixStream::connect(socket).map_err(ClientError::Connect)?;
         stream
             .set_write_timeout(Some(SEND_TIMEOUT))
             .map_err(ClientError::Io)?;
-        let line = codec::encode_line(&Request::Subscribe { client })
-            .map_err(|e| ClientError::Protocol(e.to_string()))?;
+        // Only the app names a launch and the notifications it showed; any
+        // other client's notifications start when it subscribes.
+        let request = Request::Subscribe {
+            launched_at: None,
+            shown: Vec::new(),
+        };
+        let line =
+            codec::encode_line(&request).map_err(|e| ClientError::Protocol(e.to_string()))?;
         stream.write_all(line.as_bytes()).map_err(ClientError::Io)?;
         Ok(Self {
             reader: BufReader::new(stream),
@@ -147,6 +153,18 @@ impl Subscription {
         &mut self,
         timeout: Option<Duration>,
     ) -> Result<Option<SubscribeEvent>, ClientError> {
+        match self.next_line(timeout)? {
+            None => Ok(None),
+            Some(line) => codec::decode_line(&line)
+                .map(Some)
+                .map_err(|e| ClientError::Protocol(format!("invalid subscribe event: {e}"))),
+        }
+    }
+
+    /// The next event line as the daemon wrote it, newline included, for a
+    /// client that forwards the stream unchanged. `Ok(None)` and timeouts as
+    /// in [`Subscription::next_event`].
+    pub fn next_line(&mut self, timeout: Option<Duration>) -> Result<Option<String>, ClientError> {
         // macOS refuses this with EINVAL once the daemon has closed its side.
         // The read below then reports the close, which is the useful answer.
         let _ = self.reader.get_ref().set_read_timeout(timeout);
@@ -154,12 +172,7 @@ impl Subscription {
             Ok(0) => Ok(None),
             // A connection cut in the middle of a write ends without a newline.
             Ok(_) if !self.partial.ends_with('\n') => Ok(None),
-            Ok(_) => {
-                let line = std::mem::take(&mut self.partial);
-                codec::decode_line(&line)
-                    .map(Some)
-                    .map_err(|e| ClientError::Protocol(format!("invalid subscribe event: {e}")))
-            }
+            Ok(_) => Ok(Some(std::mem::take(&mut self.partial))),
             Err(e) => Err(ClientError::Io(e)),
         }
     }
@@ -192,7 +205,7 @@ mod tests {
             stream.flush().unwrap();
             stream.write_all(tail).unwrap();
         });
-        let mut subscription = Subscription::open(&socket, ClientKind::Cli).unwrap();
+        let mut subscription = Subscription::open(&socket).unwrap();
         let event = subscription
             .next_event(Some(Duration::from_secs(5)))
             .unwrap();
@@ -222,7 +235,7 @@ mod tests {
                 .unwrap();
             stream.write_all(br#"{"event":"snap"#).unwrap();
         });
-        let mut subscription = Subscription::open(&socket, ClientKind::Cli).unwrap();
+        let mut subscription = Subscription::open(&socket).unwrap();
         let event = subscription.next_event(Some(Duration::from_secs(5)));
         assert!(matches!(event, Ok(None)), "{event:?}");
         server.join().unwrap();
@@ -234,7 +247,7 @@ mod tests {
         let dir = tempfile_dir("closed");
         let socket = dir.join("s.sock");
         let listener = UnixListener::bind(&socket).unwrap();
-        let mut subscription = Subscription::open(&socket, ClientKind::Cli).unwrap();
+        let mut subscription = Subscription::open(&socket).unwrap();
         // Set while the peer is open: macOS refuses it after the close.
         let reader = subscription.reader.get_ref();
         reader.set_read_timeout(Some(TEST_WAIT)).unwrap();

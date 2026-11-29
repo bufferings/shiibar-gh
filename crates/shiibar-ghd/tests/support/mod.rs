@@ -103,6 +103,11 @@ pub fn ids(rows: &[Row]) -> Vec<String> {
 pub struct H {
     pub engine: Engine,
     pub now: Now,
+    /// The app's launch: rows of events before it are not notified. `T0`,
+    /// before every event the tables make.
+    pub launched_at: i64,
+    /// The rows whose notifications the app showed since its launch.
+    pub shown: std::collections::BTreeSet<String>,
 }
 
 impl Default for H {
@@ -124,7 +129,12 @@ impl H {
         engine
             .owner_add(ACCOUNT, "public", Kind::Public, None, &now)
             .unwrap();
-        let mut h = Self { engine, now };
+        let mut h = Self {
+            engine,
+            now,
+            launched_at: T0,
+            shown: std::collections::BTreeSet::new(),
+        };
         h.advance(10);
         h
     }
@@ -373,11 +383,6 @@ impl H {
         self.engine.owner_id(ACCOUNT, name).unwrap()
     }
 
-    /// The blue dot of the account.
-    pub fn dot(&self) -> bool {
-        self.account().unread
-    }
-
     pub fn set(&mut self, key: &str, value: Value) {
         self.engine.config_set(key, &value, &self.now).unwrap();
     }
@@ -441,40 +446,49 @@ impl H {
         self.engine.read_all(ME).unwrap();
     }
 
-    pub fn close(&mut self) {
-        self.engine.set_clock(&self.now.clone());
-        self.engine.popover_closed(ME).unwrap();
-    }
-
-    pub fn open(&mut self) {
-        self.engine.popover_opened(ME).unwrap();
-    }
-
     pub fn tick(&mut self) {
         self.engine.tick(&self.now);
     }
 
-    /// What a connected app receives now; every notification is written.
+    /// What the connected app, launched at `launched_at`, receives now; it
+    /// keeps the rows it showed, as the app does for its launch.
     pub fn delivered(&mut self) -> Vec<Notification> {
-        let out = self.engine.take_notifications(true, &self.now);
-        for n in &out {
-            self.engine.mark_delivered(&n.rows);
-        }
+        let fresh = self.engine.take_fresh();
+        let out = self
+            .engine
+            .notifications(&fresh, self.launched_at, &self.now);
+        self.keep_shown(&out);
         out
     }
 
-    /// Nothing is connected: new notifications stay undelivered.
+    /// Nothing is connected: the new rows reach no app now.
     pub fn offline(&mut self) {
-        assert!(self.engine.take_notifications(false, &self.now).is_empty());
+        self.engine.take_fresh();
     }
 
-    /// The app reconnects: the summaries it gets, marked as written.
+    /// The app subscribes again in the same launch: what it gets, naming the
+    /// rows it already showed.
     pub fn reconnect(&mut self) -> Vec<Notification> {
-        let out = self.engine.pending_summaries(&self.now);
-        for n in &out {
-            self.engine.mark_delivered(&n.rows);
-        }
+        let out = self
+            .engine
+            .backlog(self.launched_at, &self.shown, &self.now);
+        self.keep_shown(&out);
         out
+    }
+
+    /// The app quits and launches again now: it starts without shown rows,
+    /// and the connection after the launch gets what `reconnect` gives.
+    pub fn relaunch(&mut self) -> Vec<Notification> {
+        self.engine.take_fresh();
+        self.launched_at = self.now.at;
+        self.shown.clear();
+        self.reconnect()
+    }
+
+    fn keep_shown(&mut self, out: &[Notification]) {
+        for n in out {
+            self.shown.extend(n.rows.iter().cloned());
+        }
     }
 }
 

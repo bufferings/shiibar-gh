@@ -66,7 +66,7 @@ final class HighlightTests: XCTestCase {
         let comment = row("c", pr: "p#1", kind: .comment, text: "Mini  change\nfor all", actor: "alice", at: 0)
         let p = RowPresentation(comment, now: 120)
         XCTAssertEqual(p.actor, "alice")
-        XCTAssertEqual(p.time, "2 min ago")
+        XCTAssertEqual(p.time, "2m ago")
         XCTAssertEqual(Highlight.row(words, comment, p), Highlight.RowMatches(actor: [0..<2], body: [0..<3, 16..<18]),
                        "not the `min` of the time; the body as normalized")
         let merged = row("m", pr: "p#1", kind: .merged, actor: "alice")
@@ -75,8 +75,8 @@ final class HighlightTests: XCTestCase {
         XCTAssertEqual(Highlight.row(words, merged, mp), Highlight.RowMatches(actor: [0..<2]), "the name on line 1")
         let checks = row("k", pr: "p#1", kind: .checksFailed, text: "build", actor: "alice")
         XCTAssertEqual(Highlight.row(words, checks, RowPresentation(checks, now: 0)).actor, [], "no name on a state change")
-        let author = Highlight.author(words, author: "alice", times: "opened 3 days ago by alice · updated 2 min ago")
-        XCTAssertEqual(author, [21..<23], "the login only")
+        let author = Highlight.author(words, author: "alice", times: "opened 3d ago by alice · updated 2m ago")
+        XCTAssertEqual(author, [17..<19], "the login only")
     }
 
     /// A match in a hidden part marks what hides it, whether or not another
@@ -142,15 +142,21 @@ final class HighlightTests: XCTestCase {
 }
 
 final class OptionsTests: XCTestCase {
-    func testGroupByStartsAtRepositoryAndTheTwoLevelsDiffer() {
-        var options = ListOptions()
-        XCTAssertEqual(options.groupBy, .repository)
+    /// DESIGN.md, "All", "Group by": both levels start at None; the values
+    /// list None first.
+    func testGroupByStartsAtNoneAndTheTwoLevelsDiffer() {
+        XCTAssertEqual(ListOptions().groupBy, .none)
+        XCTAssertEqual(ListOptions().thenBy, .none)
+        XCTAssertEqual(GroupBy.allCases, [.none, .owner, .repository, .status, .involvement])
+        let missing = try? JSONDecoder().decode(ListOptions.self, from: Data("{}".utf8))
+        XCTAssertEqual(missing?.groupBy, GroupBy.none, "nothing saved: None")
+        var options = ListOptions(groupBy: .repository)
         XCTAssertEqual(options.thenBy, .none)
         XCTAssertEqual(options.thenByTitle, "None", "the value, None included")
         options.setThenBy(.status)
         XCTAssertEqual(options.thenBy, .status)
         XCTAssertEqual(options.thenByTitle, "Status")
-        XCTAssertEqual(options.thenByChoices, [.owner, .status, .involvement, .none], "Group by's value is not offered")
+        XCTAssertEqual(options.thenByChoices, [.none, .owner, .status, .involvement], "Group by's value is not offered")
         options.setGroupBy(.status)
         XCTAssertEqual(options.thenBy, .none, "Then by's value chosen in Group by turns Then by to None")
         options.setThenBy(.status)
@@ -211,12 +217,12 @@ final class TabTests: XCTestCase {
         XCTAssertEqual(Listing.emptyText(loaded: true, tab: .all, cards: [], search: "", visibility: plain, labels: true), "No pull requests")
         XCTAssertEqual(Listing.emptyText(loaded: true, tab: .review, cards: [], search: "", visibility: plain, labels: true), "No pull requests to review")
         XCTAssertEqual(Listing.emptyText(loaded: true, tab: .mine, cards: [], search: "", visibility: plain, labels: true), "No pull requests of yours")
-        XCTAssertEqual(Listing.dismissedEmptyText(loaded: true, cards: [], search: ""), "No dismissed pull requests")
-        XCTAssertNil(Listing.dismissedEmptyText(loaded: false, cards: [], search: ""))
+        XCTAssertEqual(Listing.dismissedEmptyText(loaded: true, cards: [], filter: mutedShown, search: ""), "No dismissed pull requests")
+        XCTAssertNil(Listing.dismissedEmptyText(loaded: false, cards: [], filter: mutedShown, search: ""))
         XCTAssertEqual(
             Listing.emptyText(loaded: true, tab: .review, cards: sampleCards(), search: "retry timeout", visibility: plain, labels: true), "Nothing matches"
         )
-        XCTAssertEqual(Listing.dismissedEmptyText(loaded: true, cards: sampleCards(), search: "zzz"), "Nothing matches")
+        XCTAssertEqual(Listing.dismissedEmptyText(loaded: true, cards: sampleCards(), filter: mutedShown, search: "zzz"), "Nothing matches")
         XCTAssertNil(Listing.emptyText(loaded: true, tab: .review, cards: sampleCards(), search: "retry", visibility: plain, labels: true))
     }
 }
@@ -427,18 +433,13 @@ final class SectionTests: XCTestCase {
         XCTAssertEqual(sections.map(\.title), ["Review requested", "Authored by me", "Assigned to me", "Others"])
     }
 
-    /// ⇧R: the tab's unread rows after the search, folded, collapsed and
-    /// muted ones the Filter shows too; not those of the cards the Filter
-    /// hides (DESIGN.md, "How unread clears").
+    /// ⇧R: every unread row of the tab's cards, muted ones too; dismissed
+    /// cards and other tabs' cards are not the tab's (DESIGN.md, "How
+    /// unread clears").
     func testMarkAllReadTakesEveryUnreadRowOfTheTab() {
         let cards = sampleCards()
-        let all = shows(mutedShown)
-        XCTAssertEqual(Listing.rowsToRead(tab: .review, cards: cards, search: "", visibility: all, labels: true), ["A", "D", "t6", "t7"])
-        XCTAssertEqual(Listing.rowsToRead(tab: .review, cards: cards, search: "example-bot", visibility: all, labels: true), ["t6", "t7"])
-        XCTAssertEqual(Listing.rowsToRead(tab: .all, cards: cards, search: "", visibility: all, labels: true).count, 6, "N1's gray row and M1's too")
-        let hide = shows(mutedHidden)
-        XCTAssertEqual(Listing.rowsToRead(tab: .review, cards: cards, search: "", visibility: hide, labels: true), ["A", "D"], "hidden muted cards")
-        XCTAssertEqual(Listing.rowsToRead(tab: .review, cards: cards, search: "example-bot", visibility: hide, labels: true), [])
+        XCTAssertEqual(Listing.rowsToRead(tab: .review, cards: cards), ["A", "D", "t6", "t7"])
+        XCTAssertEqual(Listing.rowsToRead(tab: .all, cards: cards).count, 6, "N1's gray row and M1's too")
     }
 
     func testTheRowsOfACard() {
@@ -489,20 +490,29 @@ final class SelectionAndHintTests: XCTestCase {
     /// Every line of the hint table of DESIGN.md, "Keyboard".
     func testTheHintTable() {
         let review = view(.review)
-        XCTAssertEqual(hint(.header(card: "T1"), review), "↑↓ Move  ⏎ Open  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.header(card: "T7"), review), "↑↓ Move  ⏎ Open  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search", "a muted card shown moves like the others")
+        XCTAssertEqual(hint(.header(card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.header(card: "T7"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search", "a muted card shown moves like the others")
+        let closed = view(.review)
+        let compact = ListView(tab: .review, sections: closed.sections, cards: closed.cards, compact: true)
+        XCTAssertEqual(hint(.header(card: "T1"), compact), "↑↓ Move  ⏎ Open  → Show activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search", "a closed card")
         XCTAssertEqual(hint(.header(card: "D1"), review), "↑↓ Move  ⏎ Open  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search",
                        "Done: no Reorder")
-        XCTAssertEqual(hint(.header(card: "M1"), view(.mine)), "↑↓ Move  ⏎ Open  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search",
+        XCTAssertEqual(hint(.header(card: "M1"), view(.mine)), "↑↓ Move  ⏎ Open  ← Hide activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search",
                        "Mine as Review")
         XCTAssertEqual(hint(.header(card: "M3"), view(.mine)), "↑↓ Move  ⏎ Open  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search",
                        "Mine's Done as Review's")
         XCTAssertEqual(hint(.section("mine|doing"), view(.mine)), "↑↓ Move  ⏎ Collapse  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.header(card: "T1"), view(.all)), "↑↓ Move  ⏎ Open  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.header(card: "X1"), view(nil)), "↑↓ Move  ⏎ Open  ⌫ Restore  esc Back  ⌘F Search")
+        XCTAssertEqual(hint(.header(card: "T1"), view(.all)), "↑↓ Move  ⏎ Open  ← Hide activity  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.header(card: "X1"), view(nil)), "↑↓ Move  ⏎ Open  ⌫ Restore  ⌘⌫ Remove  esc Back  ⌘F Search")
+        XCTAssertEqual(PopoverLogic.multipleDismissedHints.map { "\($0.key) \($0.text)" }.joined(separator: "  "),
+                       "↑↓ Move  ⌫ Restore  ⌘⌫ Remove  esc Back  ⌘F Search", "several cards of the Dismissed list")
+        XCTAssertEqual(PopoverLogic.multipleHints(tab: .review, canReorder: true, canToggle: true).map { "\($0.key) \($0.text)" }.joined(separator: "  "),
+                       "↑↓ Move  ←→ Hide/Show activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  esc Clear  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(PopoverLogic.multipleHints(tab: .all, canReorder: false, canToggle: false).map { "\($0.key) \($0.text)" }.joined(separator: "  "),
+                       "↑↓ Move  ⌫ Dismiss  esc Clear  ⇧R Mark all read  ⌘F Search", "no card with rows: no ←→")
         XCTAssertEqual(hint(nil, view(nil)), "esc Back  ⌘F Search")
         XCTAssertEqual(hint(nil, view(nil, cards: [])), "esc Back  ⌘F Search")
-        XCTAssertEqual(hint(.row(id: "A", card: "T1"), review), "↑↓ Move  ⏎ Open  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.row(id: "A", card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⇧R Mark all read  ⌘F Search")
         XCTAssertEqual(hint(nil, review), "↑↓ Move  ⇧R Mark all read  ⌘F Search")
         XCTAssertEqual(hint(.section("review|inbox"), review), "↑↓ Move  ⏎ Collapse  ⇧R Mark all read  ⌘F Search")
         let collapsed = ListView(tab: .review, sections: layout(.review, collapsed: ["review|inbox"]), cards: sampleCards())
@@ -510,9 +520,9 @@ final class SelectionAndHintTests: XCTestCase {
         XCTAssertEqual(hint(.more("review|inbox"), review), "↑↓ Move  ⏎ Expand  ⇧R Mark all read  ⌘F Search")
         let expanded = ListView(tab: .review, sections: layout(.review, expanded: ["review|inbox"]), cards: sampleCards())
         XCTAssertEqual(hint(.more("review|inbox"), expanded), "↑↓ Move  ⏎ Show less  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.moreRows(card: "T1"), review), "↑↓ Move  ⏎ Expand  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.olderActivity(card: "T1"), review), "↑↓ Move  ⏎ Open  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.lessRows(card: "T1"), view(.review, expandedRows: ["T1"])), "↑↓ Move  ⏎ Show less  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.moreRows(card: "T1"), review), "↑↓ Move  ⏎ Expand  ← Hide activity  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.olderActivity(card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.lessRows(card: "T1"), view(.review, expandedRows: ["T1"])), "↑↓ Move  ⏎ Show less  ← Hide activity  ⇧R Mark all read  ⌘F Search")
     }
 
     func testWhatTheKeysAskFor() {
@@ -670,8 +680,9 @@ final class MenuTests: XCTestCase {
 
     func testADismissedCardMenu() {
         let menu = PopoverLogic.menu(for: .header(card: "X1"), view: view(nil), login: "x")
-        XCTAssertEqual(titles(menu), ["Open on GitHub", "Copy link", "-", "Restore"])
-        XCTAssertEqual(menu[3]?.action, .restore(card: "X1"))
+        XCTAssertEqual(titles(menu), ["Open on GitHub", "Copy link", "Restore", "-", "Remove from Dismissed\u{2026}"])
+        XCTAssertEqual(menu[2]?.action, .restore(card: "X1"))
+        XCTAssertEqual(menu[4]?.action, .confirmRemove(cards: ["X1"]))
     }
 }
 
@@ -972,7 +983,7 @@ final class DismissedGroupTests: XCTestCase {
             dismissed("w2", "example-org/web#2", at: 10),
             card("open", pr: "example-org/api#9"),
         ]
-        let groups = Listing.dismissedGroups(cards, search: "")
+        let groups = Listing.dismissedGroups(cards, filter: mutedShown, search: "")
         XCTAssertEqual(groups.map(\.repository), ["example-org/web", "example-org/api", "acme-corp/infra"], "by the newest dismissal in each")
         XCTAssertEqual(groups.map(\.detail), ["2 PRs", "2 PRs", "1 PR"])
         XCTAssertEqual(groups.map { $0.cards.map(\.id) }, [["w1", "w2"], ["a2", "a1"], ["i1"]], "newest first inside")
@@ -986,7 +997,7 @@ final class DismissedGroupTests: XCTestCase {
             dismissed("c2", "charlie/app#2", at: 100),
             dismissed("c1", "charlie/app#3", at: 100),
         ]
-        let groups = Listing.dismissedGroups(cards, search: "")
+        let groups = Listing.dismissedGroups(cards, filter: mutedShown, search: "")
         XCTAssertEqual(groups.map(\.repository), ["alpha/app", "Beta/app", "charlie/app"])
         XCTAssertEqual(groups[2].cards.map(\.id), ["c", "c1", "c2"], "the same time: by id, as 0.5")
     }
@@ -999,14 +1010,14 @@ final class DismissedGroupTests: XCTestCase {
         ]
         var titled = cards
         titled[2].title = "Fix the retry"
-        let groups = Listing.dismissedGroups(titled, search: "retry")
+        let groups = Listing.dismissedGroups(titled, filter: mutedShown, search: "retry")
         XCTAssertEqual(groups.map(\.repository), ["example-org/api"], "a group with no match is left out")
         XCTAssertEqual(groups[0].detail, "2 PRs", "the count ignores the search")
         XCTAssertEqual(groups[0].cards.map(\.id), ["a2"])
         // The order comes from every card: a1 keeps api's place.
-        let both = Listing.dismissedGroups(titled, search: "example-org")
+        let both = Listing.dismissedGroups(titled, filter: mutedShown, search: "example-org")
         XCTAssertEqual(both.map(\.repository), ["example-org/web", "example-org/api"])
-        XCTAssertEqual(Listing.dismissedGroups([], search: ""), [])
+        XCTAssertEqual(Listing.dismissedGroups([], filter: mutedShown, search: ""), [])
     }
 
     /// ↑↓ go from card to card across the groups; the headings are not

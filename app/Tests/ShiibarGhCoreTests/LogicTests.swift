@@ -122,19 +122,19 @@ final class PresentationTests: XCTestCase {
     }
 
     func testMenuBarMarksHaveNoNumber() {
-        let marks = MenuBarMarks(Account(id: "a", unread: true, warnings: [Warning(kind: .tokenExpiring)]))
+        let marks = MenuBarMarks(Account(id: "a", warnings: [Warning(kind: .tokenExpiring)]), dot: true)
         XCTAssertEqual(marks, MenuBarMarks(dot: true, triangle: true))
-        XCTAssertEqual(MenuBarMarks(Account(id: "a", warnings: [Warning(kind: .statusFetchFailed)])), MenuBarMarks(dot: false, triangle: false))
+        XCTAssertEqual(MenuBarMarks(Account(id: "a", warnings: [Warning(kind: .statusFetchFailed)]), dot: false), MenuBarMarks(dot: false, triangle: false))
         XCTAssertEqual(BoardIcons.account, BoardIcons.app, "one glyph for every account")
     }
 
     /// DESIGN.md, "Screens" and MenuBarIcon.html.
     func testTheMenuBarIconsAccessibilityText() {
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "example-work", unread: true, warnings: [Warning(kind: .fetchFailed)])),
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "example-work", warnings: [Warning(kind: .fetchFailed)]), dot: true),
                        "Shiibar GH, example-work, unread, needs attention")
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "example-user", unread: true)), "Shiibar GH, example-user, unread")
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "me", warnings: [Warning(kind: .noToken)])), "Shiibar GH, me, needs attention")
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "me")), "Shiibar GH, me")
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "example-user"), dot: true), "Shiibar GH, example-user, unread")
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "me", warnings: [Warning(kind: .noToken)]), dot: false), "Shiibar GH, me, needs attention")
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(Account(id: "a", login: "me"), dot: false), "Shiibar GH, me")
         XCTAssertEqual(MenuBarMarks.noAccountsLabel, "Shiibar GH, no accounts")
         XCTAssertEqual(MenuBarMarks.noAccountsToolTip, "Shiibar GH")
     }
@@ -164,15 +164,15 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual([tip.image, tip.accessibilityLabel, tip.toolTip], [false, false, true])
     }
 
-    /// The dot is drawn in the accent color, so the image depends on it:
-    /// repeated notifications with the same color set nothing, and a new
-    /// accent color sets the image once (the 0.3.0 loop came from setting it
-    /// on every notification).
-    func testTheMenuBarImageIsSetOnceForANewAccentColor() {
+    /// The image depends on the dot's color: repeated notifications with
+    /// the same color set nothing, and a new color (the system colors
+    /// changed) sets the image once (the 0.3.0 loop came from setting it on
+    /// every notification).
+    func testTheMenuBarImageIsSetOnceForANewDotColor() {
         let blue: [CGFloat] = [0, 0.48, 1, 1]
         let purple: [CGFloat] = [0.58, 0.24, 0.59, 1]
-        func look(dot: Bool = true, accent: [CGFloat]) -> StatusItemLook {
-            StatusItemLook(dark: false, color: .none, marks: MenuBarMarks(dot: dot, triangle: false), accent: accent, accessibilityLabel: "l", toolTip: "t")
+        func look(dot: Bool = true, color: [CGFloat]) -> StatusItemLook {
+            StatusItemLook(dark: false, color: .none, marks: MenuBarMarks(dot: dot, triangle: false), dotColor: color, accessibilityLabel: "l", toolTip: "t")
         }
         var looks = StatusItemLooks()
         let id = ObjectIdentifier(NSObject())
@@ -180,27 +180,28 @@ final class PresentationTests: XCTestCase {
         func show(_ look: StatusItemLook) {
             if looks.update(id, to: look).image { images += 1 }
         }
-        show(look(accent: blue))
+        show(look(color: blue))
         XCTAssertEqual(images, 1, "the first look sets the image")
-        for _ in 0..<5 { show(look(accent: blue)) }
+        for _ in 0..<5 { show(look(color: blue)) }
         XCTAssertEqual(images, 1, "notifications with the same color set nothing")
-        show(look(accent: purple))
-        for _ in 0..<5 { show(look(accent: purple)) }
-        XCTAssertEqual(images, 2, "a new accent color sets the image exactly once")
-        show(look(dot: false, accent: purple))
-        show(look(dot: false, accent: blue))
-        XCTAssertEqual(images, 3, "without the dot the accent color does not change the image")
+        show(look(color: purple))
+        for _ in 0..<5 { show(look(color: purple)) }
+        XCTAssertEqual(images, 2, "a new dot color sets the image exactly once")
+        show(look(dot: false, color: purple))
+        show(look(dot: false, color: blue))
+        XCTAssertEqual(images, 3, "without the dot its color does not change the image")
     }
 
     func testRelativeTimes() {
         let cases: [(Int64, String)] = [
-            (0, "just now"), (59, "just now"), (60, "1 min ago"), (3_599, "59 min ago"),
-            (3_600, "1 hr ago"), (86_399, "23 hr ago"), (86_400, "1 day ago"), (3 * 86_400, "3 days ago"),
+            (0, "just now"), (59, "just now"), (60, "1m ago"), (3_599, "59m ago"),
+            (3_600, "1h ago"), (86_399, "23h ago"), (86_400, "1d ago"), (3 * 86_400, "3d ago"),
+            (1_200 * 86_400, "1200d ago"),
         ]
         for (seconds, want) in cases {
             XCTAssertEqual(RelativeTime.ago(seconds), want)
         }
-        XCTAssertEqual(RelativeTime.updated(T0 - 60, now: T0), "Updated 1 min ago")
+        XCTAssertEqual(RelativeTime.updated(T0 - 60, now: T0), "Updated 1m ago")
         XCTAssertEqual(RelativeTime.updated(nil, now: T0), "Not updated yet")
         XCTAssertEqual(RelativeTime.weekdayClock(1_800_090_000, timeZone: utc), "Sat 09:00")
     }
@@ -230,7 +231,7 @@ final class PresentationTests: XCTestCase {
             var body: String?
             var lines: Int
         }
-        // Every row is a record: the accent-colored dot while unread; a read row only
+        // Every row is a record: the blue dot while unread; a read row only
         // loses the dot (DESIGN.md, "How rows look").
         let cases = [
             Case(row: Row(id: "1", kind: .mentioned, text: "hi\nthere", actor: "alice", occurredAt: at),
@@ -284,7 +285,7 @@ final class PresentationTests: XCTestCase {
             let p = RowPresentation(c.row, now: T0)
             XCTAssertEqual(p.label, c.label, c.row.id)
             XCTAssertEqual(p.actor, c.actor, c.row.id)
-            XCTAssertEqual(p.time, "9 min ago", c.row.id)
+            XCTAssertEqual(p.time, "9m ago", c.row.id)
             XCTAssertEqual(p.body, c.body, c.row.id)
             XCTAssertFalse(p.gray, c.row.id)
             XCTAssertEqual(p.mark, c.row.unread ? .blue : .none, c.row.id)
@@ -301,6 +302,13 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(BoardIcons.row(.known(.approved)), BoardIcons.kindPassed)
         XCTAssertEqual(BoardIcons.row(.known(.checksPassed)), BoardIcons.kindPassed)
         XCTAssertEqual(BoardIcons.row(.known(.closed)), BoardIcons.kindChangesRequested)
+        // Every ✓ and × is circled: good news ✓, bad news ×.
+        for kind in [RowKind.checksFailed, .conflicts, .mergeQueueRemoved] {
+            XCTAssertEqual(BoardIcons.row(.known(kind)), BoardIcons.kindChangesRequested, kind.rawValue)
+        }
+        for kind in [RowKind.mergeable, .conflictsResolved] {
+            XCTAssertEqual(BoardIcons.row(.known(kind)), BoardIcons.kindPassed, kind.rawValue)
+        }
         XCTAssertEqual(BoardIcons.row(.known(.reopened)), BoardIcons.kindReopened)
         XCTAssertEqual(BoardIcons.row(.known(.assigned)), BoardIcons.kindAssigned, "the person of Main.html")
     }
@@ -599,15 +607,15 @@ final class PresentationTests: XCTestCase {
 
     func testCardTimes() {
         let card = Card(id: "c", author: "alice", createdAt: T0 - 3 * 86_400, updatedAt: T0 - 2 * 3_600)
-        XCTAssertEqual(CardText.times(card, now: T0), "opened 3 days ago by alice · updated 2 hr ago")
+        XCTAssertEqual(CardText.times(card, now: T0), "opened 3d ago by alice · updated 2h ago")
         var moved = card
         moved.createdAt = nil
-        XCTAssertEqual(CardText.times(moved, now: T0), "by alice · updated 2 hr ago", "right after the move from 0.2")
+        XCTAssertEqual(CardText.times(moved, now: T0), "by alice · updated 2h ago", "right after the move from 0.2")
         moved.author = ""
-        XCTAssertEqual(CardText.times(moved, now: T0), "updated 2 hr ago")
+        XCTAssertEqual(CardText.times(moved, now: T0), "updated 2h ago")
         var noAuthor = card
         noAuthor.author = ""
-        XCTAssertEqual(CardText.times(noAuthor, now: T0), "opened 3 days ago · updated 2 hr ago")
+        XCTAssertEqual(CardText.times(noAuthor, now: T0), "opened 3d ago · updated 2h ago")
         XCTAssertEqual(CardText.exactTimes(card, timeZone: utc), "Opened 2027-01-12 08:00 · Updated 2027-01-15 06:00")
         XCTAssertEqual(CardText.exactTimes(moved, timeZone: utc), "Updated 2027-01-15 06:00")
     }
@@ -620,15 +628,23 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(EmptyState.noOwnersDetail, "Add an owner in Settings")
         XCTAssertEqual(SettingsText.eventGroups.flatMap(\.1), EventKind.allCases, "every kind once, in table order")
         XCTAssertEqual(SettingsText.eventGroups.map(\.0), ["Reviews and mentions", "Comments", "My pull requests", "Any pull request"])
-        XCTAssertEqual(SettingsText.eventGroups.map(\.1.count), [6, 5, 6, 6], "DESIGN.md, the table's headings")
+        XCTAssertEqual(SettingsText.eventGroups.map(\.1.count), [6, 5, 7, 8], "DESIGN.md, the table's headings")
+        XCTAssertEqual(
+            SettingsText.eventGroups[2].1, [.approved, .changesRequested, .checksFailed, .checksPassed, .conflicts, .conflictsResolved, .mergeable],
+            "Conflicts resolved follows Conflicts"
+        )
+        XCTAssertEqual(SettingsText.eventTitle(.conflictsResolved), "Conflicts resolved")
+        XCTAssertEqual(SettingsText.eventTitle(.autoMergeEnabled), "Auto-merge enabled")
+        XCTAssertEqual(SettingsText.eventTitle(.autoMergeDisabled), "Auto-merge disabled")
         XCTAssertEqual(
             SettingsText.eventGroups.first?.1, [.reviewRequested, .teamReviewRequested, .assigned, .myReview, .mentioned, .teamMentioned],
             "Assigned follows Review requested to my team"
         )
         XCTAssertEqual(SettingsText.eventTitle(.assigned), "Assigned")
         XCTAssertEqual(
-            SettingsText.eventGroups.last?.1, [.readyForReview, .convertedToDraft, .mergeQueueAdded, .mergeQueueRemoved, .mergedClosed, .reopened],
-            "the two draft kinds lead Any pull request"
+            SettingsText.eventGroups.last?.1,
+            [.readyForReview, .convertedToDraft, .autoMergeEnabled, .autoMergeDisabled, .mergeQueueAdded, .mergeQueueRemoved, .mergedClosed, .reopened],
+            "the two draft kinds lead Any pull request, the two auto-merge kinds after them"
         )
         XCTAssertEqual(SettingsText.eventTitle(.readyForReview), "Ready for review")
         XCTAssertEqual(SettingsText.eventTitle(.convertedToDraft), "Converted to draft")

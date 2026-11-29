@@ -129,16 +129,89 @@ public enum BoardIcons {
         [.rect(x: 2, y: 2.6, width: 12, height: 4.4, radius: 1.6), .rect(x: 2, y: 9, width: 12, height: 4.4, radius: 1.6)],
         lineWidth: 1.4, roundCaps: true, roundJoins: true
     )
-    /// The chevron of `Filter` (Main.html `.fchev`): right while closed,
-    /// down while open.
-    public static let filterClosed = BoardIcon([.path("M6 4l4 4-4 4")], lineWidth: 2, roundCaps: true, roundJoins: true)
-    public static let filterOpen = BoardIcon([.path("M4 6l4 4 4-4")], lineWidth: 2, roundCaps: true, roundJoins: true)
-    /// The `Filter` tab (DESIGN.md, "Filter"): three lines, each shorter
-    /// than the one above, centered. Drawn so its shape matches the board.
-    public static let filter = BoardIcon([.path("M2.5 4.5h11M4.5 8h7M6.5 11.5h3")], lineWidth: 1.7, roundCaps: true)
-    /// `Grouping…` (DESIGN.md, "Filter"): three lines, the lower two
-    /// indented. Drawn so its shape matches the board.
+    /// The Group button at the right end of All's Filter row (DESIGN.md,
+    /// "Constants", "Group button glyph"): three lines, the lower two
+    /// indented.
     public static let grouping = BoardIcon([.path("M2.5 4h11M5.5 8h8M5.5 12h8")], lineWidth: 1.7, roundCaps: true)
+
+    // The Filter row (Main.html `.frow.fx`): 16 by 16 strokes of 1.4. The
+    // board's quarter and half circles are drawn as cubic curves (the
+    // usual 0.5523 of the radius for the control points) or as `arc`
+    // elements: the path reader has no `a` command.
+    /// The four status toggles: GitHub's pull request shapes in one color.
+    public static let filterOpen = BoardIcon(
+        [
+            .circle(cx: 4.5, cy: 3.5, r: 1.6, dash: nil), .circle(cx: 4.5, cy: 12.5, r: 1.6, dash: nil), .path("M4.5 5.1v5.8"),
+            .circle(cx: 11.5, cy: 12.5, r: 1.6, dash: nil), .path("M11.5 10.9V6.5C11.5 5.3954 10.6046 4.5 9.5 4.5H7.4"),
+            .path("M8.9 3L7.4 4.5 8.9 6"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    public static let filterDraft = BoardIcon(
+        [
+            .circle(cx: 4.5, cy: 3.5, r: 1.6, dash: nil), .circle(cx: 4.5, cy: 12.5, r: 1.6, dash: nil), .path("M4.5 5.1v5.8"),
+            .circle(cx: 11.5, cy: 12.5, r: 1.6, dash: nil), .path("M11.5 8.6v.1M11.5 5.2v.1"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    public static let filterMerged = BoardIcon(
+        [
+            .circle(cx: 4.5, cy: 3.5, r: 1.6, dash: nil), .circle(cx: 4.5, cy: 12.5, r: 1.6, dash: nil), .path("M4.5 5.1v5.8"),
+            .circle(cx: 11.5, cy: 9.5, r: 1.6, dash: nil), .path("M4.5 5.1c0 2.8 2 4.4 5.4 4.4"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    public static let filterClosed = BoardIcon(
+        [
+            .circle(cx: 4.5, cy: 3.5, r: 1.6, dash: nil), .circle(cx: 4.5, cy: 12.5, r: 1.6, dash: nil), .path("M4.5 5.1v5.8"),
+            .circle(cx: 11.5, cy: 12.5, r: 1.6, dash: nil), .path("M11.5 10.9V9"), .path("M9.6 2.6l3.8 3.8M13.4 2.6L9.6 6.4"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    /// The bell of the Muted segment: its body from (4, 11.5) round the top
+    /// half circle of radius 3.3 around (8, 7).
+    static let bell = "M4 11.5h8.5l-1.2-1.6V7C11.3 5.1774 9.8226 3.7 8 3.7C6.1774 3.7 4.7 5.1774 4.7 7v2.9L4 11.5z"
+    /// `Hide`: the bell struck through; its arc stops at (6.1, 4.3), at
+    /// -125.1° on that circle, where the stroke crosses it.
+    public static let mutedHide = BoardIcon(
+        [
+            .path("M4 11.5h8.5l-1.2-1.6V7"), .arc(cx: 8, cy: 7, r: 3.3, start: 0, end: -125.1), .path("M4.7 7v2.9L4 11.5"),
+            .path("M6.8 13.5h2.4"), .path("M2.5 2.5l11 11"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+    /// `Show`: the bell.
+    public static let mutedShow = BoardIcon([.path(bell), .path("M6.8 13.5h2.4")], lineWidth: 1.4, roundCaps: true, roundJoins: true)
+    /// `Only`: the bell filled.
+    public static let mutedOnly = BoardIcon(
+        [.path(bell), .path("M6.8 13.5h2.4")], lineWidth: 1.4, roundCaps: true, roundJoins: true, fills: [.path(bell)]
+    )
+    /// Unread only: a ring with a filled dot.
+    public static let unreadOnly = BoardIcon(
+        [.circle(cx: 8, cy: 8, r: 5.6, dash: nil)], lineWidth: 1.4, roundCaps: true, roundJoins: true,
+        fills: [.circle(cx: 8, cy: 8, r: 2.6, dash: nil)]
+    )
+    /// ↺ Reset: `M3 8a5 5 0 1 0 1.6-3.7` is the large arc of the circle of
+    /// radius 5 around (8, 8) from (3, 8), at 180°, falling through the
+    /// bottom and the right to (4.6, 4.3), at -132.6°; `M3 2.6v3h3` the
+    /// arrowhead.
+    public static let resetFilters = BoardIcon(
+        [.arc(cx: 8, cy: 8, r: 5, start: 180, end: -132.6), .path("M3 2.6v3h3")],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
+
+    /// Mark all as read in header row 2 (DESIGN.md, "Constants"): two
+    /// checks side by side.
+    public static let markAllRead = BoardIcon(
+        [.path("M1.5 8.5l3 3 6-7"), .path("M8.2 10.9l.6.6 6-7")], lineWidth: 1.5, roundCaps: true, roundJoins: true
+    )
+
+    /// The card's open and close toggle (DESIGN.md, "Card", "Opening and
+    /// closing a card"): three lines on a 12-point frame, then the chevron
+    /// on a 10-point frame, down while open, right while closed.
+    public static let activityLines = BoardIcon([.path("M3 4.5h10M3 8h10M3 11.5h10")], lineWidth: 1.6, roundCaps: true)
+    public static let activityOpen = BoardIcon([.path("M4 6l4 4 4-4")], lineWidth: 2, roundCaps: true, roundJoins: true)
+    public static let activityClosed = BoardIcon([.path("M6 4l4 4-4 4")], lineWidth: 2, roundCaps: true, roundJoins: true)
     /// A section header: expanded (down) and collapsed (right).
     public static let sectionOpen = BoardIcon([.path("M4 6l4 4 4-4")], lineWidth: 1.8, roundCaps: true, roundJoins: true)
     public static let sectionClosed = BoardIcon([.path("M6 4l4 4-4 4")], lineWidth: 1.8, roundCaps: true, roundJoins: true)
@@ -161,8 +234,6 @@ public enum BoardIcons {
     public static let statusNone = BoardIcon([.path("M5 8h6")], lineWidth: 1.6, roundCaps: true)
 
     // Row icons, 11 points in an 18 point tile.
-    public static let rowCross = BoardIcon([.path("M4.5 4.5l7 7M11.5 4.5l-7 7")], lineWidth: 1.8, roundCaps: true)
-    public static let rowCheck = BoardIcon([.path("M3.5 8.5l3 3 6-7")], lineWidth: 1.8, roundCaps: true, roundJoins: true)
     public static let mergeQueue = BoardIcon([.path("M3 4h10M3 8h6M3 12h4M12 8v5M10 11l2 2 2-2")], lineWidth: 1.6, roundCaps: true)
     public static let reaction = BoardIcon(
         [.circle(cx: 8, cy: 8, r: 6, dash: nil), .path("M5.5 9.5s1 1.5 2.5 1.5 2.5-1.5 2.5-1.5M6 6.3h.1M10 6.3h.1")],
@@ -190,12 +261,15 @@ public enum BoardIcons {
         lineWidth: 1.4, roundCaps: true
     )
     public static let kindComment = BoardIcon([.path("M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z")], lineWidth: 1.4, roundJoins: true)
+    /// Bad news (Changes requested, Closed, Checks failed, Conflicts,
+    /// Removed from merge queue): a × in a circle.
     public static let kindChangesRequested = BoardIcon(
         [.circle(cx: 8, cy: 8, r: 6.5, dash: nil), .path("M5.5 5.5l5 5M10.5 5.5l-5 5")],
         lineWidth: 1.4, roundCaps: true
     )
     public static let kindMerged = BoardIcon([.path("M3 8h10M9 4l4 4-4 4")], lineWidth: 1.4, roundCaps: true, roundJoins: true)
-    /// Approved and Checks passed: a ✓ in a circle.
+    /// Good news (Approved, Checks passed, Mergeable, Conflicts resolved):
+    /// a ✓ in a circle.
     public static let kindPassed = BoardIcon(
         [.circle(cx: 8, cy: 8, r: 6.5, dash: nil), .path("M5 8.3l2 2 4-4.3")], lineWidth: 1.4, roundCaps: true, roundJoins: true
     )
@@ -236,6 +310,17 @@ public enum BoardIcons {
         ],
         lineWidth: 1.4, roundCaps: true, roundJoins: true
     )
+    /// Auto-merge enabled and Auto-merge disabled: GitHub's pull request
+    /// (octicon git-pull-request), the same for both (Main.html, "Rows
+    /// Auto-merge enabled, Auto-merge disabled and Conflicts resolved").
+    public static let kindAutoMerge = BoardIcon(
+        [
+            .circle(cx: 4, cy: 3.5, r: 1.7, dash: nil), .circle(cx: 4, cy: 12.5, r: 1.7, dash: nil), .path("M4 5.2v5.6"),
+            .circle(cx: 12, cy: 12.5, r: 1.7, dash: nil), .path("M12 10.8V6C12 4.8954 11.1046 4 10 4H7.4"),
+            .path("M9.2 2.3L7.4 4l1.8 1.8"),
+        ],
+        lineWidth: 1.4, roundCaps: true, roundJoins: true
+    )
     /// The signs of the my review mark (Main.html `.myrv`), on a 10 by 10
     /// grid: ✓ for Approved and × for Changes requested, 1.8 lines.
     public static let myReviewApproved = BoardIcon([.path("M2 5.3l2 2L8.2 3")], lineWidth: 1.8, roundCaps: true, roundJoins: true)
@@ -272,9 +357,9 @@ public enum BoardIcons {
 }
 
 extension BoardIcons {
-    /// The kind icon of a row (Main.html `.ki`). Kinds without an icon on a
-    /// board use the closest one: ✓ for Mergeable, × for Checks failed,
-    /// Conflicts and Removed from merge queue.
+    /// The kind icon of a row (Main.html `.ki`). Every ✓ and × is circled:
+    /// good news the circled ✓, bad news the circled × (DESIGN.md, "State
+    /// change rows"); the label tells which event it is.
     public static func row(_ kind: Lenient<RowKind>) -> BoardIcon {
         switch kind.value {
         // GitHub's icons (DESIGN.md, "Card", "My review mark"): the eye
@@ -284,21 +369,21 @@ extension BoardIcons {
         case .mentioned, .teamMentioned: return kindMention
         // Main.html draws Reaction with the comment icon too.
         case .comment, .commentOther, .reply, .replyMentioned, .reaction, nil: return kindComment
-        case .changesRequested, .closed, .myReviewChangesRequested: return kindChangesRequested
+        case .changesRequested, .closed, .myReviewChangesRequested, .checksFailed, .conflicts, .mergeQueueRemoved:
+            return kindChangesRequested
         case .merged: return kindMerged
-        case .approved, .checksPassed, .myReviewApproved: return kindPassed
+        case .approved, .checksPassed, .myReviewApproved, .conflictsResolved, .mergeable: return kindPassed
         case .reopened: return kindReopened
-        case .checksFailed, .conflicts, .mergeQueueRemoved: return rowCross
-        case .mergeable: return rowCheck
         case .mergeQueueAdded: return mergeQueue
         case .convertedToDraft: return kindConvertedToDraft
+        case .autoMergeEnabled, .autoMergeDisabled: return kindAutoMerge
         }
     }
 }
 
 /// The marks on an account's menu bar icon (DESIGN.md, "Screens";
-/// MenuBarIcon.html): the dot in the accent color top right and the
-/// triangle bottom left.
+/// MenuBarIcon.html): the dot in the unread blue top right and the triangle
+/// bottom left.
 /// There is no number.
 public struct MenuBarMarks: Equatable {
     public var dot: Bool
@@ -309,15 +394,16 @@ public struct MenuBarMarks: Equatable {
         self.triangle = triangle
     }
 
-    public init(_ account: Account) {
-        self.init(dot: account.unread, triangle: Warnings.hasTriangle(account))
+    /// `dot`: the app's decision (`MenuBarDot`, `AppModel.dots`).
+    public init(_ account: Account, dot: Bool) {
+        self.init(dot: dot, triangle: Warnings.hasTriangle(account))
     }
 
     /// `Shiibar GH, <login>`, then `, unread` with the dot and `, needs
     /// attention` with the triangle (DESIGN.md, "Screens").
-    public static func accessibilityLabel(_ account: Account) -> String {
+    public static func accessibilityLabel(_ account: Account, dot: Bool) -> String {
         var text = MainMenu.appName + ", " + account.login
-        if account.unread { text += ", unread" }
+        if dot { text += ", unread" }
         if Warnings.hasTriangle(account) { text += ", needs attention" }
         return text
     }
@@ -330,35 +416,36 @@ public struct MenuBarMarks: Equatable {
 
 /// What a status item shows. The image is set again only when this changes
 /// (DESIGN.md, "UI": the appearance, the account color, the dot and its
-/// accent color, the triangle), and the label and tooltip only when they
+/// color, the triangle), and the label and tooltip only when they
 /// change: setting the image of a status button redraws it and notifies its
 /// effective appearance, which made 0.3.0 redraw in a loop.
 public struct StatusItemLook: Equatable {
     public var dark: Bool
     public var color: AccountColor
     public var marks: MenuBarMarks
-    /// The accent color the dot is drawn in, as sRGB components.
-    public var accent: [CGFloat]
+    /// The unread blue the dot is drawn in, as sRGB components (it changes
+    /// with the system colors, such as Increase contrast).
+    public var dotColor: [CGFloat]
     public var accessibilityLabel: String
     public var toolTip: String
 
     public init(
-        dark: Bool, color: AccountColor, marks: MenuBarMarks, accent: [CGFloat] = [], accessibilityLabel: String, toolTip: String
+        dark: Bool, color: AccountColor, marks: MenuBarMarks, dotColor: [CGFloat] = [], accessibilityLabel: String, toolTip: String
     ) {
         self.dark = dark
         self.color = color
         self.marks = marks
-        self.accent = accent
+        self.dotColor = dotColor
         self.accessibilityLabel = accessibilityLabel
         self.toolTip = toolTip
     }
 
-    /// The parts of the look the image is drawn from. The accent color
+    /// The parts of the look the image is drawn from. The dot's color
     /// counts only while the dot shows.
     public func sameImage(as other: StatusItemLook?) -> Bool {
         guard let other else { return false }
         return dark == other.dark && color == other.color && marks == other.marks
-            && (!marks.dot || accent == other.accent)
+            && (!marks.dot || dotColor == other.dotColor)
     }
 }
 
@@ -400,5 +487,40 @@ public struct StatusItemUpdate: Equatable {
         update.accessibilityLabel = label
         update.toolTip = tip
         return update
+    }
+}
+
+/// DESIGN.md, "How unread clears": the menu bar dot, decided by the app
+/// alone. It shows while the account has a colored unread row that did not
+/// exist in the account (on any card, the Dismissed ones included, nor in
+/// the rows the daemon keeps out of the cards) the last time a screen of
+/// the account was open.
+public enum MenuBarDot {
+    /// Every row the account's list knows, read or not: the cards' rows,
+    /// `held_rows` (kinds whose List is off) and the rows of the `hidden`
+    /// PRs (a disabled owner's, an unreadable one). What a screen saw while
+    /// open; a read row never turns unread again, so read ones do no harm.
+    public static func knownRows(cards: [Card], hidden: [HiddenCard], heldRows: [String]) -> Set<String> {
+        var out = Set(heldRows)
+        for card in cards {
+            for row in card.rows { out.insert(row.id) }
+        }
+        for card in hidden { out.formUnion(card.rowIds) }
+        return out
+    }
+
+    /// The colored unread rows: those the tabs count (not on a dismissed
+    /// card; a muted row only when it is a mention).
+    public static func coloredRows(_ cards: [Card]) -> Set<String> {
+        var out = Set<String>()
+        for card in cards where card.dismissedAt == nil {
+            for row in card.rows where row.isBlueUnread { out.insert(row.id) }
+        }
+        return out
+    }
+
+    /// Whether the dot shows while every screen of the account is closed.
+    public static func shows(cards: [Card], seen: Set<String>) -> Bool {
+        !coloredRows(cards).isSubset(of: seen)
     }
 }

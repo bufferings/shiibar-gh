@@ -1,6 +1,6 @@
 //! Rule table: Dismiss, Restore, the automatic Dismiss, the end of the
-//! Dismissed list, the return triggers and the Dismiss record. DESIGN.md,
-//! sections "Dismiss", "Dismiss record", "Dismissed list", "Card states" and
+//! Dismissed list, the return triggers and the Remove record. DESIGN.md,
+//! sections "Dismiss", "Remove record", "Dismissed list", "Card states" and
 //! "API usage" (the items below the table).
 
 mod support;
@@ -241,32 +241,22 @@ fn an_open_pr_is_never_dismissed_by_time() {
 }
 
 #[test]
-fn the_clocks_wait_while_the_popover_is_open() {
-    // DESIGN.md, "Dismiss": both happen when it closes.
+fn the_clocks_run_on_schedule() {
+    // DESIGN.md, "Dismiss": the automatic Dismiss and the automatic Remove
+    // happen when they are due; the daemon knows no screen, and keeping
+    // such a card on screen until the list closes is the app's.
     let mut h = H::new();
     h.prs(vec![other("PR_1"), other("PR_2")]);
     h.prs(vec![merged(other("PR_1"))]);
-    let dismissed_at = h.at();
     h.dismiss(&key("PR_2")).unwrap();
-    h.open();
     h.set_time(T0 + 8 * DAY);
     h.tick();
-    assert!(!h.dismissed("PR_1"), "held while open");
-    let card = h.card_by_id("PR_2").expect("still in the list while open");
-    assert!(card.dismiss_expires_at.unwrap() < h.at(), "0 days left");
-    h.close();
-    assert!(h.dismissed("PR_1"));
-    assert!(h.card_by_id("PR_2").is_none(), "gone once closed");
-    assert!(dismissed_at < h.at());
-    // Another account's popover does not hold this one's.
-    let mut h = H::new();
-    h.add_other();
-    h.prs(vec![other("PR_1")]);
-    h.prs(vec![merged(other("PR_1"))]);
-    h.engine.popover_opened(YOU).unwrap();
-    h.set_time(T0 + 4 * DAY);
-    h.tick();
-    assert!(h.dismissed("PR_1"));
+    assert!(h.dismissed("PR_1"), "dismissed when due");
+    assert!(h.card_by_id("PR_2").is_none(), "removed when due");
+    assert!(
+        h.engine.pr_record(&full("PR_2")).is_none(),
+        "no copy of the removed card is kept"
+    );
 }
 
 #[test]
@@ -452,8 +442,6 @@ fn return_trigger_table() {
         )
         .unwrap();
         h.dismiss(&key("PR_1")).unwrap();
-        h.open();
-        h.close();
         let mut e = h.ev("E_1", "PR_1", kind);
         e.actor = Some(actor.into());
         h.events(vec![e]);
@@ -467,12 +455,10 @@ fn return_trigger_table() {
             let row = h.row("E_1");
             let own = actor == ME;
             assert_eq!(row.unread, !own, "{name}: unread");
-            assert_eq!(h.dot(), !own, "{name}: dot");
             assert_eq!(h.delivered().len(), usize::from(!own), "{name}: notified");
         } else if off.is_none() {
             assert!(!h.has_row("E_1"), "{name}: no row while dismissed");
         } else {
-            assert!(!h.dot(), "{name}: no dot");
             assert!(h.delivered().is_empty(), "{name}: not notified");
         }
     }
@@ -574,7 +560,7 @@ fn rows_made_before_the_return_stay_out() {
 
 // ------------------------------------------------- records and discovery
 
-/// A PR with a Dismiss record: open, left the Dismissed list.
+/// A PR with a Remove record: open, left the Dismissed list.
 fn recorded(h: &mut H) {
     h.prs(vec![other("PR_1")]);
     h.dismiss(&key("PR_1")).unwrap();
@@ -607,7 +593,6 @@ fn a_record_shows_again_only_through_a_return_trigger() {
     assert!(h.engine.record(&full("PR_1")).is_none());
     assert!(h.has_row("E_2"));
     assert!(!h.has_row("E_3"), "only the trigger row");
-    assert!(h.dot());
 }
 
 #[test]
@@ -782,7 +767,7 @@ fn events_of_the_dismissed_period_stay_out_after_a_return_through_a_record_or_a_
     // (name, how the PR comes back)
     type Back = fn(&mut H) -> IngestPr;
     let cases: [(&str, Back); 2] = [
-        ("a Dismiss record", |h| {
+        ("a Remove record", |h| {
             recorded(h);
             IngestPr {
                 updated_at: T0 + 8 * DAY + 10,

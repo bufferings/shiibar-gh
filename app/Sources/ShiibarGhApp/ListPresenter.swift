@@ -56,12 +56,12 @@ final class ListContent: ObservableObject {
     weak var listAnchor: FrameAnchor?
     weak var headerAnchor: FrameAnchor?
     weak var hintsAnchor: FrameAnchor?
-    /// The Filter's options while they show: their area's height, for the
-    /// surface's least height (`SurfaceRoot.onMinimumHeight`).
-    weak var optionsAnchor: FrameAnchor?
     /// The warning and failure bands while they show: left out of the
     /// surface's least height.
     weak var bandsAnchor: FrameAnchor?
+    /// The line of hidden unread pull requests under the Filter row while it
+    /// shows: left out of the least height too.
+    weak var noticeAnchor: FrameAnchor?
     var onSlot: (() -> Void)?
     /// The time and the text scale from the surface.
     var environment: (Int64, CGFloat)? { didSet { onEnvironment?() } }
@@ -99,8 +99,10 @@ final class ListContent: ObservableObject {
     // MARK: The order
 
     var entries: [ListEntry] {
-        var out: [ListEntry] = []
-        if let text = list.emptyText { out.append(.message(text)) }
+        // The tabs' lists start with the room of a selected card's ring;
+        // the Dismissed list starts after its heading, with a band.
+        var out: [ListEntry] = list.showingDismissed ? [] : [.top]
+        if let text = list.emptyText { out.append(.message(text, reset: list.offersFilterReset)) }
         // The search of what shows (a tab's, or the Dismissed list's).
         let words = Search.words(list.search)
         if list.showingDismissed {
@@ -113,14 +115,14 @@ final class ListContent: ObservableObject {
         }
         let showsTag = list.tab == .all
         let expanded = list.expandedRows
-        let compact = list.compact
         let showsLabels = list.showLabels
         let myAvatar = selfAvatar()
         for section in list.sections {
             if section.showsHeader {
                 var heading = HeadingLine(section)
-                // The first line: right under the Filter row (`startsWithBand`).
-                if out.isEmpty { heading.gap = 0 }
+                // The first line: the 6 points under the Filter row are the
+                // room above it (DESIGN.md, "Filter", "Filter row").
+                if out == [.top] { heading.gap = 0 }
                 out.append(.heading(heading))
             }
             for card in section.cards {
@@ -128,7 +130,7 @@ final class ListContent: ObservableObject {
                     card: card, section: section.key, showsTag: showsTag,
                     expanded: expanded.contains(card.id), canDrag: section.accepts && card.canDrag,
                     expandedBodies: list.expandedBodies.intersection(card.rows.map(\.id)),
-                    compact: compact, unread: compact ? UnreadMark.of(card.rows) : .none, search: words,
+                    compact: !list.isOpen(card), unread: list.isOpen(card) ? .none : UnreadMark.of(card.rows), search: words,
                     showsLabels: showsLabels, myReview: MyReviewMark.of(card), myAvatar: myAvatar
                 )))
             }
@@ -186,6 +188,9 @@ final class ListContent: ObservableObject {
         if let next {
             let state = states[ListEntry.id(of: next)]
             if state?.selected != next { state?.selected = next }
+            // Handed on by "+ N more" or `Show less`: the list keeps the
+            // pressed place instead (DESIGN.md, "Selection and keys").
+            if list.unrevealedSelection == next { return }
             // After the change is made: scroll only when the item is not in
             // view (a click is always in view).
             DispatchQueue.main.async { [weak self] in self?.reveal(next) }
@@ -253,13 +258,3 @@ final class ListContent: ObservableObject {
     }
 }
 
-extension SurfaceListModel {
-    /// The list's first line is a band heading (`ListPresenter.entries`):
-    /// a tab's list with no text in place of it whose first section has a
-    /// first-level heading. Its top line then sits right under the closed
-    /// Filter row, with no room between (DESIGN.md, "Filter"); a card, the
-    /// text of an empty list or the Dismissed list keeps the room.
-    var startsWithBand: Bool {
-        !showingDismissed && emptyText == nil && sections.first?.level == 1
-    }
-}

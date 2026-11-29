@@ -27,8 +27,9 @@ struct CardLine: Equatable {
     var canDrag: Bool
     /// The card's rows whose body is expanded with `more`.
     var expandedBodies: Set<String> = []
-    /// Compact (DESIGN.md, "Compact"): the heading only, with the card's
-    /// unread mark at the left of line 1.
+    /// The card is closed (DESIGN.md, "Card", "Opening and closing a
+    /// card"): the heading only, with the card's unread mark at the left of
+    /// line 1.
     var compact = false
     var unread: UnreadMark = .none
     /// The words of the search (`Search.words`): what matched gets a yellow
@@ -109,8 +110,9 @@ struct FoldValues: Equatable {
 
 /// One line of the list (ListTable.swift): one table row.
 enum ListEntry: Equatable {
-    /// The text of an empty list, above everything.
-    case message(String)
+    /// The text of an empty list, above everything; `reset`: with the
+    /// `Reset` text button under it (every status of the Filter off).
+    case message(String, reset: Bool)
     case heading(HeadingLine)
     case card(CardLine)
     /// The room under the heading of an empty Review or Mine section.
@@ -120,6 +122,9 @@ enum ListEntry: Equatable {
     case dismissed(Card, search: [String])
     /// The space under the last line.
     case end
+    /// The space over the first line: the ring of a selected first card
+    /// (`CardRing`) shows inside the list.
+    case top
 
     var id: String {
         switch self {
@@ -130,6 +135,7 @@ enum ListEntry: Equatable {
         case .empty(let key): return "empty:" + key
         case .fold(let fold): return "more:" + fold.key
         case .end: return "end"
+        case .top: return "top"
         }
     }
 
@@ -244,10 +250,10 @@ struct CardDragPreview: View {
                 if count > 1 {
                     Text("\(count)")
                         .font(.system(size: 11 * k, weight: .bold))
-                        .foregroundColor(Palette.onColor.color)
+                        .foregroundColor(Palette.surface.color)
                         .padding(.horizontal, 6 * k)
                         .frame(height: 16 * k)
-                        .background(Capsule().fill(Palette.accent.color))
+                        .background(Capsule().fill(Palette.text.color))
                 }
             }
             Text(card.title)
@@ -269,7 +275,7 @@ struct CardDragPreview: View {
             if let bar = stateBar(card.stateLabel) { Rectangle().fill(bar).frame(width: 4) }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.border.color, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Palette.cardBorder.color, lineWidth: 1))
     }
 }
 

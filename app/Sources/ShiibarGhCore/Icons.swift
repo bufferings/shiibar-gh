@@ -133,29 +133,40 @@ public struct HeaderButton: View {
     public var label: String
     /// The tooltip, when it says more than the label (`Refresh (⌘R)`).
     public var help: String?
+    /// False: no tooltip at all (the ⌄ button, whose menu opens under it
+    /// with the pointer still on it: a tooltip would cover the menu).
+    public var showsTip: Bool
     /// The ratio of the text size to 12: the button and its icon, strokes
     /// included, follow it unrounded; the hover fill's radius does not.
     public var scale: CGFloat
     public var action: () -> Void
 
-    public init(icon: BoardIcon, size: CGFloat, label: String, help: String? = nil, scale: CGFloat = 1, action: @escaping () -> Void) {
+    public init(
+        icon: BoardIcon, size: CGFloat, label: String, help: String? = nil, showsTip: Bool = true, scale: CGFloat = 1,
+        action: @escaping () -> Void
+    ) {
         self.icon = icon
         self.size = size
         self.label = label
         self.help = help
+        self.showsTip = showsTip
         self.scale = scale
         self.action = action
     }
 
+    @ViewBuilder
     public var body: some View {
-        Button(action: action) {
+        let button = Button(action: action) {
             IconView(icon: icon, size: size * scale, color: Palette.secondary.color)
                 .frame(width: Self.side * scale, height: Self.side * scale)
                 .contentShape(Rectangle())
         }
         .buttonStyle(HoverButtonStyle())
-        .quickHelp(help ?? label)
-        .accessibilityLabel(label)
+        if showsTip {
+            button.quickHelp(help ?? label).accessibilityLabel(label)
+        } else {
+            button.accessibilityLabel(label)
+        }
     }
 }
 
@@ -163,22 +174,28 @@ public struct HoverButtonStyle: ButtonStyle {
     /// The hover fill's corner radius: the same at every text size.
     public static let radius: CGFloat = 6
     @State private var hovering = false
-    /// The fill while the pointer is away (the pin's tint while on).
-    public var idle: Color
+    /// On (the pin): the on ground whether the pointer is on it or not
+    /// (DESIGN.md, "Colors", "On and selected buttons").
+    public var on: Bool
     /// False while the button takes no press (Refresh running): no fill
     /// under the pointer.
     public var active: Bool
 
-    public init(idle: Color = .clear, active: Bool = true) {
-        self.idle = idle
+    public init(on: Bool = false, active: Bool = true) {
+        self.on = on
         self.active = active
     }
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .foregroundColor(Palette.secondary.color)
-            .background(RoundedRectangle(cornerRadius: Self.radius).fill(active && (hovering || configuration.isPressed) ? Palette.fill.color : idle))
-            .onHover { hovering = $0 }
+            .background(RoundedRectangle(cornerRadius: Self.radius).fill(ground(pressed: configuration.isPressed)))
+            .onPointerHover { hovering = $0 }
+    }
+
+    private func ground(pressed: Bool) -> Color {
+        if on { return Palette.onFill.color }
+        return active && (hovering || pressed) ? Palette.fill.color : .clear
     }
 }
 
@@ -200,8 +217,9 @@ public struct IconMenuItem {
     }
 }
 
-/// The ⌄ menu: a header icon button that opens an AppKit menu below the
-/// pointer. Not a SwiftUI `Menu`: with `.menuStyle(.borderlessButton)` a
+/// The ⌄ menu: a header icon button that opens an AppKit menu under the
+/// button, as the Group menu opens (DESIGN.md, "Constants"). Not a SwiftUI
+/// `Menu`: with `.menuStyle(.borderlessButton)` a
 /// Menu draws its label through a pop-up button, which shows Text and Image
 /// labels but drops a Shape (a test renders both), so the board's chevron
 /// never appeared.
@@ -220,10 +238,44 @@ public struct MenuIconButton: View {
         self.scale = scale
     }
 
+    /// The AppKit view behind the button, which gives the menu its place.
+    @State private var anchor = MenuAnchor()
+
     public var body: some View {
-        HeaderButton(icon: icon, size: 14, label: label, scale: scale) {
-            IconMenu.popUp(items)
+        // No tooltip: the menu opens under the button with the pointer
+        // still on it (DESIGN.md, "Screens"); `label` stays the button's
+        // accessibility name.
+        HeaderButton(icon: icon, size: 14, label: label, showsTip: false, scale: scale) { [anchor, items] in
+            IconMenu.popUp(items, under: anchor.view)
         }
+        .background(MenuAnchorRepresentable(anchor: anchor).allowsHitTesting(false))
+    }
+}
+
+/// Holds the view a menu opens under.
+@MainActor
+public final class MenuAnchor {
+    public weak var view: NSView?
+    public init() {}
+}
+
+/// An empty view with its control's frame: the menu's place in AppKit
+/// coordinates. It takes no click (`hitTest(_:)` answers nil).
+public final class MenuAnchorView: NSView {
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct MenuAnchorRepresentable: NSViewRepresentable {
+    var anchor: MenuAnchor
+
+    func makeNSView(context: Context) -> MenuAnchorView {
+        let view = MenuAnchorView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: MenuAnchorView, context: Context) {
+        anchor.view = view
     }
 }
 
@@ -249,9 +301,28 @@ public enum IconMenu {
         return menu
     }
 
-    public static func popUp(_ items: [IconMenuItem?]) {
-        // Positioned at the pointer, in screen coordinates (view nil).
-        make(items).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    /// The room between the button's bottom edge and the menu's top edge.
+    public static let gap: CGFloat = 4
+
+    /// Where a menu opened under `view` has its top-left corner, in the
+    /// view's coordinates: `gap` below its bottom edge, left edges aligned.
+    /// The pointer, on the button, is then over no item, so none shows
+    /// highlighted as the menu opens.
+    public static func anchorPoint(in view: NSView) -> CGPoint {
+        let rect = view.bounds
+        return CGPoint(x: rect.minX, y: view.isFlipped ? rect.maxY + gap : rect.minY - gap)
+    }
+
+    /// Opens the menu under `view` (the button's frame); returns when it
+    /// closes. Without a view in a window, at the pointer.
+    public static func popUp(_ items: [IconMenuItem?], under view: NSView?) {
+        let menu = make(items)
+        if let view, view.window != nil {
+            menu.popUp(positioning: nil, at: anchorPoint(in: view), in: view)
+        } else {
+            // In screen coordinates (view nil).
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
     }
 
     public final class Target: NSObject {
@@ -269,8 +340,9 @@ public enum IconMenu {
 
 /// The menu bar image of one account (docs/design/MenuBarIcon.html): the
 /// glyph in the account color at the image's full height, the dot in the
-/// accent color with a light ring on the arrow's corner and the warning sign (a round-cornered
-/// yellow triangle with an exclamation mark) on the lower ring. The marks lie
+/// unread blue (systemBlue) with a light ring on the arrow's corner and the
+/// warning sign (a round-cornered yellow triangle with an exclamation mark)
+/// on the lower ring. The marks lie
 /// on the glyph, inside its height, and each is cut out of it so it reads on
 /// any menu bar.
 ///
@@ -284,7 +356,7 @@ public enum IconMenu {
 /// only then, or when the color or the marks change: `StatusItemLook`).
 /// The image is not a template: a template image "should consist of only
 /// black and clear colors" (NSImage.isTemplate), which would lose the tint
-/// and the dot's accent color.
+/// and the dot's blue.
 public enum MenuBarImage {
     public static let width: CGFloat = 26
     public static let height: CGFloat = 18
@@ -293,13 +365,13 @@ public enum MenuBarImage {
     static let warningYellow = CGColor(srgbRed: 1, green: 0.8, blue: 0, alpha: 1)
     static let warningInk = CGColor(srgbRed: 0.106, green: 0.106, blue: 0.118, alpha: 1)
 
-    /// The accent color of the dot as drawn for `appearance`, in sRGB: the
+    /// The unread blue of the dot as drawn for `appearance`, in sRGB: the
     /// image is drawn with it, and the status item's look keeps it
-    /// (`StatusItemLook.accent`), so the image changes only with it.
+    /// (`StatusItemLook.dotColor`), so the image changes only with it.
     public static func dotColor(for appearance: NSAppearance) -> NSColor {
-        var color = NSColor.controlAccentColor
+        var color = NSColor.systemBlue
         appearance.performAsCurrentDrawingAppearance {
-            color = Palette.accent.nsColor.usingColorSpace(.sRGB) ?? .controlAccentColor
+            color = Palette.unread.nsColor.usingColorSpace(.sRGB) ?? .systemBlue
         }
         return color
     }

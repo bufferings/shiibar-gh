@@ -73,6 +73,9 @@ public final class AppModel: ObservableObject {
     /// `auto_dismiss_after_days`: the n of the tooltip of `Dismissed in N
     /// days`.
     @Published public private(set) var autoDismissDays = DismissedText.defaultAutoDismissDays
+    /// The accounts whose menu bar icon shows the unread dot (DESIGN.md,
+    /// "How unread clears"; `MenuBarDot`).
+    @Published public private(set) var dots: Set<String> = []
     /// Accounts whose Refresh waits for its answer (DESIGN.md, "Showing
     /// what an operation did": progress until the reply).
     @Published public private(set) var refreshing: Set<String> = []
@@ -172,6 +175,7 @@ public final class AppModel: ObservableObject {
                 displayed[id] = nil
                 checks.forget(id)
             }
+            dots.formIntersection(ids)
             self.accounts = accounts
             dbUnreadable = unreadable
             for account in accounts {
@@ -179,7 +183,11 @@ public final class AppModel: ObservableObject {
                 accountObservers.forEach { $0(account) }
             }
             keychainChanged(keychain.value ?? .ok)
-            reloadDisplayed()
+            // Every account's list, shown or not: the menu bar dot is
+            // decided from it.
+            for account in accounts {
+                viewModel(account.id).reload()
+            }
         case .accountChanged(let account):
             if let index = accounts.firstIndex(where: { $0.id == account.id }) {
                 accounts[index] = account
@@ -190,10 +198,9 @@ public final class AppModel: ObservableObject {
             accountObservers.forEach { $0(account) }
             // No wait: the list is read again at once, and once more after
             // it for the changes that came meanwhile (DESIGN.md, "Showing
-            // what an operation did").
-            if displayed[account.id] != nil {
-                viewModels[account.id]?.reload()
-            }
+            // what an operation did"). Every account's list is read, shown
+            // or not: the menu bar dot is decided from it.
+            viewModel(account.id).reload()
             // Mutes made elsewhere (Settings, the CLI) come with it too: the
             // menus and the local mute changes read them.
             if let model = viewModels[account.id], model.mutes != nil {
@@ -205,6 +212,7 @@ public final class AppModel: ObservableObject {
             // global shortcut: an account missing from a snapshot (the
             // database unreadable) keeps them (DESIGN.md, "Saving state").
             store.forgetRemovedAccount(id)
+            dots.remove(id)
             onAccountRemoved?(id)
             surfaces.forget(id)
             checks.forget(id)
@@ -291,17 +299,40 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    /// The connection came back with a snapshot, or went away. On return,
-    /// `popover_opened` goes again for every open account (DESIGN.md, "Wire
-    /// format").
+    /// The connection came back with a snapshot, or went away. The
+    /// snapshot reads every account's list again.
     public func connectionChanged(_ isConnected: Bool) {
         connected = isConnected
         guard isConnected else { return }
         Task { await loadConfig() }
-        for id in surfaces.openAccounts {
-            guard let login = account(id)?.login else { continue }
-            openThenReload(id, login: login)
+    }
+
+    // MARK: - Menu bar dot
+
+    /// A list of the account arrived (DESIGN.md, "How unread clears"):
+    /// while a screen of the account is open, every row the list knows is
+    /// what was seen and the dot is off; while closed, the dot shows a
+    /// colored unread row not seen then. The first list of an account with
+    /// nothing saved counts as seen.
+    func listArrived(_ account: String, cards: [Card], known: Set<String>) {
+        if surfaces.isOpen(account) {
+            store.setSeenRows(known, account: account)
+            setDot(false, account: account)
+            return
         }
+        let seen: Set<String>
+        if let saved = store.seenRows(account: account) {
+            seen = saved
+        } else {
+            seen = known
+            store.setSeenRows(seen, account: account)
+        }
+        setDot(MenuBarDot.shows(cards: cards, seen: seen), account: account)
+    }
+
+    private func setDot(_ on: Bool, account: String) {
+        guard dots.contains(account) != on else { return }
+        if on { dots.insert(account) } else { dots.remove(account) }
     }
 
     // MARK: - Surfaces
@@ -310,8 +341,7 @@ public final class AppModel: ObservableObject {
     /// showing while another app has the focus). The window's Dismissed
     /// list goes when it closes; the search text stays (the account's).
     /// `opening`: the surface opens right after (`surfaceOpened`), which
-    /// reads the lists once `popover_opened` is answered, so nothing is read
-    /// here before it.
+    /// reads the lists, so nothing is read here before it.
     public func surfaceDisplayed(_ surface: Surface, account: String, _ shown: Bool, opening: Bool = false) {
         if shown {
             let first = displayed[account] == nil
@@ -332,7 +362,8 @@ public final class AppModel: ObservableObject {
         displayed[account]?.contains(surface) ?? false
     }
 
-    /// The popover opened, or the window got the focus.
+    /// The popover opened, or the window counts as open now (`WindowFocus`:
+    /// the focus on it or on Settings opened from it).
     public func surfaceOpened(_ surface: Surface, account: String) {
         if surfaces.isOpen(surface, account: account) { return }
         let first = surfaces.opened(surface, account: account)
@@ -340,37 +371,26 @@ public final class AppModel: ObservableObject {
         model.list(surface).opened()
         // A row's menu reads Mute or Unmute @actor from them.
         model.loadMutes()
-        if first, let login = self.account(account)?.login {
-            openThenReload(account, login: login)
-        } else {
-            model.reload()
+        // The dot goes at once; what is seen follows the lists read while
+        // open (`listArrived`).
+        if first {
+            setDot(false, account: account)
+            if model.loaded { store.setSeenRows(model.knownRows, account: account) }
+            model.accountOpened()
         }
+        model.reload()
     }
 
-    /// `popover_opened`, then the list: the daemon holds the automatic
-    /// Dismiss and the removal from the Dismissed list while open
-    /// (DESIGN.md, "Dismiss"). The list is read even when
-    /// `popover_opened` fails.
-    private func openThenReload(_ account: String, login: String) {
-        let api = self.api
-        Task {
-            do {
-                try await api.popoverOpened(login)
-            } catch {
-                lastError = "\(error)"
-            }
-            viewModels[account]?.reload()
-        }
-    }
-
-    /// The popover closed, or the window closed or lost the focus. Rows
-    /// stay unread (DESIGN.md, "How unread clears").
+    /// The popover closed, or the window no longer counts as open
+    /// (`WindowFocus`). Rows stay unread (DESIGN.md, "How unread clears").
     public func surfaceClosed(_ surface: Surface, account: String) {
         guard surfaces.isOpen(surface, account: account) else { return }
         viewModels[account]?.list(surface).closed(ends: surface == .popover)
-        if surfaces.closed(surface, account: account), let login = self.account(account)?.login {
-            send { try await $0.popoverClosed(login) }
-        }
+        guard surfaces.closed(surface, account: account) else { return }
+        // The cards the daemon took out while open go now (`CardLinger`).
+        // The rows seen are those of the last list read while open: the
+        // unread rows left then raise no dot.
+        viewModels[account]?.accountClosed()
     }
 
     public func isOpen(_ account: String) -> Bool {
@@ -490,6 +510,9 @@ public final class AppModel: ObservableObject {
     /// without one) and selects the card, unfolding it. Rows are not read.
     public func notificationClicked(type: NotificationType?, account: String, url: String?, pr: String? = nil) {
         guard self.account(account) != nil else { return }
+        // A confirmation sheet ends as Cancel does first, for a summary too
+        // (DESIGN.md, "Surface form").
+        viewModels[account]?.endConfirmations()
         let surface = notificationSurface(account)
         onShowAccount?(account, surface)
         if type == .summary { return }
@@ -521,11 +544,6 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    private func reloadDisplayed() {
-        for account in displayed.keys {
-            viewModels[account]?.reload()
-        }
-    }
 }
 
 /// One account's data, shared by its popover and its window: the daemon's
@@ -533,7 +551,7 @@ public final class AppModel: ObservableObject {
 /// and what is saved per account (Group by, Then by, the sort order, the
 /// group orders, the collapsed and expanded sections, the expanded rows of
 /// the cards, the expanded row bodies, the Filters, the search texts,
-/// Compact, Keep on top).
+/// Compact, the cards opened or closed against it, Keep on top).
 /// What each
 /// surface shows is its `SurfaceListModel`.
 @MainActor
@@ -559,9 +577,9 @@ public final class AccountViewModel: ObservableObject {
     /// The Filter of each tab (DESIGN.md, "Filter"): the account's, shared
     /// by the popover and the window.
     @Published public private(set) var filters: [ListTab: ListFilter] { didSet { revision += 1 } }
-    /// The tabs whose `Filter` is open (DESIGN.md, "Filter"): per tab,
-    /// shared by the popover and the window.
-    @Published public private(set) var filtersOpen: Set<ListTab>
+    /// The Filter of the Dismissed list (DESIGN.md, "Dismissed list"):
+    /// status and Mute, one for the account, apart from the tabs'.
+    @Published public private(set) var dismissedFilter: ListFilter { didSet { revision += 1 } }
     /// The search text of each tab and of the Dismissed list (DESIGN.md,
     /// "Search field"): kept like the Filter, shared by the popover and the
     /// window.
@@ -569,6 +587,10 @@ public final class AccountViewModel: ObservableObject {
     /// Compact (DESIGN.md, "Compact"): the cards of the tabs show their
     /// heading only. The account's, shared by the popover and the window.
     @Published public private(set) var compact: Bool
+    /// The cards opened or closed against the display mode (DESIGN.md,
+    /// "Card", "Opening and closing a card"): closed while Detailed, open
+    /// while Compact. Shared by the tabs, the popover and the window.
+    @Published public private(set) var cardToggles: Set<String> { didSet { revision += 1 } }
     /// Cards whose rows show past the newest three, until `Show less`
     /// (DESIGN.md, "Rows in a card").
     @Published public private(set) var expandedRows: Set<String>
@@ -589,6 +611,15 @@ public final class AccountViewModel: ObservableObject {
 
     /// The cards as the daemon sent them last.
     private var received: [Card] = []
+    /// Every row id the last list knew: the cards' rows, `held_rows` and
+    /// the `hidden` PRs' rows (the menu bar dot's rows seen).
+    private(set) var knownRows: Set<String> = []
+    /// `received` was read while the account's popover or window was open,
+    /// in the open spell that goes on now.
+    private var receivedOpen = false
+    /// The cards the daemon took out while open, kept until the list
+    /// closes (DESIGN.md, "Dismiss").
+    public private(set) var linger = CardLinger()
     struct Pending {
         var id: Int
         var change: LocalChange
@@ -612,9 +643,10 @@ public final class AccountViewModel: ObservableObject {
         collapsed = app.store.collapsed(account: account)
         expanded = app.store.expanded(account: account)
         filters = app.store.filters(account: account)
-        filtersOpen = app.store.filtersOpen(account: account)
+        dismissedFilter = app.store.dismissedFilter(account: account)
         searches = app.store.searches(account: account)
         compact = app.store.compact(account: account)
+        cardToggles = app.store.cardToggles(account: account)
         expandedRows = app.store.expandedRows(account: account)
         expandedBodies = app.store.expandedBodies(account: account)
         keepOnTop = app.store.keepOnTop(account: account)
@@ -632,6 +664,12 @@ public final class AccountViewModel: ObservableObject {
     }
 
     public var usage: ApiUsage { ApiUsage(account?.rateLimit) }
+
+    /// The × / `Dismiss all` / Remove confirmation of each surface ends as
+    /// `Cancel` does: nothing is dismissed or removed.
+    func endConfirmations() {
+        lists.values.forEach { $0.endConfirmation() }
+    }
 
     private func surfacesKeepSelection() {
         lists.values.forEach { $0.keepSelection() }
@@ -664,14 +702,14 @@ public final class AccountViewModel: ObservableObject {
         surfacesKeepSelection()
     }
 
-    /// The groups of a Group by value in the user's order, for the
-    /// Grouping sheet.
+    /// The groups of a Group by value in the user's order, for Group order
+    /// in Settings › Accounts.
     public func groups(_ by: GroupBy) -> [GroupItem] {
         guard let account else { return [] }
         return Listing.orderedGroups(by, account: account, repositories: repositories, orders: groupOrders)
     }
 
-    /// The Grouping sheet moved a group.
+    /// Group order in Settings › Accounts moved a group.
     public func moveGroups(_ by: GroupBy, from source: IndexSet, to destination: Int) {
         var keys = groups(by).map(\.key)
         let moving = source.sorted().map { keys[$0] }
@@ -682,6 +720,14 @@ public final class AccountViewModel: ObservableObject {
         if by == .repository { repositories = keys; app.store.setRepositories(keys, account: accountId) }
         app.store.setGroupOrders(groupOrders, account: accountId)
         surfacesKeepSelection()
+    }
+
+    /// `Move to Top` or `Move to Bottom` of a group in Group order; nothing
+    /// for a group already at that end or no longer in the order.
+    public func moveGroup(_ by: GroupBy, key: String, _ move: GroupOrderMove) {
+        let keys = groups(by).map(\.key)
+        guard let index = keys.firstIndex(of: key), move.enabled(index, count: keys.count) else { return }
+        moveGroups(by, from: IndexSet(integer: index), to: move.destination(count: keys.count))
     }
 
     func setCollapsed(_ key: String, _ value: Bool) {
@@ -713,15 +759,14 @@ public final class AccountViewModel: ObservableObject {
         lists.values.forEach { $0.filterChanged(tab) }
     }
 
-    /// Whether a tab's `Filter` is open.
-    public func filterOpen(_ tab: ListTab) -> Bool {
-        filtersOpen.contains(tab)
-    }
-
-    public func setFilterOpen(_ open: Bool, tab: ListTab) {
-        guard filterOpen(tab) != open else { return }
-        if open { filtersOpen.insert(tab) } else { filtersOpen.remove(tab) }
-        app.store.setFiltersOpen(filtersOpen, account: accountId)
+    /// A change of the Dismissed list's Filter (status and Mute; `Unread
+    /// only` is not part of it): the cards it hides leave the selection.
+    public func setDismissedFilter(_ filter: ListFilter) {
+        let next = ListFilter(muted: filter.muted, statuses: filter.statuses)
+        guard dismissedFilter != next else { return }
+        dismissedFilter = next
+        app.store.setDismissedFilter(next, account: accountId)
+        surfacesKeepSelection()
     }
 
     /// The search text of a tab or of the Dismissed list.
@@ -747,13 +792,41 @@ public final class AccountViewModel: ObservableObject {
         surfacesKeepSelection()
     }
 
-    /// The Compact toggle. Turning it on moves a selected row, `+ N more`,
-    /// `Older activity on GitHub` or `Show less` of a card to the card's
+    /// The display mode. Changing it forgets every card opened or closed
+    /// against the old one; a selected row, `+ N more`, `Older activity on
+    /// GitHub` or `Show less` of a card that closes moves to the card's
     /// heading (DESIGN.md, "Compact").
     public func setCompact(_ on: Bool) {
         guard compact != on else { return }
         compact = on
         app.store.setCompact(on, account: accountId)
+        if !cardToggles.isEmpty {
+            cardToggles = []
+            app.store.setCardToggles([], account: accountId)
+        }
+        lists.values.forEach { $0.compactChanged() }
+    }
+
+    /// Whether a card shows its rows: a card with rows is open in Detailed
+    /// unless closed, and in Compact only when opened. A card without rows
+    /// has no open state (`No activity`).
+    public func isOpen(_ card: Card) -> Bool {
+        CardOpenState.isOpen(card, compact: compact, toggled: cardToggles)
+    }
+
+    /// Opens or closes these cards (the toggle, ← and →). A card without
+    /// rows, or already so, stays; the memory keeps only the cards that
+    /// differ from the display mode. A selected item of a card that closes
+    /// moves to its heading.
+    public func setOpen(_ cards: [String], _ open: Bool) {
+        var next = cardToggles
+        for id in cards {
+            guard let card = self.cards.first(where: { $0.id == id }), !card.rows.isEmpty else { continue }
+            if open == compact { next.insert(id) } else { next.remove(id) }
+        }
+        guard next != cardToggles else { return }
+        cardToggles = next
+        app.store.setCardToggles(next, account: accountId)
         lists.values.forEach { $0.compactChanged() }
     }
 
@@ -770,17 +843,27 @@ public final class AccountViewModel: ObservableObject {
         app.store.setExpandedBodies(expandedBodies, account: accountId)
     }
 
-    /// The expansions of cards and rows gone from the list are forgotten
-    /// (DESIGN.md, "Rows in a card", "Row body").
-    private func forgetGone(_ cards: [Card]) {
-        let cardIds = Set(cards.map(\.id))
+    /// The expansions and the open or closed state of cards and rows that
+    /// are gone are forgotten (DESIGN.md, "Rows in a card", "Row body",
+    /// "Opening and closing a card"). A PR the daemon keeps but does not
+    /// list (`hidden`: a disabled owner's PR, an unreadable PR) keeps them,
+    /// so its card shows the same way when it is listed again; a row the
+    /// daemon still holds keeps its body's memory, also while its kind's
+    /// List is off (`heldRows`).
+    private func forgetGone(_ cards: [Card], hidden: [HiddenCard], heldRows: [String]) {
+        let cardIds = Set(cards.map(\.id)).union(hidden.map(\.id))
         let rows = expandedRows.intersection(cardIds)
         if rows != expandedRows {
             expandedRows = rows
             app.store.setExpandedRows(rows, account: accountId)
             lists.values.forEach { $0.rowsChanged() }
         }
-        let rowIds = Set(cards.lazy.flatMap(\.rows).map(\.id))
+        let toggles = cardToggles.intersection(cardIds)
+        if toggles != cardToggles {
+            cardToggles = toggles
+            app.store.setCardToggles(toggles, account: accountId)
+        }
+        let rowIds = Set(cards.lazy.flatMap(\.rows).map(\.id)).union(hidden.lazy.flatMap(\.rowIds)).union(heldRows)
         let bodies = expandedBodies.intersection(rowIds)
         if bodies != expandedBodies {
             expandedBodies = bodies
@@ -808,11 +891,20 @@ public final class AccountViewModel: ObservableObject {
         let number = listsStarted
         let api = app.api
         let login = account.login
-        Task {
+        // Every account's list is read, shown or not (the menu bar dot): a
+        // read still on its way when the app's model goes does nothing.
+        Task { [weak self] in
+            let result: Result<AppList, Error>
             do {
-                let cards = try await api.list(.app(login))
-                arrived(cards, number: number)
+                result = .success(try await api.appList(login))
             } catch {
+                result = .failure(error)
+            }
+            guard let self else { return }
+            switch result {
+            case .success(let list):
+                arrived(list.cards, hidden: list.hidden, heldRows: list.heldRows, number: number)
+            case .failure(let error):
                 app.lastError = "\(error)"
             }
             reading = false
@@ -823,9 +915,18 @@ public final class AccountViewModel: ObservableObject {
         }
     }
 
-    func arrived(_ cards: [Card], number: Int) {
+    func arrived(_ cards: [Card], hidden: [HiddenCard] = [], heldRows: [String] = [], number: Int) {
+        let open = app.isOpen(accountId)
+        if open && receivedOpen {
+            linger.update(before: received, after: cards, now: app.now, skipping: leaving)
+        } else if !open {
+            linger.reset()
+        }
         received = cards
-        forgetGone(cards)
+        receivedOpen = open
+        knownRows = MenuBarDot.knownRows(cards: cards, hidden: hidden, heldRows: heldRows)
+        app.listArrived(accountId, cards: cards, known: knownRows)
+        forgetGone(cards, hidden: hidden, heldRows: heldRows)
         pending.removeAll { $0.dropAfter.map { number > $0 } ?? false }
         let known = Listing.knownRepositories(repositories, cards: cards)
         if known != repositories {
@@ -841,9 +942,59 @@ public final class AccountViewModel: ObservableObject {
     /// the cards tell before it is read.
     private var mutesNow: Mutes { mutes ?? Mutes.inferred(from: received) }
 
+    /// A screen of the account opened: the list already read is what it
+    /// shows, so a card the daemon takes out from now on stays
+    /// (`CardLinger`). Every account's list follows `account_changed`, so
+    /// that list is current.
+    func accountOpened() {
+        receivedOpen = loaded
+    }
+
+    /// The account's popover and window are all closed: the cards kept
+    /// for them go.
+    func accountClosed() {
+        receivedOpen = false
+        guard !linger.isEmpty else { return }
+        linger.reset()
+        recompute()
+        surfacesKeepSelection()
+    }
+
+    /// The cards a local operation on its way dismisses or removes.
+    private var leaving: Set<String> {
+        Set(pending.compactMap { item in
+            switch item.change {
+            case .dismiss(let card, _, _), .removeFromDismissed(let card): return card
+            default: return nil
+            }
+        })
+    }
+
+    /// The kept card a refused operation was about, if the refusal only
+    /// says the card is no longer where it shows (`CardLinger.leftBehind`).
+    private func leftBehind(_ change: LocalChange, _ error: Error) -> String? {
+        guard CardLinger.leftBehind(error) else { return nil }
+        return change.cards(in: cards).first { linger.contains($0) }
+    }
+
+    /// An operation on a kept card ended: a refusal that only says it is
+    /// gone, and a Remove from Dismissed, take it off the screen without a
+    /// failure band.
+    private func settleLinger(_ change: LocalChange, error: Error?) -> Bool {
+        if let error {
+            guard let card = leftBehind(change, error) else { return false }
+            linger.drop(card)
+            return true
+        }
+        if case .removeFromDismissed(let card) = change, linger.contains(card) {
+            linger.drop(card)
+        }
+        return false
+    }
+
     private func recompute() {
         var mutes = mutesNow
-        var next = received
+        var next = linger.apply(received)
         for item in pending { next = item.change.apply(next, mutes: &mutes) }
         cards = next
     }
@@ -882,11 +1033,13 @@ public final class AccountViewModel: ObservableObject {
             do {
                 try await request(api)
                 if let index = pending.firstIndex(where: { $0.id == id }) { pending[index].dropAfter = listsStarted }
+                _ = settleLinger(change, error: nil)
             } catch {
+                let silent = settleLinger(change, error: error)
                 pending.removeAll { $0.id == id }
                 recompute()
                 surfacesKeepSelection()
-                showFailure(OperationFailure.text(change.verb, error))
+                if !silent { showFailure(OperationFailure.text(change.verb, error)) }
             }
             reload()
         }
@@ -911,12 +1064,20 @@ public final class AccountViewModel: ObservableObject {
         send { [self] in
             var refused: [String] = []
             var firstError: (OperationVerb, Error)?
+            var lingerChanged = false
             for (item, id) in zip(items, ids) {
                 do {
                     try await item.request(api)
                     if let index = pending.firstIndex(where: { $0.id == id }) { pending[index].dropAfter = listsStarted }
+                    let kept = linger
+                    _ = settleLinger(item.change, error: nil)
+                    lingerChanged = lingerChanged || kept != linger
                 } catch {
                     pending.removeAll { $0.id == id }
+                    if settleLinger(item.change, error: error) {
+                        lingerChanged = true
+                        continue
+                    }
                     refused.append(item.card)
                     if firstError == nil { firstError = (item.change.verb, error) }
                 }
@@ -926,6 +1087,9 @@ public final class AccountViewModel: ObservableObject {
                 surfacesKeepSelection()
                 showFailure(OperationFailure.text(verb, error))
                 failed(refused)
+            } else if lingerChanged {
+                recompute()
+                surfacesKeepSelection()
             }
             reload()
         }
@@ -984,6 +1148,39 @@ public final class AccountViewModel: ObservableObject {
     public func restore(_ card: String) {
         guard let login = account?.login, let pr = pr(card) else { return }
         run(.restore(card: card)) { try await $0.restore(account: login, pr: pr) }
+    }
+
+    /// Restore several cards of the Dismissed list, in order.
+    func restoreAll(_ cards: [String], failed: @escaping ([String]) -> Void) {
+        guard let login = account?.login else { return }
+        var items: [(card: String, change: LocalChange, request: (DaemonAPI) async throws -> Void)] = []
+        for card in cards {
+            guard let pr = pr(card) else { continue }
+            items.append((card, .restore(card: card), { try await $0.restore(account: login, pr: pr) }))
+        }
+        runAll(items, failed: failed)
+    }
+
+    /// Remove cards from the Dismissed list (DESIGN.md, "Dismissed list",
+    /// "Remove from Dismissed"): one `dismissed_remove` a card, shown at
+    /// once. A card the daemon says is not in the Dismissed list
+    /// (`not_found`: it came back, was restored or removed meanwhile)
+    /// counts as done: no failure band, and the next list shows it as the
+    /// daemon has it.
+    func removeAllFromDismissed(_ cards: [String], failed: @escaping ([String]) -> Void) {
+        guard let login = account?.login else { return }
+        var items: [(card: String, change: LocalChange, request: (DaemonAPI) async throws -> Void)] = []
+        for card in cards {
+            guard let pr = pr(card) else { continue }
+            items.append((card, .removeFromDismissed(card: card), { api in
+                do {
+                    _ = try await api.dismissedRemove(account: login, prs: [pr])
+                } catch let error as DaemonError where !error.isUnreachable && error.code?.value == .notFound {
+                    return
+                }
+            }))
+        }
+        runAll(items, failed: failed)
     }
 
     public func mute(_ kind: MuteKind, _ name: String, on: Bool) {

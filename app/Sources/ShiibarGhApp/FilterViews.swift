@@ -1,21 +1,21 @@
-// The Filter row and the options (docs/design/Main.html, the Filter scenes;
-// DESIGN.md, "Screens", "Filter"): under the search row, always (not while
-// the Dismissed list shows), the `Filter` tab (icon, name, chevron and the
-// accent-colored dot), then, while a setting differs from its default, the
-// summary; in All, `Grouping…` at the right end. Nothing in the row changes
-// a setting. When open, the tab joins a box under the row with two rows of
-// options: the Status buttons, then the Muted and Unread switches with
-// `Reset` at the right end. The options, `Reset` and `Grouping…` are drawn
-// by the app and never take the keyboard focus, so the keys keep working on
-// the list and the search field while they show.
+// The Filter row (docs/design/Main.html, the Filter row scenes; DESIGN.md,
+// "Screens", "Filter", "Constants"): under the search row, always, one row
+// of icon controls drawn by the app: the four status toggles, a separator,
+// the Muted segment (Hide, Show, Only), a separator, Unread only, ↺ Reset
+// while a setting differs from its default, and in All the Group button at
+// the right end, which opens the Group menu (GroupMenu.swift). While the
+// Filter hides a card with a colored unread row, one line under the row
+// says so (`HiddenUnread`). While the Dismissed list shows, its own
+// row: no Unread only, no Group, no such line. The controls scale with the
+// text size and never take the keyboard focus, so the keys keep working on
+// the list and the search field.
 //
 // AppKit API used, as declared in the SDK headers (NSControl.h, NSView.h,
 // NSResponder.h, NSButton.h): `refusesFirstResponder` (NSControl),
 // `acceptsFirstResponder` (NSResponder) and `canBecomeKeyView` (NSView),
 // overridden to NO here, and `becomeFirstResponder` (NSResponder) too,
 // because `makeFirstResponder:` does not ask `acceptsFirstResponder` before
-// it and would otherwise give a control the focus;
-// `NSButton(checkboxWithTitle:target:action:)`. A test (ShiibarGhAppTests,
+// it and would otherwise give a control the focus. A test (ShiibarGhAppTests,
 // FilterControlsTests) checks that none of the controls becomes the first
 // responder, asked in code or by Tab.
 
@@ -23,527 +23,248 @@ import AppKit
 import ShiibarGhCore
 import SwiftUI
 
-/// Sizes of the Filter's area at text size 12 (DESIGN.md, "Constants";
-/// Main.html `.frow`, `.fopt2`).
-enum FilterOptionsLayout {
+/// The Filter row's sizes at text size 12 (DESIGN.md, "Constants", "Filter
+/// row"). They grow with the text size but for the lines and the row's
+/// insets.
+enum FilterRowLayout {
     /// The list keeps at least this height (times the text scale): the
     /// popover and the window are at least as high as that needs
     /// (`SurfaceHeight`).
-    static let listMinimum: CGFloat = 100
-    /// The Filter row, without the space under it.
-    static let filterRowHeight: CGFloat = 26
-    /// Under the closed Filter row, before the list, at every text size,
-    /// unless the list starts with a band heading, whose top line then sits
-    /// right under the row (`closedRoom`). While open the tab meets the box
-    /// instead, and the box's bottom margin is the room before the list.
-    static let filterRowBottom: CGFloat = 6
-
-    /// The room under the Filter row as laid out: none while open (the tab
-    /// meets the box) or while the list starts with a band.
-    static func closedRoom(open: Bool, bandFirst: Bool) -> CGFloat {
-        open || bandFirst ? 0 : filterRowBottom
-    }
-    /// The box's corners, but the top-left one, which the tab above joins
-    /// (DESIGN.md, "Filter").
-    static let boxRadius: CGFloat = 8
-    /// Outside the box: none above (the open tab meets it), at the sides
-    /// the cards' inset, below the room before the list. Points at
-    /// text size 12; the top and the bottom grow with the text (`scaled`),
-    /// the sides stay as the cards' do, so the box lines up with the cards
-    /// and the search field at every text size. A scrolled list never comes
-    /// up to the box (the list is clipped at its own top).
-    static let boxMargin = EdgeInsets(top: 0, leading: 12, bottom: 6, trailing: 12)
-
-    /// The whole area for a box `box` points high: the box and its margins.
-    /// It never shrinks.
-    static func areaHeight(box: CGFloat, k: CGFloat) -> CGFloat {
-        box + (boxMargin.top + boxMargin.bottom) * k
-    }
-
-    /// The whole area for the options of `filter` in a surface `width`
-    /// points wide.
-    @MainActor
-    static func areaHeight(filter: ListFilter, width: CGFloat, k: CGFloat) -> CGFloat {
-        areaHeight(box: FilterOptionsGeometry(filter: filter, width: boxWidth(surface: width), k: k).height, k: k)
-    }
-
-    /// The box's width in a surface `width` points wide.
-    static func boxWidth(surface width: CGFloat) -> CGFloat {
-        max(0, width - boxMargin.leading - boxMargin.trailing)
-    }
-
-    /// How far opening the options moves the list down: their area, less
-    /// the closed row's room under it, which the open row gives up.
-    static func openShift(area: CGFloat, bandFirst: Bool) -> CGFloat {
-        area - closedRoom(open: false, bandFirst: bandFirst)
-    }
-
-    /// The least height of the popover or window (`SurfaceHeight`): the
-    /// list's top as laid out (`listTop`) without the options as drawn
-    /// (`shownOptions`, 0 while closed), without the room under the row as
-    /// laid out (`rowRoom`, `closedRoom`) and without the bands (`bands`),
-    /// plus the options' full area (`area`); the list's minimum; the part
-    /// under the list (`below`). The same open or closed, with or without
-    /// bands, whatever the list starts with.
-    static func surfaceMinimum(
-        listTop: CGFloat, shownOptions: CGFloat, rowRoom: CGFloat, bands: CGFloat, below: CGFloat, area: CGFloat, k: CGFloat
-    ) -> CGFloat {
-        SurfaceHeight.minimum(above: listTop - shownOptions - rowRoom - bands + area, below: below, k: k)
-    }
-
-    /// The top and the bottom multiplied by `k`, the sides as they are.
-    static func scaled(_ insets: EdgeInsets, _ k: CGFloat) -> EdgeInsets {
-        EdgeInsets(top: insets.top * k, leading: insets.leading, bottom: insets.bottom * k, trailing: insets.trailing)
-    }
-}
-
-/// The options area.
-struct FilterOptionsState: Equatable {
-    var shows: Bool
-    var filter: ListFilter
-    /// `Reset` enabled: a setting differs from its default.
-    var canReset: Bool
-}
-
-/// The Filter row: shown, and its parts.
-struct FilterRowState: Equatable {
-    /// Not while the Dismissed list shows.
-    var shows: Bool
-    var open: Bool
-    var dot: Bool
-    /// The summary; nil while every setting is the default.
-    var summary: String?
-    /// `Grouping…` at the right end (All).
-    var showsGrouping: Bool
-    /// The list starts with a band heading (`SurfaceListModel
-    /// .startsWithBand`): closed, the row keeps no room under it.
-    var bandFirst = false
-}
-
-/// The `Filter` tab (DESIGN.md, "Filter"): the filter icon, `Filter` in
-/// semibold, its chevron (right while closed, down while open) and the
-/// accent-colored dot when there is one. Open, it is a tab: the cards'
-/// ground, a border on its top and sides, rounded top corners, and it
-/// reaches down over the options box's top border, so the two read as one
-/// shape. Closed, the same parts at the same place without ground or
-/// border. Any press on it opens or closes the options; the dot has no
-/// action of its own.
-struct FilterButton: View {
-    /// At text size 12, in proportion to the text size; `Grouping…` beside
-    /// it is as tall (DESIGN.md, "Constants").
+    static let listMinimum: CGFloat = SurfaceHeight.listMinimum
     static let height: CGFloat = 26
-    /// The icon before `Filter`, in a frame as large as `Grouping…`'s.
-    static let icon = BoardIcons.filter
-    static let iconSize: CGFloat = 13
-    /// Inside the tab, at either side (times the text scale).
-    static let sidePadding: CGFloat = 10
-    /// Between the icon, the name, the chevron and the dot.
-    static let spacing: CGFloat = 6
+    /// Under the row, before the list, whatever the list starts with.
+    static let bottom: CGFloat = 6
+    /// At the left and the right, as the cards; not scaled.
+    static let inset: CGFloat = SurfaceWidth.rowInset
+    static let controlHeight: CGFloat = 22
+    static let toggleWidth: CGFloat = 24
+    static let toggleRadius: CGFloat = 6
+    static let toggleGap: CGFloat = 6
+    static let glyph: CGFloat = 14
+    static let groupGlyph: CGFloat = 13
+    /// A separator: 1 point wide (not scaled), 14 high, 6 at either side.
+    static let separatorHeight: CGFloat = 14
+    static let separatorSpace: CGFloat = 6
+    /// The Muted segment: three parts of 26, a 1-point border round them
+    /// (not scaled), the lines between them inside the parts.
+    static let partWidth: CGFloat = 26
+    static let segmentRadius: CGFloat = 7
+    /// ↺ Reset after Unread only, and the least room before Group.
+    static let resetSpace: CGFloat = 6
+    static let groupSpace: CGFloat = 6
+    /// The line under the row while the Filter hides unread pull requests
+    /// (`HiddenUnread`): 20 high, the unread dot 7 across, 6 between the dot
+    /// and the 11-point text, inset as the row.
+    static let noticeHeight: CGFloat = 20
+    static let noticeDot: CGFloat = 7
+    static let noticeGap: CGFloat = 6
+    static let noticeFont: CGFloat = 11
+}
 
-    var open: Bool
-    var dot: Bool
-    var toggle: () -> Void
-    @Environment(\.textScale) var k
+/// The Filter row: its controls and their settings, and the line under it.
+struct FilterRowState: Equatable {
+    var controls: [FilterControl]
+    var filter: ListFilter
+    /// All's Group by, for the Group button's tooltip.
+    var groupBy: GroupBy
+    /// The unread pull requests the Filter hides (none in the Dismissed
+    /// list).
+    var hidden: HiddenUnread = .none
+    /// The Dismissed list's row: its heading comes between the row and the
+    /// list, so the row keeps the whole room under it.
+    var dismissed = false
 
-    static let dotTip = FilterText.dotTip
-
-    var body: some View {
-        Button(action: toggle) {
-            HStack(spacing: Self.spacing * k) {
-                IconView(icon: Self.icon, size: Self.iconSize * k, color: Palette.text.color)
-                Text("Filter")
-                    .font(.system(size: 12 * k, weight: .semibold))
-                    .foregroundColor(Palette.text.color)
-                    .fixedSize()
-                IconView(icon: open ? BoardIcons.filterOpen : BoardIcons.filterClosed, size: 10 * k, color: Palette.secondary.color)
-                if dot {
-                    Circle()
-                        .fill(Palette.accent.color)
-                        .frame(width: 7 * k, height: 7 * k)
-                        .frame(height: Self.height * k)
-                        .contentShape(Rectangle())
-                        .quickHelp(Self.dotTip)
-                }
-            }
-            .padding(.horizontal, Self.sidePadding * k)
-            .frame(height: Self.height * k)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
-        .background(alignment: .top) {
-            if open {
-                // Down over the box's 1-point top border, which it meets.
-                let height = (Self.height + FilterOptionsLayout.boxMargin.top) * k + 1
-                FilterTabShape(radius: FilterOptionsLayout.boxRadius, closed: true)
-                    .fill(Palette.surface.color)
-                    .frame(height: height)
-                    .overlay(FilterTabShape(radius: FilterOptionsLayout.boxRadius, closed: false).stroke(Palette.border.color, lineWidth: 1))
-                    .frame(height: height, alignment: .top)
-            }
-        }
-        .accessibilityLabel(dot ? "Filter, unread pull requests hidden" : "Filter")
-        .accessibilityAddTraits(open ? .isSelected : [])
+    /// The room under the row (and its line), at the text scale `k`: 6k;
+    /// in a tab less the ring's room the list keeps over its first line
+    /// (`ListEntry.top`).
+    func bottom(k: CGFloat) -> CGFloat {
+        FilterRowLayout.bottom * k - (dismissed ? 0 : CardRing.room)
     }
 }
 
-/// The open `Filter` tab's outline: up the left side, round the top corners
-/// and down the right side. `closed` closes it along the bottom for the
-/// fill; the border leaves the bottom open, where the tab joins the box.
-/// The lines run half a point inside, so a 1-point line covers whole
-/// pixels.
-struct FilterTabShape: Shape {
-    var radius: CGFloat
-    var closed: Bool
-
-    func path(in rect: CGRect) -> Path {
-        let box = closed ? rect : rect.insetBy(dx: 0.5, dy: 0.5)
-        let bottom = rect.maxY
-        let r = min(radius, box.width / 2, box.height)
-        var path = Path()
-        path.move(to: CGPoint(x: box.minX, y: bottom))
-        path.addLine(to: CGPoint(x: box.minX, y: box.minY + r))
-        path.addArc(tangent1End: CGPoint(x: box.minX, y: box.minY), tangent2End: CGPoint(x: box.minX + r, y: box.minY), radius: r)
-        path.addLine(to: CGPoint(x: box.maxX - r, y: box.minY))
-        path.addArc(tangent1End: CGPoint(x: box.maxX, y: box.minY), tangent2End: CGPoint(x: box.maxX, y: box.minY + r), radius: r)
-        path.addLine(to: CGPoint(x: box.maxX, y: bottom))
-        if closed { path.closeSubpath() }
-        return path
+/// Where each control of the Filter row goes at text scale `k` in a row
+/// `width` points wide, in the row's flipped coordinates.
+struct FilterRowGeometry: Equatable {
+    struct Part: Equatable {
+        var control: FilterControl
+        var frame: CGRect
     }
+
+    var k: CGFloat
+    var parts: [Part]
+    var separators: [CGRect]
+    /// The Muted segment's outline.
+    var segment: CGRect
+    var height: CGFloat
+
+    init(controls: [FilterControl], width: CGFloat, k: CGFloat) {
+        let L = FilterRowLayout.self
+        let height = L.height * k
+        let h = L.controlHeight * k
+        let y = (height - h) / 2
+        var x = L.inset
+        var parts: [Part] = []
+        var separators: [CGRect] = []
+        var segment = CGRect.zero
+        func separator() {
+            x += L.separatorSpace * k
+            separators.append(CGRect(x: x, y: (height - L.separatorHeight * k) / 2, width: 1, height: L.separatorHeight * k))
+            x += 1 + L.separatorSpace * k
+        }
+        let statuses = controls.filter { if case .status = $0 { return true } else { return false } }
+        for (index, control) in statuses.enumerated() {
+            if index > 0 { x += L.toggleGap * k }
+            parts.append(Part(control: control, frame: CGRect(x: x, y: y, width: L.toggleWidth * k, height: h)))
+            x += L.toggleWidth * k
+        }
+        let muted = controls.filter { if case .muted = $0 { return true } else { return false } }
+        if !muted.isEmpty {
+            separator()
+            segment = CGRect(x: x, y: y, width: CGFloat(muted.count) * L.partWidth * k + 2, height: h)
+            for (index, control) in muted.enumerated() {
+                let frame = CGRect(x: x + 1 + CGFloat(index) * L.partWidth * k, y: y + 1, width: L.partWidth * k, height: h - 2)
+                parts.append(Part(control: control, frame: frame))
+            }
+            x = segment.maxX
+        }
+        if controls.contains(.unreadOnly) {
+            separator()
+            parts.append(Part(control: .unreadOnly, frame: CGRect(x: x, y: y, width: L.toggleWidth * k, height: h)))
+            x += L.toggleWidth * k
+        }
+        if controls.contains(.reset) {
+            x += L.resetSpace * k
+            parts.append(Part(control: .reset, frame: CGRect(x: x, y: y, width: L.toggleWidth * k, height: h)))
+            x += L.toggleWidth * k
+        }
+        if controls.contains(.group) {
+            // At the right end, at least 6 points after the rest.
+            let right = max(x + L.groupSpace * k, width - L.inset - L.toggleWidth * k)
+            parts.append(Part(control: .group, frame: CGRect(x: right, y: y, width: L.toggleWidth * k, height: h)))
+        }
+        self.k = k
+        self.height = height
+        self.parts = parts
+        self.separators = separators
+        self.segment = segment
+    }
+
+    /// The width of the controls, from the first to the last.
+    var contentWidth: CGFloat {
+        guard let first = parts.first, let last = parts.last else { return 0 }
+        return last.frame.maxX - first.frame.minX
+    }
+
+    func part(_ control: FilterControl) -> Part? { parts.first { $0.control == control } }
+
+    /// The control under a point; a part of the segment takes its share of
+    /// the border.
+    func control(at point: CGPoint) -> FilterControl? {
+        for part in parts {
+            var frame = part.frame
+            if case .muted = part.control { frame = frame.insetBy(dx: 0, dy: -1) }
+            if frame.contains(point) { return part.control }
+        }
+        return nil
+    }
+
 }
 
-/// The Filter row of the surface, while it shows. Over what follows it, so
-/// the open tab covers the box's top border where they join.
+/// The Filter row of the surface: the tab's, or the Dismissed list's; the
+/// line of hidden unread pull requests under it; then the room before the
+/// list (`FilterRowState.bottom`).
 struct FilterRowSlot: View {
     var list: SurfaceListModel
     @ObservedObject var state: Derived<FilterRowState>
-
-    var body: some View {
-        if state.value.shows {
-            FilterRow(value: state.value, toggle: { [list] in list.toggleFilterOpen() }, openGrouping: { [list] in list.openGrouping() })
-                .zIndex(1)
-        }
-    }
-}
-
-/// The Filter row (DESIGN.md, "Filter"; Main.html `.frow`): from the left
-/// `Filter`, then the summary, and in All `Grouping…` at the right end with
-/// room between. Only the summary gives way when the row is narrow: it is
-/// cut with `…` (then, and only then, its tooltip shows all of it). The
-/// summary has no action. Closed, the row keeps its room under it unless
-/// the list starts with a band, whose top line then sits right under the
-/// row; open, the tab reaches down to the box instead.
-struct FilterRow: View {
-    var value: FilterRowState
-    var toggle: () -> Void
-    var openGrouping: () -> Void
+    /// The list's content, whose anchor tells the surface's least height
+    /// the line's height.
+    var content: ListContent
+    /// `Group Order…` of the Group menu.
+    var openGroupOrder: () -> Void
     @Environment(\.textScale) var k
 
     var body: some View {
-        HStack(spacing: 8) {
-            FilterButton(open: value.open, dot: value.dot, toggle: toggle)
-                .fixedSize()
-                .layoutPriority(1)
-            if let summary = value.summary {
-                FilterSummary(summary: summary)
+        VStack(spacing: 0) {
+            FilterRowControl(state: state.value, list: list, openGroupOrder: openGroupOrder) { [list] control in list.pressFilter(control) }
+                .frame(height: FilterRowLayout.height * k)
+            if let text = state.value.hidden.text {
+                HiddenUnreadLine(text: text, toolTip: state.value.hidden.toolTip)
+                    .background(SurfaceAnchor(content: content, part: .notice))
             }
-            // With the spacing on both sides: at least 16 points before
-            // `Grouping…`.
+        }
+        .padding(.bottom, state.value.bottom(k: k))
+    }
+}
+
+/// The line under the Filter row while the Filter hides a card with a
+/// colored unread row (DESIGN.md, "Filter", "Hidden unread"): the unread
+/// dot and `Unread pull requests are hidden by the filter`. No button and no
+/// action; its tooltip names what hides them. Like the bands, the
+/// surface's least height leaves it out (the list gets less room).
+struct HiddenUnreadLine: View {
+    var text: String
+    var toolTip: String
+    @Environment(\.textScale) var k
+
+    var body: some View {
+        let L = FilterRowLayout.self
+        HStack(spacing: L.noticeGap * k) {
+            Circle().fill(Palette.unread.color).frame(width: L.noticeDot * k, height: L.noticeDot * k)
+            Text(text).font(.system(size: L.noticeFont * k)).foregroundColor(Palette.secondary.color).lineLimit(1)
             Spacer(minLength: 0)
-            if value.showsGrouping {
-                GroupingButton(press: openGrouping)
-                    .fixedSize()
-                    .layoutPriority(1)
-            }
         }
-        .frame(height: FilterOptionsLayout.filterRowHeight * k)
-        .padding(EdgeInsets(
-            top: 0, leading: 12, bottom: FilterOptionsLayout.closedRoom(open: value.open, bandFirst: value.bandFirst), trailing: 12
-        ))
+        .padding(.horizontal, FilterRowLayout.inset + 2)
+        .frame(height: L.noticeHeight * k)
+        .contentShape(Rectangle())
+        .quickHelp(toolTip)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
     }
 }
 
-/// The summary, cut with `…` when it does not fit.
-struct FilterSummary: View {
-    var summary: String
-    @Environment(\.textScale) var k
-    @State private var shownWidth: CGFloat = 0
-
-    var body: some View {
-        Text(summary)
-            .font(.system(size: 11 * k))
-            .foregroundColor(Palette.secondary.color)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .background(GeometryReader { geometry in
-                Color.clear.preference(key: SummaryWidthKey.self, value: geometry.size.width)
-            })
-            .onPreferenceChange(SummaryWidthKey.self) { shownWidth = $0 }
-            .quickHelp(ifAny: Self.isCut(summary, shownWidth: shownWidth, k: k) ? summary : nil)
+/// The Filter row, drawn by the app (Main.html `.frow.fx`): standard
+/// controls keep their size whatever the text size. Mouse only; assistive
+/// apps see one element per control, named as its tooltip with its state.
+final class FilterRowView: NSView {
+    var state = FilterRowState(controls: [], filter: ListFilter(), groupBy: .none) {
+        didSet { if state != oldValue { relayout() } }
     }
-
-    /// Whether a summary laid out `shownWidth` points wide is cut short at
-    /// text scale `k` (then, and only then, its tooltip shows it all).
-    static func isCut(_ summary: String, shownWidth: CGFloat, k: CGFloat) -> Bool {
-        let full = (summary as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11 * k)]).width
-        return shownWidth > 0 && shownWidth + 0.5 < full.rounded(.up)
-    }
-}
-
-private struct SummaryWidthKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-/// The options while `Filter` is open and the Dismissed list does not show.
-struct FilterOptionsSlot: View {
-    var list: SurfaceListModel
-    @ObservedObject var state: Derived<FilterOptionsState>
-
-    var body: some View {
-        if state.value.shows {
-            FilterOptions(list: list, state: state.value)
-        }
-    }
-}
-
-/// The options' box with its margins (DESIGN.md, "Filter"): the cards'
-/// ground and border, the cards' side inset, square at the top left where
-/// the tab joins. Always at its full height: the popover or the window
-/// grows instead (`SurfaceHeight`); no line is drawn under it.
-struct FilterOptions: View {
-    var list: SurfaceListModel
-    var state: FilterOptionsState
-    @Environment(\.textScale) var k
-
-    var body: some View {
-        FilterOptionsControl(
-            filter: state.filter, canReset: state.canReset,
-            act: { [list] target in
-                switch target {
-                case .status(let status): list.toggleStatus(status)
-                case .muted(let choice): list.setMuteChoice(choice)
-                case .unread(let only): list.setUnreadOnly(only)
-                case .reset: list.resetFilter()
-                }
-            }
-        )
-        .padding(FilterOptionsLayout.scaled(FilterOptionsLayout.boxMargin, k))
-    }
-}
-
-// MARK: - The options' box
-
-/// Where everything in the options' box goes, at text scale `k` for a box
-/// `width` points wide, in the box's flipped coordinates (DESIGN.md,
-/// "Filter", "Constants"; Main.html `.fopt2`). Two rows: the heading
-/// `Status` and the four Status buttons, which wrap within the column right
-/// of the heading when the box is narrow; then the heading `Muted` and its
-/// switch, the heading `Unread` and its switch, and `Reset` at the right
-/// end, where `Unread` and `Reset` move to a third row (`Unread` under
-/// `Muted`) when they do not fit. A control wider than the column right of
-/// its heading goes under the heading from the left edge, and `Reset` to a
-/// line of its own, so nothing reaches past the box's inner width. The box
-/// grows with the lines.
-@MainActor
-struct FilterOptionsGeometry: Equatable {
-    /// What a press on a part does.
-    enum Target: Hashable {
-        case status(PRStatus)
-        case muted(MuteChoice)
-        /// `Only` (true) or `All` (false) of Unread: `Unread only`.
-        case unread(Bool)
-        case reset
-    }
-
-    struct Part: Equatable {
-        var target: Target
-        var title: String
-        var frame: CGRect
-        var on: Bool
-    }
-
-    struct Heading: Equatable {
-        var title: String
-        var frame: CGRect
-    }
-
-    // Points at text size 12, all in proportion to the text size.
-    /// From the box's outer edge to the rows, above and below (the 1-point
-    /// border included): 6 + 22 + 6 + 22 + 6 = 62 for two rows.
-    static let vertical: CGFloat = 6
-    /// From the box's outer edge to the rows, at either side.
-    static let horizontal: CGFloat = 10
-    static let rowHeight: CGFloat = 22
-    static let rowGap: CGFloat = 6
-    /// The first column, the headings `Status` and `Muted` (and `Unread`
-    /// on a third row), so the buttons and the switch line up.
-    static let headingWidth: CGFloat = 44
-    static let headingSize: CGFloat = 11
-    static let fontSize: CGFloat = 12
-    static let radius: CGFloat = 7
-    /// Inside a Status button or a switch segment, at either side.
-    static let padding: CGFloat = 10
-    static let chipGap: CGFloat = 4
-    /// Between the Muted switch and the heading `Unread`, and the least
-    /// room before `Reset`.
-    static let groupGap: CGFloat = 14
-    /// Between the heading `Unread` and its switch on the second row.
-    static let headingGap: CGFloat = 6
-    /// Around `Reset`'s text: its press area.
-    static let resetPadding: CGFloat = 2
-
-    var k: CGFloat
-    var headings: [Heading] = []
-    var chips: [Part] = []
-    var muted: [Part] = []
-    var unread: [Part] = []
-    var reset: Part
-    /// The rows of options: 2, or 3 when Unread and `Reset` move down.
-    var rows: Int
-    /// The lines the Status buttons take.
-    var statusLines: Int
-    /// Every line in the box, each `rowHeight` high, `rowGap` apart.
-    var lines: Int
-    var height: CGFloat
-
-    /// The text of the buttons and the segments: the regular weight, on or
-    /// off (DESIGN.md, "Filter"), so a button is as wide on as off.
-    static func font(_ size: CGFloat) -> NSFont { Ink.font(size) }
-
-    /// A Status button's width: the name and the padding, the same on and off.
-    static func chipWidth(_ title: String, k: CGFloat) -> CGFloat {
-        (Ink.width(title, font(fontSize * k)) + 2 * padding * k).rounded(.up)
-    }
-
-    static func segmentWidth(_ title: String, k: CGFloat) -> CGFloat {
-        (Ink.width(title, font(fontSize * k)) + 2 * padding * k).rounded(.up)
-    }
-
-    /// The segments of a switch from `x` on the row at `y`, each as wide as
-    /// its text, a 1-point line between them.
-    private static func segments(_ titles: [(Target, String, Bool)], x: CGFloat, y: CGFloat, k: CGFloat) -> [Part] {
-        var x = x
-        return titles.map { target, title, on in
-            let width = segmentWidth(title, k: k)
-            defer { x += width + 1 }
-            return Part(target: target, title: title, frame: CGRect(x: x, y: y, width: width, height: rowHeight * k), on: on)
-        }
-    }
-
-    init(filter: ListFilter, width: CGFloat, k: CGFloat) {
-        self.k = k
-        let row = Self.rowHeight * k
-        let gap = Self.rowGap * k
-        let left = Self.horizontal * k
-        let right = width - Self.horizontal * k
-        let column = left + Self.headingWidth * k
-        let headingFont = Ink.font(Self.headingSize * k)
-        func heading(_ title: String, x: CGFloat, y: CGFloat, width: CGFloat? = nil) -> Heading {
-            Heading(title: title, frame: CGRect(x: x, y: y, width: width ?? Ink.width(title, headingFont).rounded(.up), height: row))
-        }
-
-        var y = Self.vertical * k
-        var lines = 1
-        func newLine() {
-            y += row + gap
-            lines += 1
-        }
-        // Where a control `w` wide starts right of its heading: in the
-        // column right of it, or, when it is wider than that column, on a
-        // line of its own under the heading from the left edge, so no part
-        // ever reaches past the box's inner width.
-        func start(_ w: CGFloat) -> CGFloat {
-            if column + w <= right { return column }
-            newLine()
-            return left
-        }
-
-        // Row 1: Status, the buttons wrapping within their column.
-        headings.append(heading(FilterOption.status.title, x: left, y: y, width: Self.headingWidth * k))
-        let statuses = PRStatus.allCases.map { status in (status, filter.shows(status), Self.chipWidth(status.title, k: k)) }
-        let first = start(statuses.map(\.2).max() ?? 0)
-        var x = first
-        var statusLines = 1
-        for (status, on, w) in statuses {
-            if x > first, x + w > right {
-                x = first
-                newLine()
-                statusLines += 1
-            }
-            chips.append(Part(target: .status(status), title: status.title, frame: CGRect(x: x, y: y, width: w, height: row), on: on))
-            x += w + Self.chipGap * k
-        }
-        self.statusLines = statusLines
-
-        // Row 2: Muted, Unread, Reset.
-        newLine()
-        headings.append(heading(FilterOption.muted.title, x: left, y: y, width: Self.headingWidth * k))
-        let mutedChoices = MuteChoice.allCases.map { (Target.muted($0), $0.title, filter.muted == $0) }
-        let mutedWidth = mutedChoices.reduce(CGFloat(-1)) { $0 + Self.segmentWidth($1.1, k: k) + 1 }
-        muted = Self.segments(mutedChoices, x: start(mutedWidth), y: y, k: k)
-        let resetFont = Ink.font(Self.fontSize * k)
-        let resetWidth = (Ink.width(FilterText.reset, resetFont) + 2 * Self.resetPadding * k).rounded(.up)
-        let unreadTitle = FilterOption.unread.title
-        let unreadChoices: [(Target, String, Bool)] = [(.unread(false), "All", !filter.unreadOnly), (.unread(true), "Only", filter.unreadOnly)]
-        let unreadWidth = unreadChoices.reduce(CGFloat(-1)) { $0 + Self.segmentWidth($1.1, k: k) + 1 }
-        let mutedEnd = muted.last?.frame.maxX ?? column
-        let unreadHeading = Ink.width(unreadTitle, headingFont).rounded(.up)
-        let inline = mutedEnd + Self.groupGap * k + unreadHeading + Self.headingGap * k + unreadWidth + Self.groupGap * k + resetWidth <= right
-        if inline {
-            let h = heading(unreadTitle, x: mutedEnd + Self.groupGap * k, y: y)
-            headings.append(h)
-            unread = Self.segments(unreadChoices, x: h.frame.maxX + Self.headingGap * k, y: y, k: k)
-            rows = 2
-        } else {
-            newLine()
-            headings.append(heading(unreadTitle, x: left, y: y, width: Self.headingWidth * k))
-            unread = Self.segments(unreadChoices, x: start(unreadWidth), y: y, k: k)
-            rows = 3
-            // `Reset` at the right end of Unread's line, or of a line of
-            // its own when it does not fit there.
-            if (unread.last?.frame.maxX ?? left) + Self.groupGap * k + resetWidth > right { newLine() }
-        }
-        reset = Part(target: .reset, title: FilterText.reset, frame: CGRect(x: right - resetWidth, y: y, width: resetWidth, height: row), on: false)
-        self.lines = lines
-        height = y + row + Self.vertical * k
-    }
-
-    /// Every part a press acts on.
-    var parts: [Part] { chips + muted + unread + [reset] }
-
-    /// The part under a point, nil elsewhere.
-    func target(at point: CGPoint) -> Target? {
-        parts.first { $0.frame.contains(point) }?.target
-    }
-
-    /// The frame around a switch's segments.
-    static func switchFrame(_ segments: [Part]) -> CGRect {
-        segments.reduce(CGRect.null) { $0.union($1.frame) }
-    }
-}
-
-/// The options' box, drawn by the app (Main.html `.fopt2`): standard
-/// controls keep their height whatever the text size. Mouse only; it never
-/// takes the keyboard focus (DESIGN.md, "Filter"). A press acts when the
-/// button is released over the part it went down on. Assistive apps see a
-/// group with a check box per Status button, a radio button per switch
-/// segment and the `Reset` button, each named so it reads without its
-/// heading (`Status: Open, on`, `Muted: Show, selected`).
-final class FilterOptionsView: NSView {
-    var filter = ListFilter() { didSet { if filter != oldValue { relayout() } } }
-    var canReset = false { didSet { if canReset != oldValue { needsDisplay = true; updateAccessibility() } } }
     var k: CGFloat = 1 { didSet { if k != oldValue { relayout() } } }
-    var act: (FilterOptionsGeometry.Target) -> Void = { _ in }
+    var press: (FilterControl) -> Void = { _ in }
+    /// The Group menu, opened by the Group button (GroupMenu.swift).
+    var groupMenu: GroupMenuController? {
+        didSet {
+            groupMenu?.onOpenChange = { [weak self] open in self?.groupMenuOpen = open }
+        }
+    }
+    /// The Group menu shows: the Group button is drawn on.
+    /// While it shows, the Group button shows no tooltip: the pointer is
+    /// still on the button and a tooltip would cover the menu (DESIGN.md,
+    /// "Filter"). One pending or shown goes as it opens.
+    private(set) var groupMenuOpen = false {
+        didSet {
+            guard groupMenuOpen != oldValue else { return }
+            if groupMenuOpen {
+                tipControl = nil
+                QuickTip.cancel(owner: tipOwner)
+            }
+            needsDisplay = true
+            updateAccessibility()
+        }
+    }
 
-    private var pressed: FilterOptionsGeometry.Target? { didSet { if pressed != oldValue { needsDisplay = true } } }
-    private var elements: [FilterOptionElement] = []
+    private var hovered: FilterControl? { didSet { if hovered != oldValue { needsDisplay = true } } }
+    private var pressed: FilterControl? { didSet { if pressed != oldValue { needsDisplay = true } } }
+    private let tipOwner = QuickTip.Owner()
+    private var tipControl: FilterControl?
+    private var trackingArea: NSTrackingArea?
+    private var elements: [FilterControlElement] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Filter options")
+        setAccessibilityLabel("Filter")
     }
 
     @available(*, unavailable)
@@ -554,27 +275,47 @@ final class FilterOptionsView: NSView {
     override var canBecomeKeyView: Bool { false }
     override func becomeFirstResponder() -> Bool { false }
 
-    var geometry: FilterOptionsGeometry { FilterOptionsGeometry(filter: filter, width: bounds.width, k: k) }
+    var geometry: FilterRowGeometry { FilterRowGeometry(controls: state.controls, width: bounds.width, k: k) }
 
-    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: geometry.height) }
+    override var intrinsicContentSize: NSSize { NSSize(width: NSView.noIntrinsicMetric, height: FilterRowLayout.height * k) }
 
     private func relayout() {
         invalidateIntrinsicContentSize()
         needsDisplay = true
         updateAccessibility()
+        if let tipControl, !state.controls.contains(tipControl) {
+            self.tipControl = nil
+            QuickTip.cancel(owner: tipOwner)
+        }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
-        let changed = newSize.width != frame.width
+        let changed = newSize != frame.size
         super.setFrameSize(newSize)
         if changed { relayout() }
     }
 
-    /// A part pressed or picked by an assistive app: `Reset` only while
-    /// there is something to reset.
-    func press(_ target: FilterOptionsGeometry.Target) {
-        if target == .reset, !canReset { return }
-        act(target)
+    func act(_ control: FilterControl) {
+        if control == .group, let groupMenu, let part = geometry.part(.group) {
+            // The menu shows the button on, without the hover or press
+            // shade over it until the menu closes (popUp returns then).
+            hovered = nil
+            pressed = nil
+            groupMenu.popUp(under: part.frame, in: self)
+            return
+        }
+        press(control)
+    }
+
+    /// Drawn on: the setting's state, and the Group button while its menu
+    /// shows.
+    func isOn(_ control: FilterControl) -> Bool {
+        control == .group ? groupMenuOpen : control.isOn(state.filter)
+    }
+
+    /// The tooltip of a control.
+    func toolTip(_ control: FilterControl) -> String {
+        control.toolTip(groupBy: state.groupBy)
     }
 
     // MARK: Drawing
@@ -582,93 +323,91 @@ final class FilterOptionsView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let geometry = geometry
         let k = geometry.k
-        let box = bounds.insetBy(dx: 0.5, dy: 0.5)
-        let outline = Self.boxPath(box, radius: FilterOptionsLayout.boxRadius)
-        Palette.surface.nsColor.setFill()
-        Self.boxPath(bounds, radius: FilterOptionsLayout.boxRadius).fill()
-        Palette.border.nsColor.setStroke()
-        outline.lineWidth = 1
-        outline.stroke()
-
-        let headingFont = Ink.font(FilterOptionsGeometry.headingSize * k)
-        for heading in geometry.headings {
-            Ink.drawLine(heading.title, headingFont, Palette.secondary.nsColor, in: heading.frame.insetBy(dx: -0.5, dy: 0))
+        let L = FilterRowLayout.self
+        for line in geometry.separators {
+            Palette.border.nsColor.setFill()
+            line.fill()
         }
-        let radius = FilterOptionsGeometry.radius * k
-        let font = FilterOptionsGeometry.font(FilterOptionsGeometry.fontSize * k)
-        for chip in geometry.chips {
-            // Pressed: the ground of on, the text and the border of the
-            // button's state now (DESIGN.md, "Filter").
-            let path = NSBezierPath(roundedRect: chip.frame.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
-            Self.ground(on: chip.on || pressed == chip.target).nsColor.setFill()
-            path.fill()
-            Self.chipBorder(on: chip.on).nsColor.setStroke()
-            path.lineWidth = 1
-            path.stroke()
-            let x = chip.frame.minX + FilterOptionsGeometry.padding * k
-            Ink.drawLine(chip.title, font, Self.ink(on: chip.on).nsColor, in: CGRect(x: x, y: chip.frame.minY, width: chip.frame.maxX - x, height: chip.frame.height))
-        }
-        drawSwitch(geometry.muted, k: k)
-        drawSwitch(geometry.unread, k: k)
-        let reset = geometry.reset
-        let color = canReset ? (pressed == .reset ? Palette.text.nsColor : Palette.accent.nsColor) : Palette.tertiary.nsColor
-        Ink.drawLine(reset.title, Ink.font(FilterOptionsGeometry.fontSize * k), color, in: reset.frame.insetBy(dx: FilterOptionsGeometry.resetPadding * k, dy: 0).insetBy(dx: -0.5, dy: 0))
-    }
-
-    /// A rounded rectangle with a square top-left corner.
-    static func boxPath(_ rect: CGRect, radius: CGFloat) -> NSBezierPath {
-        let r = min(radius, rect.width / 2, rect.height / 2)
-        let path = NSBezierPath()
-        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        path.line(to: CGPoint(x: rect.maxX - r, y: rect.minY))
-        path.appendArc(from: CGPoint(x: rect.maxX, y: rect.minY), to: CGPoint(x: rect.maxX, y: rect.minY + r), radius: r)
-        path.line(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
-        path.appendArc(from: CGPoint(x: rect.maxX, y: rect.maxY), to: CGPoint(x: rect.maxX - r, y: rect.maxY), radius: r)
-        path.line(to: CGPoint(x: rect.minX + r, y: rect.maxY))
-        path.appendArc(from: CGPoint(x: rect.minX, y: rect.maxY), to: CGPoint(x: rect.minX, y: rect.maxY - r), radius: r)
-        path.close()
-        return path
-    }
-
-    /// DESIGN.md, "Constants", "Filter option colors": on (a Status
-    /// button on, the selected segment) is the accent tint of a selection
-    /// with the accent color's text; off is the box's ground darkened (or,
-    /// on dark, lightened) slightly with the label color's text. Only a
-    /// Status button's border follows the state; a switch keeps its lines.
-    static func ground(on: Bool) -> Tone { on ? Palette.selection : Palette.optionOff }
-    static func ink(on: Bool) -> Tone { on ? Palette.accent : Palette.text }
-    static func chipBorder(on: Bool) -> Tone { on ? Palette.accentLine : Palette.border }
-
-    private func drawSwitch(_ segments: [FilterOptionsGeometry.Part], k: CGFloat) {
-        guard !segments.isEmpty else { return }
-        let frame = FilterOptionsGeometry.switchFrame(segments)
-        let radius = FilterOptionsGeometry.radius * k
-        let outline = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius)
-        Palette.optionOff.nsColor.setFill()
-        outline.fill()
-        NSGraphicsContext.saveGraphicsState()
-        outline.addClip()
-        for segment in segments where segment.on || pressed == segment.target {
-            // The tint over the box's ground, as a Status button's (not over
-            // the off ground); over the line on either side, which is drawn
-            // again below.
-            let rect = segment.frame.insetBy(dx: -1, dy: 0)
+        // The Muted segment: the card's color under every part, the gray
+        // ground over the chosen part (DESIGN.md, "Colors", "On and
+        // selected buttons", as the display-mode switch), the lines between
+        // the parts inside them, the outer border; all clipped to its
+        // outline.
+        if geometry.segment != .zero {
+            let outline = NSBezierPath(
+                roundedRect: geometry.segment.insetBy(dx: 0.5, dy: 0.5), xRadius: L.segmentRadius * k - 0.5, yRadius: L.segmentRadius * k - 0.5
+            )
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: geometry.segment, xRadius: L.segmentRadius * k, yRadius: L.segmentRadius * k).addClip()
             Palette.surface.nsColor.setFill()
-            rect.fill()
-            Self.ground(on: true).nsColor.setFill()
-            rect.fill(using: .sourceOver)
+            geometry.segment.fill()
+            for part in geometry.parts {
+                guard case .muted = part.control else { continue }
+                if part.control.isOn(state.filter) {
+                    Palette.onFill.nsColor.setFill()
+                    part.frame.fill(using: .sourceOver)
+                }
+                if hovered == part.control || pressed == part.control {
+                    Palette.hoverShade.nsColor.setFill()
+                    part.frame.fill(using: .sourceOver)
+                }
+            }
+            Palette.border.nsColor.setFill()
+            for part in geometry.parts.dropFirst() where part.frame.minX > geometry.segment.minX + 1.5 {
+                if case .muted = part.control {
+                    CGRect(x: part.frame.minX, y: geometry.segment.minY, width: 1, height: geometry.segment.height).fill()
+                }
+            }
+            NSGraphicsContext.restoreGraphicsState()
+            Palette.border.nsColor.setStroke()
+            outline.lineWidth = 1
+            outline.stroke()
         }
-        Palette.border.nsColor.setFill()
-        for segment in segments.dropFirst() {
-            CGRect(x: segment.frame.minX - 1, y: frame.minY, width: 1, height: frame.height).fill()
+        for part in geometry.parts {
+            let on = isOn(part.control)
+            if case .muted = part.control {} else {
+                let path = NSBezierPath(roundedRect: part.frame, xRadius: L.toggleRadius * k, yRadius: L.toggleRadius * k)
+                if on {
+                    Palette.onFill.nsColor.setFill()
+                    path.fill()
+                }
+                if hovered == part.control || pressed == part.control {
+                    Palette.hoverShade.nsColor.setFill()
+                    path.fill()
+                }
+            }
+            let glyph = (part.control == .group ? L.groupGlyph : L.glyph) * k
+            let icon = Self.icon(part.control)
+            let square = CGRect(x: part.frame.midX - glyph / 2, y: part.frame.midY - glyph / 2, width: glyph, height: glyph)
+            // The lines keep their width at every text size (DESIGN.md,
+            // "Constants").
+            Shapes.icon(icon.withLineWidth(icon.lineWidth / k), in: square, color: Self.ink(part.control, on: on))
         }
-        NSGraphicsContext.restoreGraphicsState()
-        Palette.border.nsColor.setStroke()
-        outline.lineWidth = 1
-        outline.stroke()
-        let font = FilterOptionsGeometry.font(FilterOptionsGeometry.fontSize * k)
-        for segment in segments {
-            Ink.drawLine(segment.title, font, Self.ink(on: segment.on).nsColor, in: segment.frame.insetBy(dx: FilterOptionsGeometry.padding * k, dy: 0).insetBy(dx: -0.5, dy: 0))
+    }
+
+    /// A glyph's color (DESIGN.md, "Colors", "On and selected buttons"): on,
+    /// the label color; an off toggle or part, the tertiary label color; ↺
+    /// and the Group button are buttons, in the secondary label color.
+    static func ink(_ control: FilterControl, on: Bool) -> NSColor {
+        if on { return Palette.text.nsColor }
+        switch control {
+        case .reset, .group: return Palette.secondary.nsColor
+        case .status, .muted, .unreadOnly: return Palette.tertiary.nsColor
+        }
+    }
+
+    static func icon(_ control: FilterControl) -> BoardIcon {
+        switch control {
+        case .status(.open): return BoardIcons.filterOpen
+        case .status(.draft): return BoardIcons.filterDraft
+        case .status(.merged): return BoardIcons.filterMerged
+        case .status(.closed): return BoardIcons.filterClosed
+        case .muted(.hide): return BoardIcons.mutedHide
+        case .muted(.show): return BoardIcons.mutedShow
+        case .muted(.only): return BoardIcons.mutedOnly
+        case .unreadOnly: return BoardIcons.unreadOnly
+        case .reset: return BoardIcons.resetFilters
+        case .group: return BoardIcons.grouping
         }
     }
 
@@ -679,142 +418,169 @@ final class FilterOptionsView: NSView {
 
     // MARK: Mouse
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    private func follow(_ event: NSEvent) {
+        // The menu shows: no hover shade and no tooltip until it closes.
+        guard !groupMenuOpen else { return }
+        let control = geometry.control(at: convert(event.locationInWindow, from: nil))
+        hovered = control
+        guard control != tipControl else { return }
+        tipControl = control
+        if let control {
+            QuickTip.schedule(toolTip(control), owner: tipOwner, appearance: effectiveAppearance)
+        } else {
+            QuickTip.cancel(owner: tipOwner)
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) { follow(event) }
+    override func mouseMoved(with event: NSEvent) { follow(event) }
+
+    override func mouseExited(with event: NSEvent) {
+        hovered = nil
+        tipControl = nil
+        QuickTip.cancel(owner: tipOwner)
+    }
+
     override func mouseDown(with event: NSEvent) {
-        pressed = geometry.target(at: convert(event.locationInWindow, from: nil))
+        tipControl = nil
+        QuickTip.cancel(owner: tipOwner)
+        pressed = geometry.control(at: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseDragged(with event: NSEvent) {}
 
     override func mouseUp(with event: NSEvent) {
         defer { pressed = nil }
-        guard let pressed, geometry.target(at: convert(event.locationInWindow, from: nil)) == pressed else { return }
-        press(pressed)
+        guard let pressed, geometry.control(at: convert(event.locationInWindow, from: nil)) == pressed else { return }
+        act(pressed)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { QuickTip.cancel(owner: tipOwner) }
     }
 
     // MARK: Accessibility
 
     private func updateAccessibility() {
         let parts = geometry.parts
-        if elements.count != parts.count {
-            elements = parts.map { FilterOptionElement(target: $0.target, owner: self) }
+        if elements.map(\.control) != parts.map(\.control) {
+            elements = parts.map { FilterControlElement(control: $0.control, owner: self) }
         }
-        for (element, part) in zip(elements, parts) { element.update(part, enabled: part.target != .reset || canReset) }
+        for (element, part) in zip(elements, parts) {
+            element.update(
+                name: part.control.accessibilityName(filter: state.filter, groupBy: state.groupBy),
+                on: part.control.isOn(state.filter), frame: part.frame
+            )
+        }
         setAccessibilityChildren(elements)
     }
 
-    /// The name an assistive app reads for a part, without its heading.
-    static func accessibilityName(_ part: FilterOptionsGeometry.Part) -> String {
-        switch part.target {
-        case .status: return "Status: \(part.title), \(part.on ? "on" : "off")"
-        case .muted: return "Muted: \(part.title)" + (part.on ? ", selected" : "")
-        case .unread: return "Unread: \(part.title)" + (part.on ? ", selected" : "")
-        case .reset: return part.title
-        }
-    }
-
     /// The elements as assistive apps see them (tests).
-    var accessibilityParts: [FilterOptionElement] { elements }
+    var accessibilityParts: [FilterControlElement] { elements }
 }
 
-/// One part of `FilterOptionsView` for assistive apps.
-final class FilterOptionElement: NSAccessibilityElement {
-    let target: FilterOptionsGeometry.Target
-    private weak var owner: FilterOptionsView?
+/// One control of `FilterRowView` for assistive apps: a check box per
+/// toggle, a radio button per part of the Muted segment, a button for ↺
+/// and Group.
+final class FilterControlElement: NSAccessibilityElement {
+    let control: FilterControl
+    private weak var owner: FilterRowView?
 
-    init(target: FilterOptionsGeometry.Target, owner: FilterOptionsView) {
-        self.target = target
+    init(control: FilterControl, owner: FilterRowView) {
+        self.control = control
         self.owner = owner
         super.init()
-        switch target {
-        case .status: setAccessibilityRole(.checkBox)
-        case .muted, .unread: setAccessibilityRole(.radioButton)
+        switch control {
+        case .status, .unreadOnly: setAccessibilityRole(.checkBox)
+        case .muted: setAccessibilityRole(.radioButton)
         case .reset: setAccessibilityRole(.button)
+        case .group: setAccessibilityRole(.menuButton)
         }
         setAccessibilityParent(owner)
     }
 
-    func update(_ part: FilterOptionsGeometry.Part, enabled: Bool) {
-        setAccessibilityLabel(FilterOptionsView.accessibilityName(part))
-        if part.target != .reset { setAccessibilityValue(part.on ? 1 : 0) }
-        setAccessibilityEnabled(enabled)
-        setAccessibilityFrameInParentSpace(part.frame)
+    func update(name: String, on: Bool, frame: CGRect) {
+        setAccessibilityLabel(name)
+        switch control {
+        case .status, .unreadOnly, .muted: setAccessibilityValue(on ? 1 : 0)
+        case .reset, .group: break
+        }
+        setAccessibilityFrameInParentSpace(frame)
     }
 
     override func accessibilityPerformPress() -> Bool {
-        owner?.press(target)
+        owner?.act(control)
         return true
     }
 }
 
-struct FilterOptionsControl: NSViewRepresentable {
-    var filter: ListFilter
-    var canReset: Bool
-    var act: (FilterOptionsGeometry.Target) -> Void
+struct FilterRowControl: NSViewRepresentable {
+    var state: FilterRowState
+    var list: SurfaceListModel
+    var openGroupOrder: () -> Void
+    var press: (FilterControl) -> Void
     @Environment(\.textScale) var k
 
-    func makeNSView(context: Context) -> FilterOptionsView {
-        let view = FilterOptionsView(frame: .zero)
+    func makeNSView(context: Context) -> FilterRowView {
+        let view = FilterRowView(frame: .zero)
         view.setContentHuggingPriority(.required, for: .vertical)
         view.setContentCompressionResistancePriority(.required, for: .vertical)
+        view.groupMenu = GroupMenuController(list: list)
         update(view)
         return view
     }
 
-    func updateNSView(_ view: FilterOptionsView, context: Context) {
+    func updateNSView(_ view: FilterRowView, context: Context) {
         update(view)
     }
 
-    private func update(_ view: FilterOptionsView) {
-        view.act = act
+    private func update(_ view: FilterRowView) {
+        view.press = press
+        view.groupMenu?.openGroupOrder = openGroupOrder
         view.k = k
-        view.filter = filter
-        view.canReset = canReset
+        view.state = state
     }
 
-    /// As wide as offered, as high as its rows at that width.
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FilterOptionsView, context: Context) -> CGSize? {
-        let width = proposal.width ?? nsView.bounds.width
-        return CGSize(width: width, height: FilterOptionsGeometry(filter: filter, width: width, k: k).height)
+    /// As wide as offered, the row's height.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: FilterRowView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? nsView.bounds.width, height: FilterRowLayout.height * k)
     }
 }
 
 // MARK: - Controls that never take the keyboard focus
 
-/// A checkbox (NSButton) for the mouse only.
-final class NoFocusCheckbox: NSButton {
-    override var acceptsFirstResponder: Bool { false }
-    override var canBecomeKeyView: Bool { false }
-    override func becomeFirstResponder() -> Bool { false }
-}
+/// The `Don't ask again` checkbox of the × and `Dismiss all` confirmation
+/// (DESIGN.md, "Confirming ×", "Colors"), drawn by the app in the label
+/// color, as the rest of the list's sheets, with the layout of a standard
+/// checkbox (`NSButton` with `checkboxWithTitle:`, measured on macOS 27.2):
+/// a 16 × 16 box frame, the title 22 points from the left edge, 16 points
+/// high or the title's height; mouse only (it never takes the keyboard focus, so Space does
+/// not reach it); for VoiceOver a checkbox named by its title, valued 0 or
+/// 1, pressed to toggle.
+final class LabelCheckbox: NSView {
+    static let box: CGFloat = 16
+    static let titleX: CGFloat = 22
 
-/// `Grouping…` (DESIGN.md, "All", "Grouping settings", and "Constants"):
-/// as tall as the Filter button beside it (26 points), its text 12 points,
-/// both at text size 12 and in proportion to the text size. No border and
-/// no ground: secondary-colored text after an icon of three lines, the
-/// lower two indented, so it reads quieter than `Filter`. A standard push
-/// button's height is fixed, so the app draws this one. Mouse only and an
-/// accessibility button.
-final class DrawnButton: NSControl {
-    var title: String { didSet { if title != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
-    var k: CGFloat = 1 { didSet { if k != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
-    var press: () -> Void = {}
-    private var pressed = false { didSet { if pressed != oldValue { needsDisplay = true } } }
+    var title = "" { didSet { if title != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true; setAccessibilityLabel(title) } } }
+    var font = NSFont.systemFont(ofSize: 12) { didSet { if font != oldValue { invalidateIntrinsicContentSize(); needsDisplay = true } } }
+    var isOn = false { didSet { if isOn != oldValue { needsDisplay = true } } }
+    /// Makes the change and returns the value the box then shows.
+    var press: () -> Bool = { false }
+    private var pressing = false { didSet { if pressing != oldValue { needsDisplay = true } } }
 
-    /// At text size 12: the Filter button's height.
-    static let height: CGFloat = FilterButton.height
-    static let fontSize: CGFloat = 12
-    /// At either side, before the icon and after the text.
-    static let sidePadding: CGFloat = 4
-    static let iconSize: CGFloat = 13
-    /// Between the icon and the text.
-    static let iconGap: CGFloat = 6
-    static let icon = BoardIcons.grouping
-
-    init(title: String) {
-        self.title = title
-        super.init(frame: .zero)
+    override init(frame: NSRect) {
+        super.init(frame: frame)
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        setAccessibilityRole(.checkBox)
     }
 
     @available(*, unavailable)
@@ -825,32 +591,35 @@ final class DrawnButton: NSControl {
     override var canBecomeKeyView: Bool { false }
     override func becomeFirstResponder() -> Bool { false }
 
-    static func size(_ title: String, k: CGFloat) -> CGSize {
-        let width = (title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize * k)]).width
-        return CGSize(width: (width + (2 * sidePadding + iconSize + iconGap) * k).rounded(.up), height: (height * k).rounded())
+    override var intrinsicContentSize: NSSize {
+        let text = (title as NSString).size(withAttributes: [.font: font])
+        return NSSize(width: Self.titleX + ceil(text.width), height: max(Self.box, ceil(text.height)))
     }
 
-    override var intrinsicContentSize: NSSize { Self.size(title, k: k) }
-
-    override func accessibilityLabel() -> String? { title }
+    override func accessibilityValue() -> Any? { NSNumber(value: isOn ? 1 : 0) }
 
     override func accessibilityPerformPress() -> Bool {
-        press()
+        toggle()
         return true
     }
 
+    private func toggle() {
+        isOn = press()
+        NSAccessibility.post(element: self, notification: .valueChanged)
+    }
+
     override func mouseDown(with event: NSEvent) {
-        pressed = true
+        pressing = true
     }
 
     override func mouseDragged(with event: NSEvent) {
-        pressed = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressing = bounds.contains(convert(event.locationInWindow, from: nil))
     }
 
     override func mouseUp(with event: NSEvent) {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        pressed = false
-        if inside { press() }
+        pressing = false
+        if inside { toggle() }
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -858,94 +627,73 @@ final class DrawnButton: NSControl {
         needsDisplay = true
     }
 
-    /// The icon's square and the text's origin in the bounds.
-    var iconFrame: CGRect {
-        let side = Self.iconSize * k
-        return CGRect(x: Self.sidePadding * k, y: (bounds.height - side) / 2, width: side, height: side)
-    }
-
+    /// The box, 14 points in its 16-point frame, vertically centered: on,
+    /// filled in the label color with the ✓ in the card's color; off, the
+    /// card's color with a gray border. Pressed, a light shade over it.
     override func draw(_ dirtyRect: NSRect) {
-        // Pressed, the label color: the press shows without a ground.
-        let ink = pressed ? Palette.text.nsColor : Palette.secondary.nsColor
-        Shapes.icon(Self.icon, in: iconFrame, color: ink)
-        let font = NSFont.systemFont(ofSize: Self.fontSize * k)
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ink]
-        let size = (title as NSString).size(withAttributes: attributes)
-        let origin = CGPoint(x: iconFrame.maxX + Self.iconGap * k, y: (bounds.height - size.height) / 2)
-        (title as NSString).draw(at: origin, withAttributes: attributes)
+        let frame = CGRect(x: 0, y: (bounds.height - Self.box) / 2, width: Self.box, height: Self.box)
+        let box = frame.insetBy(dx: 1, dy: 1)
+        let path = NSBezierPath(roundedRect: box, xRadius: 3.5, yRadius: 3.5)
+        if isOn {
+            Palette.control.nsColor.setFill()
+            path.fill()
+            let check = NSBezierPath()
+            check.move(to: CGPoint(x: box.minX + 3.2, y: box.midY + 0.2))
+            check.line(to: CGPoint(x: box.minX + 5.8, y: box.maxY - 3.4))
+            check.line(to: CGPoint(x: box.maxX - 3, y: box.minY + 3.4))
+            check.lineWidth = 1.8
+            check.lineCapStyle = .round
+            check.lineJoinStyle = .round
+            Palette.surface.nsColor.setStroke()
+            check.stroke()
+        } else {
+            Palette.surface.nsColor.setFill()
+            path.fill()
+            let edge = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
+            edge.lineWidth = 1
+            Palette.secondary.nsColor.setStroke()
+            edge.stroke()
+        }
+        if pressing {
+            Palette.hoverShade.nsColor.setFill()
+            path.fill()
+        }
+        let text = (title as NSString).size(withAttributes: [.font: font])
+        (title as NSString).draw(
+            at: CGPoint(x: Self.titleX, y: (bounds.height - text.height) / 2),
+            withAttributes: [.font: font, .foregroundColor: Palette.text.nsColor]
+        )
     }
 }
 
-/// `Grouping…` at the right end of All's Filter row, which opens the
-/// Grouping sheet (DESIGN.md, "All", "Grouping settings").
-struct GroupingButton: NSViewRepresentable {
-    static let title = "Grouping\u{2026}"
-    var press: () -> Void
-    @Environment(\.textScale) var k
-
-    func makeNSView(context: Context) -> DrawnButton {
-        let button = DrawnButton(title: Self.title)
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        update(button)
-        return button
-    }
-
-    func updateNSView(_ button: DrawnButton, context: Context) {
-        update(button)
-    }
-
-    private func update(_ button: DrawnButton) {
-        button.press = press
-        button.k = k
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: DrawnButton, context: Context) -> CGSize? {
-        nsView.intrinsicContentSize
-    }
-}
-
-/// A standard checkbox. `press` makes the change and returns the value the
-/// box then shows.
+/// The app-drawn checkbox in SwiftUI. `press` makes the change and returns
+/// the value the box then shows.
 struct CheckBox: NSViewRepresentable {
     var title: String
     var on: Bool
     var press: () -> Bool
     @Environment(\.textScale) var k
 
-    final class Coordinator: NSObject {
-        var press: () -> Bool = { false }
-
-        @objc func pressed(_ sender: NSButton) {
-            sender.state = press() ? .on : .off
-        }
+    func makeNSView(context: Context) -> LabelCheckbox {
+        let box = LabelCheckbox(frame: .zero)
+        box.setContentHuggingPriority(.required, for: .horizontal)
+        box.setContentCompressionResistancePriority(.required, for: .horizontal)
+        update(box)
+        return box
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> NoFocusCheckbox {
-        let button = NoFocusCheckbox(checkboxWithTitle: title, target: context.coordinator, action: #selector(Coordinator.pressed(_:)))
-        button.refusesFirstResponder = true
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        update(button, context: context)
-        return button
+    func updateNSView(_ box: LabelCheckbox, context: Context) {
+        update(box)
     }
 
-    func updateNSView(_ button: NoFocusCheckbox, context: Context) {
-        update(button, context: context)
+    private func update(_ box: LabelCheckbox) {
+        box.press = press
+        box.font = NSFont.systemFont(ofSize: 12 * k)
+        box.title = title
+        box.isOn = on
     }
 
-    private func update(_ button: NoFocusCheckbox, context: Context) {
-        context.coordinator.press = press
-        let font = NSFont.systemFont(ofSize: 12 * k)
-        if button.font != font { button.font = font }
-        if button.title != title { button.title = title }
-        let state: NSControl.StateValue = on ? .on : .off
-        if button.state != state { button.state = state }
-    }
-
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NoFocusCheckbox, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: LabelCheckbox, context: Context) -> CGSize? {
         nsView.intrinsicContentSize
     }
 }
@@ -957,7 +705,7 @@ struct CheckBox: NSViewRepresentable {
 /// (BoardIcons `compactOff`, `compactOn`). The current mode is the selected
 /// segment; the other one switches; the current one does nothing. The
 /// names are the segments' tooltips, shown after 0.4 seconds (QuickTip).
-/// Mouse only, like the Filter's options.
+/// Mouse only, like the Filter row.
 enum DisplayMode: Int, CaseIterable {
     case detailed = 0, compact = 1
 
@@ -966,17 +714,19 @@ enum DisplayMode: Int, CaseIterable {
 }
 
 /// The switch's size at a text scale `k` (text size / 12): the board's
-/// `.dmode .dseg` (26 × 20 points, a 1-point border, 6-point corners, the
-/// 14-point icon) multiplied by `k` as a whole, so the icons keep their
-/// proportion to the bezel at every text size (DESIGN.md, "Screens",
-/// "Constants"). The two segments share the border between them.
+/// `.dmode .dseg` (26 × 22 points and 7-point corners, the frame of the
+/// Filter row's Muted segment, the 14-point icon) multiplied by `k` as a
+/// whole, so the icons keep their proportion to the bezel at every text
+/// size; the border and the icons' lines keep their width, as the Filter
+/// row's (DESIGN.md, "Screens", "Constants"). The two segments share the
+/// border between them.
 struct ModeSwitchLayout: Equatable {
     var k: CGFloat
 
-    var segment: CGSize { CGSize(width: 26 * k, height: 20 * k) }
+    var segment: CGSize { CGSize(width: 26 * k, height: 22 * k) }
     var size: CGSize { CGSize(width: segment.width * 2 - 1, height: segment.height) }
     var icon: CGFloat { 14 * k }
-    var radius: CGFloat { 6 * k }
+    var radius: CGFloat { 7 * k }
 
     /// The frame of a segment in the switch's (flipped) bounds.
     func frame(_ mode: DisplayMode) -> CGRect {
@@ -1066,17 +816,26 @@ final class ModeSwitchView: NSView {
             path.addLine(to: CGPoint(x: box.minX, y: box.minY))
         }
         path.closeSubpath()
-        let fill = on ? Palette.selection.nsColor : Palette.surface.nsColor
-        let stroke = on ? Palette.accentLine.nsColor : Palette.border.nsColor
-        let ink = on ? Palette.accent.nsColor : Palette.secondary.nsColor
+        // On: the gray ground and the label color; off, the tertiary label
+        // color (DESIGN.md, "Colors", "On and selected buttons"); the
+        // border stays the separator.
+        let ink = on ? Palette.text.nsColor : Palette.tertiary.nsColor
         context.addPath(path)
-        context.setFillColor(fill.cgColor)
+        context.setFillColor(Palette.surface.nsColor.cgColor)
         context.fillPath()
+        if on {
+            context.addPath(path)
+            context.setFillColor(Palette.onFill.nsColor.cgColor)
+            context.fillPath()
+        }
+        let stroke = Palette.border.nsColor
         context.addPath(path)
         context.setStrokeColor(stroke.cgColor)
         context.setLineWidth(1)
         context.strokePath()
-        Shapes.icon(mode.icon, in: layout.iconFrame(mode), color: ink)
+        // The lines keep their width at every text size, as the Filter
+        // row's (DESIGN.md, "Constants").
+        Shapes.icon(mode.icon.withLineWidth(mode.icon.lineWidth / layout.k), in: layout.iconFrame(mode), color: ink)
     }
 
     // MARK: Mouse

@@ -129,9 +129,12 @@ stored_enum!(EventKind {
     ChecksFailed = "checks_failed",
     ChecksPassed = "checks_passed",
     Conflicts = "conflicts",
+    ConflictsResolved = "conflicts_resolved",
     Mergeable = "mergeable",
     ReadyForReview = "ready_for_review",
     ConvertedToDraft = "converted_to_draft",
+    AutoMergeEnabled = "auto_merge_enabled",
+    AutoMergeDisabled = "auto_merge_disabled",
     MergeQueueAdded = "merge_queue_added",
     MergeQueueRemoved = "merge_queue_removed",
     MergedClosed = "merged_closed",
@@ -154,9 +157,12 @@ both_ways!(EventKind {
     ChecksFailed,
     ChecksPassed,
     Conflicts,
+    ConflictsResolved,
     Mergeable,
     ReadyForReview,
     ConvertedToDraft,
+    AutoMergeEnabled,
+    AutoMergeDisabled,
     MergeQueueAdded,
     MergeQueueRemoved,
     MergedClosed,
@@ -164,7 +170,7 @@ both_ways!(EventKind {
 });
 
 impl EventKind {
-    pub const ALL: [EventKind; 23] = [
+    pub const ALL: [EventKind; 26] = [
         EventKind::ReviewRequested,
         EventKind::TeamReviewRequested,
         EventKind::Assigned,
@@ -181,9 +187,12 @@ impl EventKind {
         EventKind::ChecksFailed,
         EventKind::ChecksPassed,
         EventKind::Conflicts,
+        EventKind::ConflictsResolved,
         EventKind::Mergeable,
         EventKind::ReadyForReview,
         EventKind::ConvertedToDraft,
+        EventKind::AutoMergeEnabled,
+        EventKind::AutoMergeDisabled,
         EventKind::MergeQueueAdded,
         EventKind::MergeQueueRemoved,
         EventKind::MergedClosed,
@@ -193,8 +202,16 @@ impl EventKind {
     /// The defaults of DESIGN.md, "Row kinds and states": List and Notify.
     pub fn default_cell(self) -> Cell {
         use EventKind::*;
-        let notify =
-            self.has_notify() && !matches!(self, ConvertedToDraft | MergeQueueAdded | MergedClosed);
+        let notify = self.has_notify()
+            && !matches!(
+                self,
+                ConflictsResolved
+                    | ConvertedToDraft
+                    | AutoMergeEnabled
+                    | AutoMergeDisabled
+                    | MergeQueueAdded
+                    | MergedClosed
+            );
         Cell { list: true, notify }
     }
 
@@ -223,9 +240,12 @@ stored_enum!(RowKind {
     ChecksFailed = "checks_failed",
     ChecksPassed = "checks_passed",
     Conflicts = "conflicts",
+    ConflictsResolved = "conflicts_resolved",
     Mergeable = "mergeable",
     ReadyForReview = "ready_for_review",
     ConvertedToDraft = "converted_to_draft",
+    AutoMergeEnabled = "auto_merge_enabled",
+    AutoMergeDisabled = "auto_merge_disabled",
     MergeQueueAdded = "merge_queue_added",
     MergeQueueRemoved = "merge_queue_removed",
     Merged = "merged",
@@ -250,9 +270,12 @@ both_ways!(RowKind {
     ChecksFailed,
     ChecksPassed,
     Conflicts,
+    ConflictsResolved,
     Mergeable,
     ReadyForReview,
     ConvertedToDraft,
+    AutoMergeEnabled,
+    AutoMergeDisabled,
     MergeQueueAdded,
     MergeQueueRemoved,
     Merged,
@@ -278,6 +301,8 @@ impl From<proto::IngestKind> for RowKind {
             I::Approved => Self::Approved,
             I::ReadyForReview => Self::ReadyForReview,
             I::ConvertedToDraft => Self::ConvertedToDraft,
+            I::AutoMergeEnabled => Self::AutoMergeEnabled,
+            I::AutoMergeDisabled => Self::AutoMergeDisabled,
             I::MergeQueueAdded => Self::MergeQueueAdded,
             I::MergeQueueRemoved => Self::MergeQueueRemoved,
             I::Merged => Self::Merged,
@@ -308,9 +333,12 @@ impl RowKind {
             ChecksFailed => EventKind::ChecksFailed,
             ChecksPassed => EventKind::ChecksPassed,
             Conflicts => EventKind::Conflicts,
+            ConflictsResolved => EventKind::ConflictsResolved,
             Mergeable => EventKind::Mergeable,
             ReadyForReview => EventKind::ReadyForReview,
             ConvertedToDraft => EventKind::ConvertedToDraft,
+            AutoMergeEnabled => EventKind::AutoMergeEnabled,
+            AutoMergeDisabled => EventKind::AutoMergeDisabled,
             MergeQueueAdded => EventKind::MergeQueueAdded,
             MergeQueueRemoved => EventKind::MergeQueueRemoved,
             Merged | Closed => EventKind::MergedClosed,
@@ -341,6 +369,7 @@ impl RowKind {
                 | Self::ChecksFailed
                 | Self::ChecksPassed
                 | Self::Conflicts
+                | Self::ConflictsResolved
                 | Self::Mergeable
         )
     }
@@ -370,6 +399,8 @@ impl RowKind {
             Self::Assigned
                 | Self::ReadyForReview
                 | Self::ConvertedToDraft
+                | Self::AutoMergeEnabled
+                | Self::AutoMergeDisabled
                 | Self::Merged
                 | Self::Closed
                 | Self::Reopened
@@ -415,9 +446,12 @@ impl RowKind {
             ChecksFailed => "Checks failed",
             ChecksPassed => "Checks passed",
             Conflicts => "Conflicts",
+            ConflictsResolved => "Conflicts resolved",
             Mergeable => "Mergeable",
             ReadyForReview => "Ready for review",
             ConvertedToDraft => "Converted to draft",
+            AutoMergeEnabled => "Auto-merge enabled",
+            AutoMergeDisabled => "Auto-merge disabled",
             MergeQueueAdded => "Added to merge queue",
             MergeQueueRemoved => "Removed from merge queue",
             Merged => "Merged",
@@ -428,11 +462,11 @@ impl RowKind {
 }
 
 stored_enum!(NotifyState {
-    // Nothing to send, or the record was cleared.
+    // Not worth a notification, or cleared by the check at hand-over.
     None = "none",
-    // Waiting for the app. Becomes a summary if the app was not there.
-    Pending = "pending",
-    Delivered = "delivered",
+    // Worth a notification: an app whose launch is not after the row's
+    // earliest time gets it (DESIGN.md, "Notification decisions").
+    Notify = "notify",
 });
 
 stored_enum!(OwnerKind {
@@ -768,8 +802,6 @@ pub struct AccountRec {
     pub token: TokenRec,
     /// The end of the last fetch run (Updated … ago).
     pub updated_at: Option<i64>,
-    /// The blue dot of the menu bar icon.
-    pub dot: bool,
     pub teams: Vec<TeamRec>,
     pub graphql: Option<LimitRec>,
     pub rest: Option<LimitRec>,
@@ -787,6 +819,10 @@ pub struct PrevValues {
     pub checks: Checks,
     pub base_status: BaseStatus,
     pub mergeable: bool,
+    /// When the status fetch that saw these values was applied: a change
+    /// found by the next one happened after it. 0 when unknown (values saved
+    /// before schema version 13), which is before any launch of the app.
+    pub checked_at: i64,
 }
 
 /// The setting of one PR. DESIGN.md, "Mute": none, Mute or Unmute. Mute is
@@ -955,9 +991,22 @@ pub struct RowRec {
     /// When the row was made.
     pub made_at: i64,
     pub notify: NotifyState,
+    /// The earliest time the event can have happened, for a row timed by
+    /// its detection (state changes, Reactions): the previous check that
+    /// saw the old value. `None` for a row timed by GitHub, whose
+    /// `occurred_at` is that time. DESIGN.md, "Notification decisions".
+    pub since: Option<i64>,
 }
 
-/// DESIGN.md, "Dismiss record": an open PR that left the Dismissed list.
+impl RowRec {
+    /// The earliest time the row's event can have happened: an app launched
+    /// after it does not notify the row.
+    pub fn earliest(&self) -> i64 {
+        self.since.unwrap_or(self.occurred_at)
+    }
+}
+
+/// DESIGN.md, "Remove record": an open PR that left the Dismissed list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DismissRecord {
     /// `<account>:<node id>`, the key the PR had.
@@ -978,6 +1027,9 @@ pub struct Baseline {
     pub key: String,
     pub pr: String,
     pub counts: BTreeMap<String, u32>,
+    /// When these counts were taken: a Reaction counted against them came
+    /// after it. 0 when unknown (saved before schema version 13).
+    pub checked_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

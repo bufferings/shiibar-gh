@@ -96,11 +96,7 @@ pub struct Engine {
     rows_by_pr: HashMap<String, Vec<String>>,
     /// PR keys with deleted rows (`older_rows`).
     pruned_prs: HashSet<String>,
-    /// Accounts with an open popover or window. Never saved.
-    open: BTreeSet<String>,
-    /// Rows with a notification written to a connection but not confirmed.
-    in_flight: BTreeSet<String>,
-    /// Rows made since the last hand-over that want an individual notification.
+    /// Rows made since the last hand-over that are worth a notification.
     fresh: Vec<String>,
     notification_seq: u64,
     /// The time warnings and rows are judged against; the daemon sets it
@@ -223,8 +219,6 @@ impl Engine {
             dirty: Dirty::default(),
             rows_by_pr,
             pruned_prs,
-            open: BTreeSet::new(),
-            in_flight: BTreeSet::new(),
             fresh: Vec::new(),
             notification_seq: 0,
             clock: Now {
@@ -531,40 +525,6 @@ impl Engine {
         owner.events.cell(row.kind.event()).list
     }
 
-    /// DESIGN.md, "How unread rows go away": the blue unread rows of the
-    /// account's cards in the lists.
-    fn blue_rows(&self, account: &str) -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
-        for pr in self.data.prs.values().filter(|p| p.account == account) {
-            if !self.in_lists(pr) {
-                continue;
-            }
-            let Some(owner) = self.owner_of(pr) else {
-                continue;
-            };
-            for row in self.rows_of(&pr.key) {
-                if row.unread && self.row_shown(row, owner) && !self.row_muted(row, pr) {
-                    out.insert(row.id.clone());
-                }
-            }
-        }
-        out
-    }
-
-    /// The menu bar dot goes up when blue unread rows appeared, unless the
-    /// popover or window is open.
-    fn raise_dot_if_new(&mut self, account: &str, before: &BTreeSet<String>) {
-        if self.open.contains(account) {
-            return;
-        }
-        let after = self.blue_rows(account);
-        if after.difference(before).next().is_some()
-            && let Some(record) = self.account_mut(account)
-        {
-            record.dot = true;
-        }
-    }
-
     // ------------------------------------------------------ awaiting review
 
     /// DESIGN.md, "Awaiting review": an open, readable PR the account did
@@ -845,6 +805,47 @@ impl Engine {
             .collect())
     }
 
+    /// `list`'s `hidden` (the app's): the PRs of these accounts the daemon
+    /// keeps but does not list, a disabled owner's PR or an unreadable PR,
+    /// with every row they hold. The app forgets a card's memories only
+    /// when its PR is in neither `cards` nor `hidden` (DESIGN.md, "Wire
+    /// format", "Opening and closing a card").
+    pub fn hidden_cards(&self, account: Option<&str>) -> Result<Vec<proto::HiddenCard>> {
+        let accounts = self.accounts_named(account)?;
+        let mut out: Vec<proto::HiddenCard> = self
+            .data
+            .prs
+            .values()
+            .filter(|pr| accounts.contains(&pr.account) && self.shown_owner(pr).is_none())
+            .map(|pr| proto::HiddenCard {
+                id: pr.key.clone(),
+                row_ids: self.rows_of(&pr.key).map(|row| row.id.clone()).collect(),
+            })
+            .collect();
+        out.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(out)
+    }
+
+    /// `list`'s `hidden` and `held_rows` (the app's): the PRs kept but not
+    /// listed with their rows, and every row of the listed PRs, List-off
+    /// kinds included (DESIGN.md, "Wire format", "Row body").
+    pub fn kept_rows(
+        &self,
+        account: Option<&str>,
+    ) -> Result<(Vec<proto::HiddenCard>, Vec<String>)> {
+        let hidden = self.hidden_cards(account)?;
+        let accounts = self.accounts_named(account)?;
+        let mut held: Vec<String> = self
+            .data
+            .prs
+            .values()
+            .filter(|pr| accounts.contains(&pr.account) && self.shown_owner(pr).is_some())
+            .flat_map(|pr| self.rows_of(&pr.key).map(|row| row.id.clone()))
+            .collect();
+        held.sort();
+        Ok((hidden, held))
+    }
+
     /// `activity`: the rows of the cards that are not dismissed.
     pub fn activity(&self, args: &ActivityArgs, now: &Now) -> Result<Vec<proto::Row>> {
         let accounts = self.accounts_named(args.account.as_deref())?;
@@ -1017,7 +1018,7 @@ impl Engine {
         // owner's watch started: the review requests still open become rows.
         let mut first_fetch = BTreeSet::new();
         // PRs that show only through a return trigger: closed ones the core
-        // did not know, those with a Dismiss record, and open ones only a
+        // did not know, those with a Remove record, and open ones only a
         // team mention search found.
         let mut quiet: BTreeSet<String> = BTreeSet::new();
         let mut prs = ingest.prs;
@@ -1049,7 +1050,7 @@ impl Engine {
                 }
                 None => {
                     // DESIGN.md, "API usage": a closed PR, a PR with a
-                    // Dismiss record, and an open PR found only by a team
+                    // Remove record, and an open PR found only by a team
                     // mention search show only through a return trigger.
                     let candidate = self.data.records.contains_key(&key)
                         || incoming.state != proto::PrState::Open
@@ -1188,7 +1189,7 @@ impl Engine {
     }
 
     /// DESIGN.md, "API usage": a closed PR the core does not know, a PR with
-    /// only a Dismiss record, or an open PR found only by a team mention
+    /// only a Remove record, or an open PR found only by a team mention
     /// search, is taken only when one of its events makes a return trigger
     /// row (List on, inside the event window).
     fn would_return(
@@ -1230,6 +1231,7 @@ impl Engine {
             checks: record.checks,
             base_status: record.base_status,
             mergeable: record.mergeable,
+            checked_at: now.at,
         });
         if closed {
             record.closed_at = Some(now.at);
@@ -1252,13 +1254,6 @@ impl Engine {
         let key = join_key(account, &p.id);
         let Some(existing) = self.data.prs.get(&key).cloned() else {
             return;
-        };
-        // A PR readable again raises the dot like a Restore (DESIGN.md,
-        // "When cards show, and watching").
-        let before = if existing.unreadable {
-            self.blue_rows(account)
-        } else {
-            BTreeSet::new()
         };
         let dismissed = existing.dismissed_at.is_some();
         let mut record = pr_from(account, p, Some(&existing));
@@ -1300,6 +1295,7 @@ impl Engine {
                 checks: record.checks,
                 base_status: record.base_status,
                 mergeable: record.mergeable,
+                checked_at: now.at,
             })
         };
         record.watch_reset = false;
@@ -1313,9 +1309,6 @@ impl Engine {
                     pr.settled_head = pr.head_oid.clone();
                 }
             }
-        }
-        if existing.unreadable {
-            self.raise_dot_if_new(account, &before);
         }
     }
 
@@ -1350,6 +1343,14 @@ impl Engine {
             {
                 made.push((RowKind::Conflicts, None, pr.link_base.clone()));
             }
+            // Base leaving `conflicts`; a Mergeable row of the same fetch
+            // stands for it, as for Checks passed.
+            if prev.base_status == BaseStatus::Conflicts
+                && pr.base_status != BaseStatus::Conflicts
+                && !mergeable
+            {
+                made.push((RowKind::ConflictsResolved, None, pr.link_base.clone()));
+            }
             if prev.review != Review::ChangesRequested && pr.review == Review::ChangesRequested {
                 made.push((
                     RowKind::ChangesRequested,
@@ -1377,6 +1378,9 @@ impl Engine {
                     text,
                     url,
                     occurred_at: now.at,
+                    // DESIGN.md, "Notification decisions": the change
+                    // happened after the status fetch that saw the old value.
+                    since: Some(prev.checked_at),
                     ..row_defaults()
                 },
                 Making::default(),
@@ -1517,13 +1521,16 @@ impl Engine {
             return;
         };
         let baseline_key = join_key(account, &reaction.comment_id);
+        // With the counts, the earliest time a Reaction counted against them
+        // can have come (DESIGN.md, "Notification decisions"): when they were
+        // taken, or when the comment was published for one counted from zero.
         let base = match self.data.baselines.get(&baseline_key) {
-            Some(baseline) => Some(baseline.counts.clone()),
+            Some(baseline) => Some((baseline.counts.clone(), baseline.checked_at)),
             None if reaction.comment_created_at < owner.watch_started_at => None,
-            None => Some(BTreeMap::new()),
+            None => Some((BTreeMap::new(), reaction.comment_created_at)),
         };
         if reaction.watching
-            && let Some(base) = base
+            && let Some((base, since)) = base
         {
             for (content, count) in &reaction.counts {
                 let delta = count.saturating_sub(base.get(content).copied().unwrap_or(0));
@@ -1544,6 +1551,7 @@ impl Engine {
                         url: reaction.url.clone(),
                         occurred_at: now.at,
                         comment_id: Some(reaction.comment_id.clone()),
+                        since: Some(since),
                         ..row_defaults()
                     },
                     Making::default(),
@@ -1557,12 +1565,13 @@ impl Engine {
                 key: baseline_key,
                 pr: key,
                 counts: reaction.counts,
+                checked_at: now.at,
             },
         );
     }
 
     /// DESIGN.md, "API usage": a search hit of a dismissed card or of a
-    /// Dismiss record. Without a return, the kept `updatedAt` moves on to the
+    /// Remove record. Without a return, the kept `updatedAt` moves on to the
     /// hit's, and a record of a closed PR goes.
     fn apply_hit(&mut self, account: &str, hit: &proto::SearchHit) {
         let key = join_key(account, &hit.id);
@@ -1636,26 +1645,18 @@ impl Engine {
             && !muted
             && pr.dismissed_at.is_none();
         row.notify = if notifies {
-            NotifyState::Pending
+            NotifyState::Notify
         } else {
             NotifyState::None
         };
-        let blue = row.unread && !muted && self.in_lists(pr);
         // DESIGN.md, "Dismiss": known merged or closed when the row is made,
         // by a status, or by the events of a PR that comes back from Dismiss
         // before its status is fetched again.
         let after_close =
             (pr.closed_at.is_some() || pr.seen_closed) && cell.list && row.kind.keeps_after_close();
-        let account = pr.account.clone();
         let key = pr.key.clone();
-        if row.notify == NotifyState::Pending {
+        if row.notify == NotifyState::Notify {
             self.fresh.push(row.id.clone());
-        }
-        if blue
-            && !self.open.contains(&account)
-            && let Some(account) = self.account_mut(&account)
-        {
-            account.dot = true;
         }
         if after_close && let Some(pr) = self.pr_mut(&key) {
             pr.keep_after_close = true;
@@ -1703,7 +1704,6 @@ impl Engine {
         for id in drop {
             self.data.rows.remove(&id);
             self.dirty.rows.insert(id.clone());
-            self.in_flight.remove(&id);
             self.data.deleted_rows.insert(id.clone(), key.to_string());
             self.dirty.deleted_rows.insert(id.clone());
             if let Some(list) = self.rows_by_pr.get_mut(key) {
@@ -1740,21 +1740,14 @@ impl Engine {
         Ok(())
     }
 
-    /// Unread falls, and a notification not handed over yet is cleared:
-    /// a read row is neither notified later nor counted in a summary.
+    /// Unread falls. A read row is not notified any more: the check at
+    /// hand-over passes unread rows only.
     fn mark_read(&mut self, id: &str) {
-        let Some(row) = self.data.rows.get(id) else {
-            return;
-        };
-        let waiting = row.notify == NotifyState::Pending && !self.in_flight.contains(id);
-        if !row.unread && !waiting {
+        if !self.data.rows.get(id).is_some_and(|row| row.unread) {
             return;
         }
         if let Some(row) = self.row_mut(id) {
             row.unread = false;
-            if waiting {
-                row.notify = NotifyState::None;
-            }
         }
     }
 
@@ -1782,31 +1775,6 @@ impl Engine {
         Ok(())
     }
 
-    pub fn popover_opened(&mut self, account: &str) -> Result<()> {
-        let id = self.account_id(account)?;
-        self.open.insert(id.clone());
-        if let Some(account) = self.account_mut(&id) {
-            account.dot = false;
-        }
-        Ok(())
-    }
-
-    /// The popover closed: the automatic Dismiss and the end of the
-    /// Dismissed list held while it was open happen now. Unread stays.
-    pub fn popover_closed(&mut self, account: &str) -> Result<()> {
-        let id = self.account_id(account)?;
-        self.open.remove(&id);
-        let now = self.clock.clone();
-        self.settle(&now);
-        Ok(())
-    }
-
-    /// The connection of the app went away, or the daemon just started: the
-    /// open state ends without counting as `popover_closed`.
-    pub fn app_disconnected(&mut self) {
-        self.open.clear();
-    }
-
     /// The periodic pass.
     pub fn tick(&mut self, now: &Now) {
         self.clock = now.clone();
@@ -1832,18 +1800,19 @@ impl Engine {
     // ------------------------------------------------------- notifications
 
     /// The check at hand-over: returns the account and owner when the row
-    /// may still be notified, and clears the record otherwise. DESIGN.md,
+    /// may still be notified, and clears the decision otherwise. DESIGN.md,
     /// "Notification decisions".
     fn gate(&mut self, row_id: &str) -> Option<(String, String)> {
         let row = self.data.rows.get(row_id)?;
-        if row.notify != NotifyState::Pending || self.in_flight.contains(row_id) {
+        if row.notify != NotifyState::Notify {
             return None;
         }
         let pr = self.data.prs.get(&row.pr)?;
         let target = self
             .enabled_owner_of(pr)
             .filter(|owner| {
-                !pr.unreadable
+                row.unread
+                    && !pr.unreadable
                     && owner.notify
                     && pr.dismissed_at.is_none()
                     && !self.row_muted(row, pr)
@@ -1862,30 +1831,76 @@ impl Engine {
         format!("n-{}-{}", now.at, self.notification_seq)
     }
 
-    /// What goes to the app after this command. Without an app the rows
-    /// stay undelivered for the summary after it reconnects.
-    pub fn take_notifications(
+    /// The rows worth a notification made since the last call. Each goes to
+    /// the connections through [`Engine::notifications`]; without one it
+    /// waits in the database for [`Engine::backlog`].
+    pub fn take_fresh(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.fresh)
+    }
+
+    /// The notifications of these rows for a connection whose notifications
+    /// start at `since` (DESIGN.md, "Notification decisions": an event before
+    /// the app's launch is not notified), grouped as one delivery.
+    pub fn notifications(
         &mut self,
-        app_connected: bool,
+        ids: &[String],
+        since: i64,
         now: &Now,
     ) -> Vec<proto::Notification> {
-        let fresh = std::mem::take(&mut self.fresh);
-        if !app_connected {
-            return Vec::new();
+        let mut passed = Vec::new();
+        for id in ids {
+            let Some(target) = self.gate(id) else {
+                continue;
+            };
+            if self
+                .data
+                .rows
+                .get(id)
+                .is_some_and(|row| row.earliest() >= since)
+            {
+                passed.push((id.clone(), target));
+            }
         }
-        self.deliver(fresh, now)
+        self.deliver(passed, now)
+    }
+
+    /// What a connection gets when it subscribes: the rows worth a
+    /// notification whose events are not before `since`, still unread and
+    /// still kept, except those in `shown` (the app showed them since its
+    /// launch), grouped as one delivery. DESIGN.md, "Notification decisions".
+    pub fn backlog(
+        &mut self,
+        since: i64,
+        shown: &BTreeSet<String>,
+        now: &Now,
+    ) -> Vec<proto::Notification> {
+        let ids: Vec<String> = self
+            .data
+            .rows
+            .values()
+            .filter(|row| {
+                row.notify == NotifyState::Notify
+                    && row.unread
+                    && row.earliest() >= since
+                    && !shown.contains(&row.id)
+            })
+            .map(|row| row.id.clone())
+            .collect();
+        self.notifications(&ids, since, now)
     }
 
     /// DESIGN.md, "macOS notifications": per owner, one would-be individual
     /// notification goes out as it is, two or more become one summary. The
     /// Reaction rows of one comment from one fetch are one notification.
-    fn deliver(&mut self, ids: Vec<String>, now: &Now) -> Vec<proto::Notification> {
+    /// The rows already passed the check at hand-over.
+    fn deliver(
+        &mut self,
+        passed: Vec<(String, (String, String))>,
+        now: &Now,
+    ) -> Vec<proto::Notification> {
         type Target = (String, String);
         let mut groups: Vec<(Target, Vec<String>)> = Vec::new();
-        for id in ids {
-            let Some(target) = self.gate(&id) else {
-                continue;
-            };
+        for (id, target) in passed {
             let same_fetch = |row: &RowRec| (row.comment_id.clone(), row.occurred_at);
             let reaction = self
                 .data
@@ -1927,19 +1942,6 @@ impl Engine {
         out
     }
 
-    /// What an app gets when it connects: undelivered rows, grouped like any
-    /// delivery (DESIGN.md, "Notification decisions").
-    pub fn pending_summaries(&mut self, now: &Now) -> Vec<proto::Notification> {
-        let pending: Vec<String> = self
-            .data
-            .rows
-            .values()
-            .filter(|row| row.notify == NotifyState::Pending && !self.in_flight.contains(&row.id))
-            .map(|row| row.id.clone())
-            .collect();
-        self.deliver(pending, now)
-    }
-
     fn owner_name(&self, owner: &str) -> String {
         self.data
             .owners
@@ -1969,7 +1971,6 @@ impl Engine {
             plural(rows.len(), "new event", "new events")
         );
         let subtitle = format!("{name} · in {}", plural(pr_count, "PR", "PRs"));
-        self.in_flight.extend(rows.iter().cloned());
         proto::Notification {
             id: self.next_notification_id(now),
             kind: Lenient::Known(proto::NotificationType::Summary),
@@ -2012,7 +2013,6 @@ impl Engine {
         let subtitle = format!("{}/{} #{} · {}", pr.owner, pr.repo, pr.number, pr.title);
         let key = pr.display_key();
         let url = row.url.clone();
-        self.in_flight.extend(rows.iter().cloned());
         Some(proto::Notification {
             id: self.next_notification_id(now),
             kind: Lenient::Known(proto::NotificationType::Single),
@@ -2025,29 +2025,6 @@ impl Engine {
             subtitle: Some(subtitle),
             body,
         })
-    }
-
-    /// The notification of these rows reached the app.
-    pub fn mark_delivered(&mut self, rows: &[String]) {
-        for id in rows {
-            self.in_flight.remove(id);
-            let pending = self
-                .data
-                .rows
-                .get(id)
-                .is_some_and(|row| row.notify == NotifyState::Pending);
-            if pending && let Some(row) = self.row_mut(id) {
-                row.notify = NotifyState::Delivered;
-            }
-        }
-    }
-
-    /// The notification of these rows did not reach the app: they stay
-    /// undelivered and join the next summary.
-    pub fn delivery_failed(&mut self, rows: &[String]) {
-        for id in rows {
-            self.in_flight.remove(id);
-        }
     }
 }
 
@@ -2177,6 +2154,7 @@ fn row_defaults() -> RowRec {
         listed: true,
         made_at: 0,
         notify: NotifyState::None,
+        since: None,
     }
 }
 

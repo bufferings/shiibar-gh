@@ -814,6 +814,30 @@ pub fn events(input: &EventInput<'_>, ctx: Ctx<'_>) -> EventOutput {
                     .map_or_else(|| pr_url.clone(), str::to_string);
                 out.events.push(event(kind, url, actor, None));
             }
+            // DESIGN.md, "Auto-merge enabled and Auto-merge disabled rows":
+            // the three enablings (one per merge method) are one kind; the
+            // disabling carries `reason` as its body, none when null or
+            // empty. The four types have no URL: the rows open the PR page.
+            Some("AutoMergeEnabledEvent" | "AutoSquashEnabledEvent" | "AutoRebaseEnabledEvent") => {
+                out.events.push(event(
+                    IngestKind::AutoMergeEnabled,
+                    pr_url.clone(),
+                    actor,
+                    None,
+                ))
+            }
+            Some("AutoMergeDisabledEvent") => {
+                let reason = item["reason"]
+                    .as_str()
+                    .filter(|r| !r.is_empty())
+                    .map(str::to_string);
+                out.events.push(event(
+                    IngestKind::AutoMergeDisabled,
+                    pr_url.clone(),
+                    actor,
+                    reason,
+                ))
+            }
             // `ReopenedEvent` has no URL: the row opens the PR page.
             Some("ReopenedEvent") => {
                 out.events

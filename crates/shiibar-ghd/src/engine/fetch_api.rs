@@ -278,7 +278,7 @@ impl Engine {
             teams: record.teams.clone(),
             status_interval_minutes: self.data.config.status_interval_minutes,
             discovery_days: DISCOVERY_DAYS,
-            // DESIGN.md, "Dismiss record": PRs that show only through a
+            // DESIGN.md, "Remove record": PRs that show only through a
             // return trigger, with the `updatedAt` an event fetch needs to
             // pass.
             records: self

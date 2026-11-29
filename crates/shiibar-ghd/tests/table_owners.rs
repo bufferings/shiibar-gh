@@ -517,7 +517,7 @@ fn unknown_config_keys_are_invalid() {
 }
 
 #[test]
-fn a_disabled_owner_reports_no_count_and_the_dot_returns_on_enable() {
+fn a_disabled_owner_reports_no_count_and_counts_again_on_enable() {
     let mut h = H::new();
     let e = h.ev("E_1", "PR_1", IngestKind::Comment);
     h.push(
@@ -528,12 +528,12 @@ fn a_disabled_owner_reports_no_count_and_the_dot_returns_on_enable() {
         vec![e],
         vec![],
     );
-    assert_eq!((h.owner(ORG).pr_count, h.dot()), (1, true));
+    assert_eq!(h.owner(ORG).pr_count, 1);
     let org = h.owner_id(ORG);
     h.engine.owner_enable(&org, false, &h.now.clone());
     assert_eq!(h.owner(ORG).pr_count, 0);
     h.engine.owner_enable(&org, true, &h.now.clone());
-    assert_eq!((h.owner(ORG).pr_count, h.dot()), (1, true));
+    assert_eq!(h.owner(ORG).pr_count, 1);
 }
 
 #[test]
@@ -584,7 +584,7 @@ fn a_pr_owner_finds_its_owner_in_any_case() {
 }
 
 #[test]
-fn owner_filters_and_popovers_find_their_target_in_any_case() {
+fn owner_filters_and_reads_find_their_target_in_any_case() {
     let mut h = H::new();
     h.prs(vec![pr("PR_1")]);
     let named = ListArgs {
@@ -598,12 +598,9 @@ fn owner_filters_and_popovers_find_their_target_in_any_case() {
         ..ActivityArgs::default()
     });
     assert!(activity.is_empty());
-    h.engine.popover_opened("ME").unwrap();
     let e = h.ev("E_1", "PR_1", IngestKind::Comment);
     h.events(vec![e]);
-    assert!(!h.dot(), "the open state reached the same account");
     h.read(&["E_1"]);
-    h.engine.popover_closed("Me").unwrap();
     assert!(!h.row("E_1").unread);
     assert!(h.engine.read_all("mE").is_ok(), "read_all takes any case");
     assert!(not_found(h.engine.list(
@@ -616,54 +613,10 @@ fn owner_filters_and_popovers_find_their_target_in_any_case() {
 }
 
 #[test]
-fn a_readable_again_pr_raises_the_dot_for_unread_rows() {
-    // (name, unread row, dismissed, popover open, dot afterwards)
-    let cases = [
-        ("unread row", true, false, false, true),
-        ("nothing unread", false, false, false, false),
-        ("popover open", true, false, true, false),
-        ("still dismissed", true, true, false, false),
-    ];
-    for (name, unread, dismissed, open, want) in cases {
-        let mut h = H::new();
-        let e = h.ev("E_1", "PR_1", IngestKind::Comment);
-        h.push(vec![pr("PR_1")], vec![e], vec![]);
-        if !unread {
-            h.read(&["E_1"]);
-        }
-        if dismissed {
-            h.dismiss(&key("PR_1")).unwrap();
-        }
-        h.open();
-        h.close();
-        assert!(!h.dot(), "{name}: cleared by opening");
-        h.missing("PR_1");
-        if open {
-            h.open();
-        }
-        h.prs(vec![pr("PR_1")]);
-        assert_eq!(h.dot(), want, "{name}");
-    }
-}
-
-#[test]
-fn an_ordinary_fetch_of_a_readable_pr_does_not_raise_the_dot() {
-    let mut h = H::new();
-    let e = h.ev("E_1", "PR_1", IngestKind::Comment);
-    h.push(vec![pr("PR_1")], vec![e], vec![]);
-    h.open();
-    h.close();
-    h.prs(vec![pr("PR_1")]);
-    assert!(!h.dot());
-}
-
-#[test]
 fn a_pr_both_missing_and_fetched_in_one_ingest_stays_readable() {
     let mut h = H::new();
     let e = h.ev("E_1", "PR_1", IngestKind::Comment);
     h.push(vec![pr("PR_1")], vec![e], vec![]);
-    h.open();
-    h.close();
     let ingest = Ingest {
         missing_pr_ids: vec!["PR_1".into()],
         prs: vec![pr("PR_1")],
@@ -671,7 +624,6 @@ fn a_pr_both_missing_and_fetched_in_one_ingest_stays_readable() {
     };
     h.engine.ingest(ACCOUNT, ingest, &h.now).unwrap();
     assert!(h.visible("PR_1"));
-    assert!(!h.dot(), "it never went away");
 }
 
 #[test]

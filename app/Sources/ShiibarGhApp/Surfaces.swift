@@ -51,6 +51,14 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     var onPinsChanged: ((_ closing: String?) -> Void)?
     /// A popover is being replaced by another one (`toggle`).
     private var replacingPopover = false
+    /// The app is closing the popover itself (`closePopoverInCode`).
+    private var closingInCode = false
+    /// The switch to a regular app in progress (`ActivationSwitch`).
+    private var activationSwitch = ActivationSwitch()
+    /// Whether a window is the Settings window (set by the app delegate).
+    var isSettings: ((NSWindow) -> Bool)?
+    /// Which account's window counts as open (`WindowFocus`).
+    private var windowFocus = WindowFocus()
     /// The popover closed on the press of a menu bar icon and its close is
     /// reported after that icon's action (`SurfaceRules.popoverCloseWaitsForIcon`).
     private var closeAwaitsIcon = false
@@ -88,8 +96,8 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in DispatchQueue.main.async { self?.update() } }
             .store(in: &cancellables)
-        // The dot follows the accent color: `show` sets a new image only if
-        // the color it resolves to changed.
+        // The dot's blue follows the system colors (Increase contrast):
+        // `show` sets a new image only if the color it resolves to changed.
         SystemColors.changed
             .sink { [weak self] in DispatchQueue.main.async { self?.update() } }
             .store(in: &cancellables)
@@ -99,7 +107,16 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { [weak self] size in
-                guard let self, self.popover.isShown, self.popoverAccount != nil else { return }
+                guard let self else { return }
+                // A window keeps its size, widened to the least width of the
+                // new text size (DESIGN.md, "Open in window"); `$textSize`
+                // sends before the value changes, so after it.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        for panel in self.panels.values { self.window(panel, needs: panel.contentMinSize.height) }
+                    }
+                }
+                guard self.popover.isShown, self.popoverAccount != nil else { return }
                 // The height stays (DESIGN.md, "Screens": the text size does
                 // not change it).
                 self.popover.contentSize = NSSize(width: CGFloat(TextSize.width(size)), height: self.popover.contentSize.height)
@@ -114,10 +131,49 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         // app stops being active, and `popoverShouldClose` is not called;
         // this notification is still sent.
         NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.appResignedActive() } }
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    // Deferred during the switch to a regular app (`ActivationSwitch`).
+                    guard let self, self.activationSwitch.resigned() else { return }
+                    self.appResignedActive()
+                    self.focusMoved(to: .inactive)
+                }
+            }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.becameActiveAt = ProcessInfo.processInfo.systemUptime } }
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.becameActiveAt = ProcessInfo.processInfo.systemUptime
+                    self?.activationSwitch.becameActive()
+                }
+            }
+            .store(in: &cancellables)
+        // The window's open state follows the key window of the whole app
+        // (`WindowFocus`): Settings keeps it open. A menu's window takes the
+        // key while a menu with view items shows (the Group menu,
+        // GroupMenu.swift): that is not a move of the focus.
+        NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
+            .sink { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self, let window = note.object as? NSWindow else { return }
+                    self.focusMoved(to: self.focusKey(window))
+                }
+            }
+            .store(in: &cancellables)
+        // A window of the app resigning with no window taking the key while
+        // the app stays active (a window minimized or closed, Settings
+        // closed while the window it was opened from is on another Space):
+        // the focus is on no window, so no window counts as open. Another
+        // window taking the key reports itself above.
+        NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)
+            .sink { [weak self] _ in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard let self, NSApp.keyWindow == nil, !self.activationSwitch.inProgress, self.menusTracking == 0 else { return }
+                        self.focusMoved(to: NSApp.isActive ? .other : .inactive)
+                    }
+                }
+            }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
             .sink { [weak self] _ in MainActor.assumeIsolated { self?.menusTracking += 1 } }
@@ -142,7 +198,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// (`.applicationDefined`) stays; a window is not a popover and stays.
     func appResignedActive() {
         guard SurfaceRules.closesPopoverOnResign(shown: popover.isShown, measuring: popover.behavior == .applicationDefined) else { return }
-        popover.performClose(nil)
+        closePopoverInCode()
     }
 
     func applyAppearance(_ name: NSAppearance.Name) {
@@ -188,7 +244,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         let ids = accounts.map(\.id)
         for id in items.keys where !ids.contains(id) {
             if let item = items.removeValue(forKey: id) { remove(item) }
-            if popoverAccount == id { popover.performClose(nil) }
+            if popoverAccount == id { closePopoverInCode() }
         }
         for id in panels.keys where !ids.contains(id) {
             panels[id]?.close()
@@ -206,8 +262,8 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         for account in accounts.reversed() {
             let item = items[account.id] ?? makeItem(account.id)
             show(
-                item, color: account.accountColor, marks: MenuBarMarks(account),
-                label: MenuBarMarks.accessibilityLabel(account), toolTip: account.login
+                item, color: account.accountColor, marks: MenuBarMarks(account, dot: app.dots.contains(account.id)),
+                label: MenuBarMarks.accessibilityLabel(account, dot: app.dots.contains(account.id)), toolTip: account.login
             )
         }
         if SurfaceRules.showsAppIcon(accounts) {
@@ -228,7 +284,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         } else if let fallback {
             remove(fallback)
             self.fallback = nil
-            if popoverAccount == nil { popover.performClose(nil) }
+            if popoverAccount == nil { closePopoverInCode() }
         }
     }
 
@@ -239,7 +295,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         let appearance = button.effectiveAppearance
         let dot = MenuBarImage.dotColor(for: appearance)
         let look = StatusItemLook(
-            dark: appearance.isDark, color: color, marks: marks, accent: MenuBarImage.components(dot),
+            dark: appearance.isDark, color: color, marks: marks, dotColor: MenuBarImage.components(dot),
             accessibilityLabel: label, toolTip: toolTip
         )
         let change = looks.update(id, to: look)
@@ -293,11 +349,11 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         guard !blocked else { return }
         if popover.isShown {
             if popoverAccount == nil {
-                popover.performClose(nil)
+                closePopoverInCode()
                 return
             }
             replacingPopover = true
-            popover.performClose(nil)
+            closePopoverInCode()
         }
         present(account: nil, from: sender)
         replacingPopover = false
@@ -437,7 +493,48 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     }
 
     func closePopover() {
+        closePopoverInCode()
+    }
+
+    /// Every close the app asks for itself goes through here, so that
+    /// `popoverShouldClose` lets it go ahead (`SurfaceRules.allowsPopoverClose`).
+    private func closePopoverInCode() {
+        closingInCode = true
+        defer { closingInCode = false }
         popover.performClose(nil)
+    }
+
+    /// DESIGN.md, "UI": a `.transient` popover closes by itself when
+    /// another window of the app becomes key or is pressed; not while the
+    /// switch to a regular app is in progress (`ActivationSwitch`). A menu
+    /// with view items (the Group menu) does not ask it to close.
+    nonisolated func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        MainActor.assumeIsolated {
+            SurfaceRules.allowsPopoverClose(inCode: closingInCode, switching: activationSwitch.inProgress)
+        }
+    }
+
+    // MARK: - Switching to a regular app
+
+    /// Becoming a regular app bounces activation through the Dock
+    /// (`AppDelegate.regularWindowOpened`): before the Dock is activated.
+    func activationSwitchBegan() {
+        activationSwitch.began()
+    }
+
+    /// The app's own activation call after the bounce. The switch ends at
+    /// the next `didBecomeActive`, or 1 second later at the latest: then a
+    /// resign deferred meanwhile closes the popover if the app is not
+    /// active.
+    func activationSwitchReactivating() {
+        activationSwitch.reactivating()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.activationSwitch.deadline(active: NSApp.isActive) else { return }
+                self.appResignedActive()
+                self.focusMoved(to: .inactive)
+            }
+        }
     }
 
     nonisolated func popoverDidClose(_ notification: Notification) {
@@ -521,8 +618,8 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         guard let panel = panels[account] else { return nil }
         return WindowFacts(
             appActive: NSApp.isActive, becameActiveAt: becameActiveAt, key: panel.isKeyWindow, becameKeyAt: becameKeyAt[account],
-            sheetKey: panel.attachedSheet?.isKeyWindow == true, miniaturized: panel.isMiniaturized, onActiveSpace: panel.isOnActiveSpace,
-            attachedSheet: panel.attachedSheet != nil
+            sheetKey: panel.attachedSheet?.isKeyWindow == true, miniaturized: panel.isMiniaturized,
+            onActiveSpace: panel.isOnActiveSpace, attachedSheet: panel.attachedSheet != nil
         )
     }
 
@@ -530,7 +627,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         guard let button = items[account]?.button else { return false }
         if popover.isShown {
             replacingPopover = true
-            popover.performClose(nil)
+            closePopoverInCode()
         }
         present(account: account, from: button)
         replacingPopover = false
@@ -575,8 +672,9 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         panel.contentViewController = SurfaceViewController(root)
         panel.setContentSize(NSSize(width: popoverWidth, height: Self.popoverHeight))
         // The smallest window (the surface's SwiftUI content no longer sets
-        // it, SurfaceRoot).
-        panel.contentMinSize = NSSize(width: 300, height: 300)
+        // it, SurfaceRoot): the Filter row's width for the text size
+        // (DESIGN.md, "Open in window", "Minimum width").
+        panel.contentMinSize = NSSize(width: minimumWindowWidth, height: SurfaceHeight.floor)
         panel.identifier = NSUserInterfaceItemIdentifier(account)
         panel.delegate = self
         if let saved = app.store.windowFrame(account: account) {
@@ -588,8 +686,8 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             panel.center()
         }
         panels[account] = panel
-        // Never under the least height for the text size (the open
-        // options and the list's minimum): raised when it is less.
+        // Never under the least height for the text size (the rows above
+        // the list and the list's minimum): raised when it is less.
         root.onMinimumHeight = { [weak self, weak panel] minimum in
             guard let self, let panel else { return }
             self.window(panel, needs: minimum)
@@ -603,7 +701,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             DispatchQueue.main.async { self?.onPinsChanged?(nil) }
         }
         // The window becomes key at once below, and `surfaceOpened` reads
-        // the lists after `popover_opened`.
+        // the lists.
         app.surfaceDisplayed(.window, account: account, true, opening: true)
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
@@ -642,20 +740,32 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         panels.keys.reduce(into: [:]) { $0[$1] = app.viewModel($1).keepOnTop }
     }
 
-    /// The window's least content height: its minimum size, and its
-    /// height raised to it (the top edge stays; within the screen's room).
+    /// The window's least content width for the text size (`SurfaceWidth`).
+    var minimumWindowWidth: CGFloat {
+        SurfaceWidth.minimum(k: CGFloat(TextSize.ratio(app.textSize)))
+    }
+
+    /// The window's least content size: its minimum size, and its width and
+    /// height raised to it (the top and left edges stay; the height within
+    /// the screen's room).
     private func window(_ panel: NSWindow, needs minimum: CGFloat) {
-        panel.contentMinSize = NSSize(width: 300, height: minimum)
-        let content = panel.contentRect(forFrameRect: panel.frame).height
-        guard content < minimum - 0.5 else { return }
-        let chrome = panel.frame.height - content
-        let room = (panel.screen ?? NSScreen.main).map { panel.frame.maxY - $0.visibleFrame.minY - chrome } ?? minimum
-        let height = SurfaceHeight(user: content).raised(to: minimum, room: room)
-        guard height > content + 0.5 else { return }
+        let width = minimumWindowWidth
+        panel.contentMinSize = NSSize(width: width, height: minimum)
+        let content = panel.contentRect(forFrameRect: panel.frame).size
         var frame = panel.frame
-        frame.origin.y -= height - content
-        frame.size.height += height - content
-        panel.setFrame(frame, display: true)
+        if content.width < width - 0.5 {
+            frame.size.width += width - content.width
+        }
+        if content.height < minimum - 0.5 {
+            let chrome = panel.frame.height - content.height
+            let room = (panel.screen ?? NSScreen.main).map { panel.frame.maxY - $0.visibleFrame.minY - chrome } ?? minimum
+            let height = SurfaceHeight(user: content.height).raised(to: minimum, room: room)
+            if height > content.height + 0.5 {
+                frame.origin.y -= height - content.height
+                frame.size.height += height - content.height
+            }
+        }
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
     }
 
     private func account(of notification: Notification) -> String? {
@@ -666,16 +776,35 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         MainActor.assumeIsolated {
             if let account = account(of: notification), panels[account] != nil {
                 becameKeyAt[account] = ProcessInfo.processInfo.systemUptime
-                app.surfaceOpened(.window, account: account)
             }
         }
     }
 
-    nonisolated func windowDidResignKey(_ notification: Notification) {
+    /// Where the key window is, for `WindowFocus`.
+    private func focusKey(_ window: NSWindow) -> WindowFocus.Key {
+        if let account = window.identifier?.rawValue, panels[account] === window { return .window(account) }
+        // A menu's window (NSWindow.Level.popUpMenu, the level a menu shows
+        // at): the menu, not a move of the focus.
+        if window.level.rawValue >= NSWindow.Level.popUpMenu.rawValue { return .menu }
+        if let isSettings, isSettings(window) || window.sheetParent.map(isSettings) == true { return .settings }
+        return .other
+    }
+
+    /// The focus moved: the window that no longer counts as open closes,
+    /// the one that does now opens (`AppModel.surfaceClosed`,
+    /// `surfaceOpened`).
+    private func focusMoved(to key: WindowFocus.Key) {
+        let (closed, opened) = windowFocus.moved(to: key)
+        if let closed, panels[closed] != nil { app.surfaceClosed(.window, account: closed) }
+        if let opened, panels[opened] != nil { app.surfaceOpened(.window, account: opened) }
+    }
+
+    /// Minimized, the window no longer counts as open, whichever window
+    /// takes the key (Settings included).
+    nonisolated func windowDidMiniaturize(_ notification: Notification) {
         MainActor.assumeIsolated {
-            if let account = account(of: notification), panels[account] != nil {
-                app.surfaceClosed(.window, account: account)
-            }
+            guard let account = account(of: notification), panels[account] != nil else { return }
+            if windowFocus.closed(account) { app.surfaceClosed(.window, account: account) }
         }
     }
 
@@ -695,6 +824,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     nonisolated func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
             guard let account = account(of: notification), panels[account] != nil else { return }
+            windowFocus.closed(account)
             app.surfaceClosed(.window, account: account)
             app.surfaceDisplayed(.window, account: account, false)
             // Still on screen while it closes: left out of the pins.
@@ -747,7 +877,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         case .ignore:
             break
         case .answerDismiss(let confirmed):
-            model?.answerDismiss(confirmed)
+            model?.answerConfirmation(confirmed)
         case .textSize(let change):
             guard model != nil else { return false }
             app.changeTextSize(change)
@@ -772,7 +902,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         return KeyRules.decide(
             press, inSearch: inSearch, hasSearchText: !(model?.search.isEmpty ?? true), inDismissed: model?.showingDismissed ?? false,
             hasSelection: model.map { $0.selection != nil || !$0.selectedCards.isEmpty } ?? false,
-            sheet: model?.showsGrouping ?? false, confirming: model?.confirmingDismiss != nil
+            confirming: model?.confirming ?? false
         )
     }
 

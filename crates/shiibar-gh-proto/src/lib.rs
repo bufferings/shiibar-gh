@@ -64,13 +64,6 @@ impl<T: PartialEq> Lenient<T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ClientKind {
-    App,
-    Cli,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum PrState {
     Open,
     Merged,
@@ -125,9 +118,12 @@ pub enum EventKind {
     ChecksFailed,
     ChecksPassed,
     Conflicts,
+    ConflictsResolved,
     Mergeable,
     ReadyForReview,
     ConvertedToDraft,
+    AutoMergeEnabled,
+    AutoMergeDisabled,
     MergeQueueAdded,
     MergeQueueRemoved,
     MergedClosed,
@@ -135,7 +131,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [EventKind; 23] = [
+    pub const ALL: [EventKind; 26] = [
         EventKind::ReviewRequested,
         EventKind::TeamReviewRequested,
         EventKind::Assigned,
@@ -152,9 +148,12 @@ impl EventKind {
         EventKind::ChecksFailed,
         EventKind::ChecksPassed,
         EventKind::Conflicts,
+        EventKind::ConflictsResolved,
         EventKind::Mergeable,
         EventKind::ReadyForReview,
         EventKind::ConvertedToDraft,
+        EventKind::AutoMergeEnabled,
+        EventKind::AutoMergeDisabled,
         EventKind::MergeQueueAdded,
         EventKind::MergeQueueRemoved,
         EventKind::MergedClosed,
@@ -182,6 +181,8 @@ pub enum IngestKind {
     Approved,
     ReadyForReview,
     ConvertedToDraft,
+    AutoMergeEnabled,
+    AutoMergeDisabled,
     MergeQueueAdded,
     MergeQueueRemoved,
     Merged,
@@ -210,9 +211,12 @@ pub enum RowKind {
     ChecksFailed,
     ChecksPassed,
     Conflicts,
+    ConflictsResolved,
     Mergeable,
     ReadyForReview,
     ConvertedToDraft,
+    AutoMergeEnabled,
+    AutoMergeDisabled,
     MergeQueueAdded,
     MergeQueueRemoved,
     Merged,
@@ -499,7 +503,7 @@ pub struct SearchHit {
     pub open: bool,
     /// The run fetched the events this PR needed (none when its `updatedAt`
     /// did not move) without an error. Only then does the core move the
-    /// `updatedAt` it keeps for a dismissed PR or a Dismiss record on.
+    /// `updatedAt` it keeps for a dismissed PR or a Remove record on.
     #[serde(default)]
     pub events_fetched: bool,
 }
@@ -623,6 +627,10 @@ pub enum Request {
         search: Option<String>,
         #[serde(default)]
         dismissed: DismissedFilter,
+        /// The app's: also give `hidden`, the PRs the daemon keeps but
+        /// does not list. DESIGN.md, "Wire format".
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hidden: bool,
     },
     Activity {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -644,12 +652,6 @@ pub enum Request {
     ReadAll {
         account: String,
     },
-    PopoverOpened {
-        account: String,
-    },
-    PopoverClosed {
-        account: String,
-    },
     Place {
         account: String,
         pr: String,
@@ -668,6 +670,12 @@ pub enum Request {
     Restore {
         account: String,
         pr: String,
+    },
+    /// DESIGN.md, "Dismissed list", Remove from Dismissed: takes the PRs
+    /// out of the Dismissed list, all of them or none.
+    DismissedRemove {
+        account: String,
+        prs: Vec<String>,
     },
     Mute {
         account: String,
@@ -772,8 +780,15 @@ pub enum Request {
         token: Option<String>,
     },
     TokenReset,
+    /// DESIGN.md, "Wire format": `launched_at` is the start of the
+    /// connection's notifications (the app's launch; the time of the request
+    /// when absent), `shown` the row ids whose notifications the app already
+    /// showed since then.
     Subscribe {
-        client: ClientKind,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        launched_at: Option<i64>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        shown: Vec<String>,
     },
     Reset,
     Info,
@@ -906,8 +921,6 @@ pub struct Account {
     pub avatar_url: Option<String>,
     pub token: TokenInfo,
     pub updated_at: Option<i64>,
-    /// The blue dot of the menu bar icon.
-    pub unread: bool,
     pub warnings: Vec<Warning>,
     pub rate_limit: Option<RateLimit>,
     pub owners: Vec<Owner>,
@@ -1096,6 +1109,26 @@ impl Default for AckResponse {
 pub struct ListResponse {
     pub ok: bool,
     pub cards: Vec<Card>,
+    /// Only when the request asks for it (`hidden: true`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<Vec<HiddenCard>>,
+    /// Only with `hidden: true`: every row the listed cards' PRs hold,
+    /// those of kinds whose List is off included (`cards` gives only the
+    /// List-on rows). The app keeps a row's memories while it is here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_rows: Option<Vec<String>>,
+}
+
+/// A PR the daemon keeps but `list` leaves out: a disabled owner's PR or
+/// an unreadable PR. The app keeps the memories of its card (open or
+/// closed, `+ N more`, the row bodies) while it is here. DESIGN.md, "Wire
+/// format".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HiddenCard {
+    /// The card's `id`.
+    pub id: String,
+    /// Every row the PR holds.
+    pub row_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1148,6 +1181,13 @@ pub struct OwnerLookupResponse {
 pub struct EventsResponse {
     pub ok: bool,
     pub events: BTreeMap<String, EventCell>,
+}
+
+/// `dismissed_remove`: the PRs taken out of the Dismissed list, each once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemovedResponse {
+    pub ok: bool,
+    pub removed: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1209,12 +1249,52 @@ mod tests {
         assert_eq!(event, SubscribeEvent::Unknown);
     }
 
+    /// DESIGN.md, "Wire format": the app names its launch and the rows it
+    /// showed; the CLI names neither. A connection names no client: a
+    /// `client` field, as older apps sent it, is ignored like any unknown
+    /// field.
+    #[test]
+    fn subscribe_carries_the_launch_and_the_shown_rows() {
+        let app: Request = serde_json::from_str(
+            r#"{"cmd":"subscribe","launched_at":1800000000,"shown":["1001:E_1"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            app,
+            Request::Subscribe {
+                launched_at: Some(1_800_000_000),
+                shown: vec!["1001:E_1".into()],
+            }
+        );
+        let cli = Request::Subscribe {
+            launched_at: None,
+            shown: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_string(&cli).unwrap(),
+            r#"{"cmd":"subscribe"}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<Request>(r#"{"cmd":"subscribe","client":"app"}"#).unwrap(),
+            cli
+        );
+    }
+
+    /// The open state of the screens is not on the wire: the commands that
+    /// carried it are unknown commands now.
+    #[test]
+    fn popover_opened_and_popover_closed_are_unknown() {
+        for cmd in ["popover_opened", "popover_closed"] {
+            let line = format!(r#"{{"cmd":"{cmd}","account":"me"}}"#);
+            assert!(serde_json::from_str::<Request>(&line).is_err(), "{cmd}");
+        }
+    }
+
     #[test]
     fn a_request_rejects_unknown_values() {
         assert!(serde_json::from_str::<Request>(r#"{"cmd":"nope"}"#).is_err());
-        assert!(serde_json::from_str::<Request>(r#"{"cmd":"subscribe"}"#).is_err());
         assert!(
-            serde_json::from_str::<Request>(r#"{"cmd":"subscribe","client":"other"}"#).is_err()
+            serde_json::from_str::<Request>(r#"{"cmd":"subscribe","launched_at":"x"}"#).is_err()
         );
         assert!(serde_json::from_str::<IngestKind>("\"bot_comment\"").is_err());
         assert!(
@@ -1259,8 +1339,40 @@ mod tests {
                 filter: PrFilter::ReviewRequested,
                 search: Some("api #407".into()),
                 dismissed: DismissedFilter::Exclude,
+                hidden: false,
             }
         );
+        let request: Request =
+            serde_json::from_str(r#"{"cmd":"list","account":"me","hidden":true}"#).unwrap();
+        assert!(matches!(request, Request::List { hidden: true, .. }));
+    }
+
+    #[test]
+    fn a_list_answer_leaves_out_hidden_and_held_rows_unless_asked() {
+        let plain = ListResponse {
+            ok: true,
+            cards: vec![],
+            hidden: None,
+            held_rows: None,
+        };
+        let line = serde_json::to_string(&plain).unwrap();
+        assert_eq!(line, r#"{"ok":true,"cards":[]}"#);
+        assert_eq!(serde_json::from_str::<ListResponse>(&line).unwrap(), plain);
+        let asked = ListResponse {
+            ok: true,
+            cards: vec![],
+            hidden: Some(vec![HiddenCard {
+                id: "1:PR_1".into(),
+                row_ids: vec!["1:E_1".into()],
+            }]),
+            held_rows: Some(vec!["1:E_2".into()]),
+        };
+        let line = serde_json::to_string(&asked).unwrap();
+        assert_eq!(
+            line,
+            r#"{"ok":true,"cards":[],"hidden":[{"id":"1:PR_1","row_ids":["1:E_1"]}],"held_rows":["1:E_2"]}"#
+        );
+        assert_eq!(serde_json::from_str::<ListResponse>(&line).unwrap(), asked);
     }
 
     #[test]
@@ -1343,15 +1455,68 @@ mod tests {
                 "checks_failed",
                 "checks_passed",
                 "conflicts",
+                "conflicts_resolved",
                 "mergeable",
                 "ready_for_review",
                 "converted_to_draft",
+                "auto_merge_enabled",
+                "auto_merge_disabled",
                 "merge_queue_added",
                 "merge_queue_removed",
                 "merged_closed",
                 "reopened"
             ]
         );
+    }
+
+    #[test]
+    fn dismissed_remove_takes_a_list_of_prs_and_answers_the_removed_ones() {
+        let request: Request = serde_json::from_str(
+            r#"{"cmd":"dismissed_remove","account":"me","prs":["o/r#1","o/r#2"]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            request,
+            Request::DismissedRemove {
+                account: "me".into(),
+                prs: vec!["o/r#1".into(), "o/r#2".into()],
+            }
+        );
+        assert!(
+            serde_json::from_str::<Request>(
+                r#"{"cmd":"dismissed_remove","account":"me","prs":"o/r#1"}"#
+            )
+            .is_err()
+        );
+        assert_eq!(
+            serde_json::to_value(RemovedResponse {
+                ok: true,
+                removed: vec!["o/r#1".into()],
+            })
+            .unwrap(),
+            serde_json::json!({"ok":true,"removed":["o/r#1"]})
+        );
+        assert!(serde_json::from_str::<ErrorCode>(r#""not_dismissed""#).is_err());
+    }
+
+    #[test]
+    fn the_row_kinds_of_0_11_are_wire_values() {
+        for (kind, text) in [
+            (RowKind::ConflictsResolved, "conflicts_resolved"),
+            (RowKind::AutoMergeEnabled, "auto_merge_enabled"),
+            (RowKind::AutoMergeDisabled, "auto_merge_disabled"),
+        ] {
+            assert_eq!(Lenient::Known(kind).as_text(), text);
+        }
+        for (kind, text) in [
+            (IngestKind::AutoMergeEnabled, "auto_merge_enabled"),
+            (IngestKind::AutoMergeDisabled, "auto_merge_disabled"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), text);
+        }
+        // An older client keeps a kind it does not know (`Lenient`).
+        let later: Lenient<RowKind> = serde_json::from_str("\"later_kind\"").unwrap();
+        assert_eq!(later, Lenient::Unknown("later_kind".into()));
     }
 
     #[test]

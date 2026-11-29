@@ -151,8 +151,9 @@ final class WireTests: XCTestCase {
         XCTAssertEqual(mutes.list(.pr), ["o/r#2"])
         XCTAssertEqual(EventKind.allCases.map(\.rawValue), [
             "review_requested", "team_review_requested", "assigned", "my_review", "mentioned", "team_mentioned", "comment", "comment_other", "reply",
-            "reply_mentioned", "reaction", "approved", "changes_requested", "checks_failed", "checks_passed", "conflicts", "mergeable",
-            "ready_for_review", "converted_to_draft", "merge_queue_added", "merge_queue_removed", "merged_closed", "reopened",
+            "reply_mentioned", "reaction", "approved", "changes_requested", "checks_failed", "checks_passed", "conflicts", "conflicts_resolved",
+            "mergeable", "ready_for_review", "converted_to_draft", "auto_merge_enabled", "auto_merge_disabled", "merge_queue_added",
+            "merge_queue_removed", "merged_closed", "reopened",
         ], "DESIGN.md, Wire format")
         XCTAssertEqual(WarningKind(rawValue: "status_fetch_failed"), .statusFetchFailed)
     }
@@ -216,6 +217,30 @@ final class SocketClientTests: XCTestCase {
         let read = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(fake.requests[1].utf8)) as? [String: Any])
         XCTAssertEqual(read["cmd"] as? String, "read")
         XCTAssertEqual(read["row_ids"] as? [String], ["x"])
+    }
+
+    /// The app's list asks for `hidden` and reads the PRs the daemon keeps
+    /// but leaves out; an answer without it reads as none (DESIGN.md,
+    /// "Wire format").
+    func testTheAppListAsksForTheHiddenPRs() async throws {
+        fake.respond = { line in
+            line.contains("\"hidden\":true")
+                ? #"{"ok":true,"cards":[],"hidden":[{"id":"1:PR_1","row_ids":["1:E_1","1:E_2"]}],"held_rows":["1:E_3"]}"#
+                : ok(["cards": []])
+        }
+        let api = SocketDaemonAPI(socketPath: fake.path)
+        let list = try await api.appList("me")
+        XCTAssertEqual(list.cards, [])
+        XCTAssertEqual(list.hidden, [HiddenCard(id: "1:PR_1", rowIds: ["1:E_1", "1:E_2"])])
+        XCTAssertEqual(list.heldRows, ["1:E_3"])
+        let sent = try XCTUnwrap(fake.requests.first)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sent.utf8)) as? [String: Any])
+        XCTAssertEqual(object["account"] as? String, "me")
+        XCTAssertEqual(object["dismissed"] as? String, "include")
+        XCTAssertEqual(object["hidden"] as? Bool, true)
+        let without = try JSONDecoder().decode(AppList.self, from: Data(#"{"ok":true,"cards":[]}"#.utf8))
+        XCTAssertEqual(without.hidden, [])
+        XCTAssertEqual(without.heldRows, [])
     }
 
     func testTheAppAsksForListsWithTheAccountOnly() throws {
@@ -306,7 +331,51 @@ final class SocketClientTests: XCTestCase {
         XCTAssertEqual(received.count, 200)
         guard case .accountChanged(let changed) = events.last else { return XCTFail("\(events)") }
         XCTAssertEqual(changed.color, .known(.blue))
-        XCTAssertTrue(fake.requests.contains(#"{"cmd":"subscribe","client":"app"}"#))
+        XCTAssertTrue(
+            fake.requests.contains { $0.hasPrefix(#"{"cmd":"subscribe","launched_at":"#) },
+            "\(fake.requests)"
+        )
+        supervisor.shutdown(timeout: 1) {}
+    }
+
+    /// DESIGN.md, "Notification decisions": every subscribe names the
+    /// launch and the rows this launch already showed; a notification whose
+    /// rows were all shown is not passed on again.
+    func testTheSubscriptionNamesTheLaunchAndShowsEachRowOnce() {
+        fake.respond = { _ in ok(["version": "0.1.0", "started_at": 1]) }
+        let supervisor = DaemonSupervisor(
+            socketPath: fake.path, appVersion: "0.1.0", launcher: nil, callbackQueue: .main,
+            backoff: { _ in 0.05 }, launchedAt: 1_800_000_000
+        )
+        var notified: [[String]] = []
+        var states: [Bool] = []
+        supervisor.onEvent = { event in
+            if case .notify(let notification) = event { notified.append(notification.rows) }
+        }
+        supervisor.onConnectionChange = { states.append($0) }
+        supervisor.start()
+        eventually { states == [true] }
+        let subscribes = { self.fake.requests.filter { $0.contains(#""cmd":"subscribe""#) } }
+        XCTAssertEqual(
+            subscribes(), [#"{"cmd":"subscribe","launched_at":1800000000,"shown":[]}"#]
+        )
+        func notify(_ id: String, _ rows: [String]) -> String {
+            let list = rows.map { "\"\($0)\"" }.joined(separator: ",")
+            return #"{"event":"notify","notification":{"id":"\#(id)","type":"single","account":"1001","owner":"o2","rows":[\#(list)],"pr":"org/app#1","url":"u","title":"me · Mentioned","subtitle":null,"body":null}}"#
+        }
+        fake.push(notify("n-1", ["1001:E_1"]))
+        eventually { notified.count == 1 }
+        fake.dropSubscribers()
+        eventually { states == [true, false, true] }
+        XCTAssertEqual(
+            subscribes().last,
+            #"{"cmd":"subscribe","launched_at":1800000000,"shown":["1001:E_1"]}"#
+        )
+        // The same row again, then a summary with one new row.
+        fake.push(notify("n-2", ["1001:E_1"]))
+        fake.push(notify("n-3", ["1001:E_1", "1001:E_2"]))
+        eventually { notified.count == 2 }
+        XCTAssertEqual(notified, [["1001:E_1"], ["1001:E_1", "1001:E_2"]])
         supervisor.shutdown(timeout: 1) {}
     }
 

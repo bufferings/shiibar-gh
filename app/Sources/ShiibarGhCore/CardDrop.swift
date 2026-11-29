@@ -184,6 +184,8 @@ public enum LocalChange: Equatable {
     case place(PlaceMove)
     case dismiss(card: String, at: Int64, expiresAt: Int64)
     case restore(card: String)
+    /// Remove from Dismissed: the card goes from the Dismissed list.
+    case removeFromDismissed(card: String)
     case mute(MuteKind, String)
     case unmute(MuteKind, String)
     case read(Set<String>)
@@ -193,6 +195,7 @@ public enum LocalChange: Equatable {
         case .place(let move): return move.verb
         case .dismiss: return .dismiss
         case .restore: return .restore
+        case .removeFromDismissed: return .remove
         case .mute: return .mute
         case .unmute: return .unmute
         case .read: return .markAsRead
@@ -221,6 +224,8 @@ public enum LocalChange: Equatable {
                 card.dismissExpiresAt = nil
                 return card
             }
+        case .removeFromDismissed(let id):
+            return cards.filter { $0.id != id }
         case .read(let ids):
             return cards.map { card in
                 guard card.rows.contains(where: { ids.contains($0.id) && $0.unread }) else { return card }
@@ -311,6 +316,142 @@ public enum LocalChange: Equatable {
             var card = card
             card.placement?.position = position
             return card
+        }
+    }
+}
+
+// MARK: - Cards kept until the list closes
+
+/// DESIGN.md, "Dismiss": the daemon dismisses closed PRs after n days and
+/// removes Dismissed cards after m days on schedule, open list or not.
+/// While the account's popover or window is open (`OpenSurfaces`), a card
+/// it took out that way keeps showing where it was until the list closes:
+/// a tab card the daemon dismissed stays in its tab, and a Dismissed card
+/// it removed stays in the Dismissed list.
+///
+/// A tab card keeps its place too (its tab, section and rank): the
+/// daemon's `position` of a dismissed card counts only the cards in the
+/// list, so several kept cards could share one and their order would fall
+/// to their ids.
+public struct CardLinger: Equatable {
+    /// Where a kept tab card showed: its placement and the cards shown
+    /// above it in its section (its index there is their number).
+    public struct Place: Equatable {
+        public var placement: Placement
+        public var above: Set<String>
+        public var index: Int { above.count }
+    }
+
+    /// Tab cards the daemon dismissed, with the `auto_dismiss_at` each had.
+    public private(set) var dismissed: [String: Int64] = [:]
+    /// The places of the cards in `dismissed` that had one.
+    public private(set) var places: [String: Place] = [:]
+    /// Dismissed cards the daemon removed, as they showed last.
+    public private(set) var removed: [String: Card] = [:]
+
+    public init() {}
+
+    public var isEmpty: Bool { dismissed.isEmpty && removed.isEmpty }
+
+    public func contains(_ card: String) -> Bool {
+        dismissed[card] != nil || removed[card] != nil
+    }
+
+    /// A list read while open replaces `before`, read in the same open
+    /// spell. `now` is the clock at the arrival; `skipping` are the cards a
+    /// local operation of the app is dismissing or removing (those leave as
+    /// the operation says). A card that came back (restored, a return
+    /// trigger, found again) shows as the daemon has it.
+    public mutating func update(before: [Card], after: [Card], now: Int64, skipping: Set<String> = []) {
+        var next: [String: Card] = [:]
+        for card in after where next[card.id] == nil { next[card.id] = card }
+        // The sections as the list showed them, kept cards included.
+        let shown = apply(before)
+        for card in before where !skipping.contains(card.id) {
+            if let later = next[card.id] {
+                if card.dismissedAt == nil, let due = card.autoDismissAt, let at = later.dismissedAt, at >= due {
+                    dismissed[card.id] = due
+                    let section = Listing.ranked(shown.filter { !$0.isDismissed && $0.sectionKey == card.sectionKey }).map(\.id)
+                    if let placement = card.placement, card.sectionKey != nil, let index = section.firstIndex(of: card.id) {
+                        places[card.id] = Place(placement: placement, above: Set(section[..<index]))
+                    }
+                }
+            } else if card.dismissedAt != nil, let end = card.dismissExpiresAt, end <= now {
+                removed[card.id] = card
+            }
+        }
+        dismissed = dismissed.filter { next[$0.key]?.dismissedAt != nil }
+        places = places.filter { dismissed[$0.key] != nil }
+        removed = removed.filter { next[$0.key] == nil }
+    }
+
+    /// The daemon's cards with the kept ones put back: a kept tab card at
+    /// the index it showed at in its section, less the cards above it that
+    /// have left the section since (a kept card taken off the screen, a
+    /// card moved away); the kept cards of a section from the lowest index
+    /// up, then the section renumbered.
+    public func apply(_ cards: [Card]) -> [Card] {
+        if isEmpty { return cards }
+        var back: [String: [(id: String, place: Place)]] = [:]
+        var out = cards.map { card -> Card in
+            guard let due = dismissed[card.id], card.dismissedAt != nil else { return card }
+            var card = card
+            card.dismissedAt = nil
+            card.dismissExpiresAt = nil
+            card.autoDismissAt = due
+            if let place = places[card.id] {
+                card.placement = place.placement
+                if let key = card.sectionKey { back[key, default: []].append((card.id, place)) }
+            }
+            return card
+        }
+        for (key, kept) in back {
+            let ids = Set(kept.map(\.id))
+            var order = Listing.ranked(out.filter { !$0.isDismissed && $0.sectionKey == key && !ids.contains($0.id) }).map(\.id)
+            for card in kept.sorted(by: { ($0.place.index, $0.id) < ($1.place.index, $1.id) }) {
+                order.insert(card.id, at: order.filter(card.place.above.contains).count)
+            }
+            out = LocalChange.renumber(out, order)
+        }
+        let present = Set(cards.map(\.id))
+        out += removed.values.filter { !present.contains($0.id) }.sorted { $0.id < $1.id }
+        return out
+    }
+
+    public mutating func drop(_ card: String) {
+        dismissed[card] = nil
+        places[card] = nil
+        removed[card] = nil
+    }
+
+    public mutating func reset() {
+        dismissed = [:]
+        places = [:]
+        removed = [:]
+    }
+
+    /// A refusal that only says the card is no longer where it shows: it
+    /// is gone (`not_found`) or already dismissed (`invalid`). Such a card
+    /// leaves without a failure band; nothing is lost, the daemon has it
+    /// where it is now.
+    public static func leftBehind(_ error: Error) -> Bool {
+        guard let error = error as? DaemonError, !error.isUnreachable else { return false }
+        return error.code?.value == .notFound || error.code?.value == .invalid
+    }
+}
+
+extension LocalChange {
+    /// The cards the change is about; a PR mute names its card through
+    /// `cards`.
+    func cards(in cards: [Card]) -> [String] {
+        switch self {
+        case .place(let move): return [move.card]
+        case .dismiss(let card, _, _), .restore(let card), .removeFromDismissed(let card): return [card]
+        case .mute(let kind, let name), .unmute(let kind, let name):
+            guard kind == .pr else { return [] }
+            return cards.filter { $0.pr.caseInsensitiveCompare(name) == .orderedSame }.map(\.id)
+        case .read(let rows):
+            return cards.filter { $0.rows.contains { rows.contains($0.id) } }.map(\.id)
         }
     }
 }

@@ -8,8 +8,10 @@ import Foundation
 
 // MARK: - Options
 
+/// The values of Group by and Then by, in the order the Group menu lists
+/// them: None first (DESIGN.md, "All", "Group menu").
 public enum GroupBy: String, Equatable, Codable, CaseIterable {
-    case owner, repository, status, involvement, none
+    case none, owner, repository, status, involvement
 
     public var title: String {
         switch self {
@@ -37,14 +39,14 @@ public enum SortOrder: String, Equatable, Codable, CaseIterable {
 }
 
 /// Group by, Then by and the sort order of All: remembered per account
-/// (DESIGN.md, "Saved state"). Group by starts at Repository, Then by at
-/// None (DESIGN.md, "All").
+/// (DESIGN.md, "Saved state"). Group by and Then by start at None
+/// (DESIGN.md, "All").
 public struct ListOptions: Equatable, Codable {
     public private(set) var groupBy: GroupBy
     public private(set) var thenBy: GroupBy
     public var sort: SortOrder
 
-    public init(groupBy: GroupBy = .repository, thenBy: GroupBy = .none, sort: SortOrder = .recentActivity) {
+    public init(groupBy: GroupBy = .none, thenBy: GroupBy = .none, sort: SortOrder = .recentActivity) {
         self.groupBy = groupBy
         self.thenBy = .none
         self.sort = sort
@@ -56,7 +58,7 @@ public struct ListOptions: Equatable, Codable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
-            groupBy: (try? c.decodeIfPresent(GroupBy.self, forKey: .groupBy)) ?? .repository,
+            groupBy: (try? c.decodeIfPresent(GroupBy.self, forKey: .groupBy)) ?? .none,
             thenBy: (try? c.decodeIfPresent(GroupBy.self, forKey: .thenBy)) ?? .none,
             sort: (try? c.decodeIfPresent(SortOrder.self, forKey: .sort)) ?? .recentActivity
         )
@@ -69,7 +71,9 @@ public struct ListOptions: Equatable, Codable {
         if value == .none || value == thenBy { thenBy = .none }
     }
 
-    /// Ignored while Group by is None or for Group by's own value.
+    /// Group by's own value, or any value while Group by is None, sets Then
+    /// by to None; the Group menu shows those values grayed and does not
+    /// offer them (DESIGN.md, "Group menu").
     public mutating func setThenBy(_ value: GroupBy) {
         guard groupBy != .none, value != groupBy else {
             thenBy = .none
@@ -78,13 +82,12 @@ public struct ListOptions: Equatable, Codable {
         thenBy = value
     }
 
-    /// The values the Then by pop-up offers: all but Group by's.
+    /// The values Then by can take: all but Group by's.
     public var thenByChoices: [GroupBy] {
         GroupBy.allCases.filter { $0 != groupBy }
     }
 
-    /// The Then by button shows its value, `None` included (DESIGN.md,
-    /// "All").
+    /// Then by's value as text, `None` included.
     public var thenByTitle: String {
         thenBy.title
     }
@@ -228,8 +231,8 @@ public enum Highlight {
         ranges(words, in: base) + shifted(ranges(words, in: head), by: base.utf16.count + " \u{2190} ".utf16.count)
     }
 
-    /// The author in line 3's times (`opened 3 days ago by alice · updated
-    /// 2 hr ago`, `CardText.times`): the login only.
+    /// The author in line 4's times (`opened 3d ago by alice · updated
+    /// 2h ago`, `CardText.times`): the login only.
     public static func author(_ words: [String], author: String, times: String) -> [Range<Int>] {
         guard !author.isEmpty, let at = times.range(of: "by \(author) \u{00B7} ") else { return [] }
         return shifted(ranges(words, in: author), by: times[..<at.lowerBound].utf16.count + 3)
@@ -607,11 +610,10 @@ public enum Listing {
         Self.cards(cards, tab: tab).filter(\.hasBlueUnread).count
     }
 
-    /// The accent-colored dot of `Filter`: a card of this tab that the Filter hides
-    /// has a colored unread row. The search does not count (DESIGN.md,
-    /// "Filter", "Accent-color dot"); `Unread only` never hides such a card.
-    public static func filterDot(_ cards: [Card], tab: ListTab, filter: ListFilter) -> Bool {
-        Self.cards(cards, tab: tab).contains { $0.hasBlueUnread && !filter.shows($0, kept: false) }
+    /// The unread pull requests of the tab the Filter hides, for the line
+    /// under the Filter row (`HiddenUnread`).
+    public static func hiddenUnread(_ cards: [Card], tab: ListTab, filter: ListFilter) -> HiddenUnread {
+        HiddenUnread.of(Self.cards(cards, tab: tab), filter: filter)
     }
 
     /// The status of a PR: Group by Status and the Filter's statuses.
@@ -635,13 +637,13 @@ public enum Listing {
     /// The Dismissed list by repository (DESIGN.md, "Dismissed list"): the
     /// groups newest dismissal first by the newest dismissal in each, the
     /// same time by `owner/repo` ignoring case; the cards of a group as in
-    /// `dismissed`. The order and the counts come from every dismissed card,
-    /// whatever the search; a group the search leaves no card in is left
-    /// out.
-    public static func dismissedGroups(_ cards: [Card], search text: String) -> [DismissedGroup] {
+    /// `dismissed`. The order and the counts come from the dismissed cards
+    /// its Filter shows, whatever the search; a group the Filter or the
+    /// search leaves no card in is left out.
+    public static func dismissedGroups(_ cards: [Card], filter: ListFilter, search text: String) -> [DismissedGroup] {
         var groups: [String: [Card]] = [:]
         var newest: [String: Int64] = [:]
-        for card in dismissed(cards) {
+        for card in dismissed(cards) where filter.shows(card, kept: true) {
             let repo = repository(card.pr)
             groups[repo, default: []].append(card)
             newest[repo] = max(newest[repo] ?? Int64.min, card.dismissedAt ?? 0)
@@ -814,7 +816,7 @@ public enum Listing {
         )
     }
 
-    /// DESIGN.md, "Section size": a collapsed heading shows the accent-colored
+    /// DESIGN.md, "Section size": a collapsed heading shows the blue
     /// dot when one of its cards has a colored unread row, the gray ring when
     /// only gray unread rows are left, as "+ N more PRs" does; an open
     /// heading shows none (its cards show their own marks). `cards` are the
@@ -912,23 +914,21 @@ public enum Listing {
         }
     }
 
-    /// The text in place of an empty Dismissed list (no Filter there):
-    /// `Nothing matches` when its search leaves no card.
-    public static func dismissedEmptyText(loaded: Bool, cards: [Card], search: String) -> String? {
+    /// The text in place of an empty Dismissed list: `No dismissed pull
+    /// requests` without a dismissed card, `Nothing matches` when its Filter
+    /// and search leave none.
+    public static func dismissedEmptyText(loaded: Bool, cards: [Card], filter: ListFilter, search: String) -> String? {
         guard loaded else { return nil }
         let list = dismissed(cards)
         if list.isEmpty { return EmptyState.dismissed }
-        return Self.search(list, search, labels: false).isEmpty ? EmptyState.nothingMatches : nil
+        return Self.search(list.filter { filter.shows($0, kept: true) }, search, labels: false).isEmpty ? EmptyState.nothingMatches : nil
     }
 
-    /// ⇧R and Mark all as read: every unread row of the tab's cards after
-    /// the search, in collapsed and folded sections and in "+ N more" too,
-    /// muted rows of muted cards the Filter shows included; not those of
-    /// the cards the Filter hides (DESIGN.md, "How unread clears").
-    public static func rowsToRead(
-        tab: ListTab, cards: [Card], search: String, visibility: Visibility, labels: Bool
-    ) -> [String] {
-        Self.search(shown(cards, tab: tab, visibility: visibility), search, labels: labels).flatMap(\.rows).filter(\.unread).map(\.id)
+    /// ⇧R and Mark all as read: every unread row of every card of the tab,
+    /// whatever the Filter and the search, rows of closed cards and muted
+    /// rows included (DESIGN.md, "How unread clears").
+    public static func rowsToRead(tab: ListTab, cards: [Card]) -> [String] {
+        Self.cards(cards, tab: tab).flatMap(\.rows).filter(\.unread).map(\.id)
     }
 
     /// Whether a card's rows show past the newest three: it is expanded and

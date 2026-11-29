@@ -6,14 +6,14 @@ import Foundation
 // MARK: - Times
 
 public enum RelativeTime {
-    /// "just now", "5 min ago", "1 hr ago", "3 days ago".
+    /// "just now", "5m ago", "2h ago", "3d ago". Days stay days at any age
+    /// ("1200d ago"), and there are no singular forms.
     public static func ago(_ seconds: Int64) -> String {
         let seconds = max(0, seconds)
         if seconds < 60 { return "just now" }
-        if seconds < 3_600 { return "\(seconds / 60) min ago" }
-        if seconds < 86_400 { return "\(seconds / 3_600) hr ago" }
-        let days = seconds / 86_400
-        return days == 1 ? "1 day ago" : "\(days) days ago"
+        if seconds < 3_600 { return "\(seconds / 60)m ago" }
+        if seconds < 86_400 { return "\(seconds / 3_600)h ago" }
+        return "\(seconds / 86_400)d ago"
     }
 
     /// The header line under the account name.
@@ -292,9 +292,12 @@ public enum RowText {
         case .checksFailed: return "Checks failed"
         case .checksPassed: return "Checks passed"
         case .conflicts: return "Conflicts"
+        case .conflictsResolved: return "Conflicts resolved"
         case .mergeable: return "Mergeable"
         case .readyForReview: return "Ready for review"
         case .convertedToDraft: return "Converted to draft"
+        case .autoMergeEnabled: return "Auto-merge enabled"
+        case .autoMergeDisabled: return "Auto-merge disabled"
         case .mergeQueueAdded: return "Added to merge queue"
         case .mergeQueueRemoved: return "Removed from merge queue"
         case .merged: return "Merged"
@@ -312,8 +315,8 @@ extension String {
 }
 
 /// The mark at the start of a row, of "+ N more" and of "+ N more PRs"
-/// (DESIGN.md, "How rows look"): a accent-colored dot, a gray ring for muted unread
-/// ones, or nothing.
+/// (DESIGN.md, "How rows look"): the unread blue dot, a gray ring for muted
+/// unread ones, or nothing.
 public enum UnreadMark: Equatable {
     case none, blue, ring
 
@@ -340,7 +343,7 @@ public struct RowPresentation: Equatable {
     /// The actor's avatar, shown before the name; nil shows the name alone
     /// without keeping its room.
     public var actorAvatarUrl: String?
-    /// "9 min ago": at the right end of line 1, before the chain icon, at
+    /// "9m ago": at the right end of line 1, before the chain icon, at
     /// the same place in every row.
     public var time: String
     /// The body under the label line, already normalized.
@@ -377,7 +380,7 @@ public struct RowPresentation: Equatable {
     /// Reaction show no one.
     public static func showsActor(_ kind: RowKind?) -> Bool {
         switch kind {
-        case .checksFailed, .checksPassed, .changesRequested, .conflicts, .mergeable, .reaction, nil:
+        case .checksFailed, .checksPassed, .changesRequested, .conflicts, .conflictsResolved, .mergeable, .reaction, nil:
             return false
         default:
             return true
@@ -386,7 +389,7 @@ public struct RowPresentation: Equatable {
 
     /// `cardMuted`: the row's card is muted. Its rows are gray except a
     /// mention of you or your team, which keeps the normal color and the
-    /// accent-colored dot (DESIGN.md, "Card"). `expanded`: `more` was pressed on the
+    /// blue dot (DESIGN.md, "Card"). `expanded`: `more` was pressed on the
     /// body; it shows up to 5 wrapped lines and `less`.
     public init(_ row: Row, now: Int64, cardMuted: Bool = false, expanded: Bool = false) {
         let kind = row.kind.value
@@ -413,7 +416,7 @@ public struct RowPresentation: Equatable {
 // MARK: - Cards
 
 public enum CardText {
-    /// Line 3 on the right: "opened 3 days ago by alice · updated 2 hr ago"
+    /// Line 4 on the right: "opened 3d ago by alice · updated 2h ago"
     /// (DESIGN.md, "Card header"). Without `created_at` (right after the
     /// move from 0.2) "opened …" is left out, without an author "by …".
     public static func times(_ card: Card, now: Int64) -> String {
@@ -805,8 +808,11 @@ public enum SettingsText {
     public static let eventGroups: [(String, [EventKind])] = [
         ("Reviews and mentions", [.reviewRequested, .teamReviewRequested, .assigned, .myReview, .mentioned, .teamMentioned]),
         ("Comments", [.comment, .commentOther, .reply, .replyMentioned, .reaction]),
-        ("My pull requests", [.approved, .changesRequested, .checksFailed, .checksPassed, .conflicts, .mergeable]),
-        ("Any pull request", [.readyForReview, .convertedToDraft, .mergeQueueAdded, .mergeQueueRemoved, .mergedClosed, .reopened]),
+        ("My pull requests", [.approved, .changesRequested, .checksFailed, .checksPassed, .conflicts, .conflictsResolved, .mergeable]),
+        (
+            "Any pull request",
+            [.readyForReview, .convertedToDraft, .autoMergeEnabled, .autoMergeDisabled, .mergeQueueAdded, .mergeQueueRemoved, .mergedClosed, .reopened]
+        ),
     ]
 
     public static func eventTitle(_ kind: EventKind) -> String {
@@ -827,9 +833,12 @@ public enum SettingsText {
         case .checksFailed: return "Checks failed"
         case .checksPassed: return "Checks passed"
         case .conflicts: return "Conflicts"
+        case .conflictsResolved: return "Conflicts resolved"
         case .mergeable: return "Mergeable"
         case .readyForReview: return "Ready for review"
         case .convertedToDraft: return "Converted to draft"
+        case .autoMergeEnabled: return "Auto-merge enabled"
+        case .autoMergeDisabled: return "Auto-merge disabled"
         case .mergeQueueAdded: return "Added to merge queue"
         case .mergeQueueRemoved: return "Removed from merge queue"
         case .mergedClosed: return "Merged / Closed"
@@ -866,9 +875,14 @@ public enum EmptyState {
 // MARK: - Dismissed
 
 public enum DismissedText {
+    /// The tooltip and the name of a Dismissed card's × (DESIGN.md,
+    /// "Dismissed list").
+    public static let removeOne = "Remove from Dismissed"
+
     /// `6 days left`: whole days to the end, rounded up; `1 day left`;
-    /// `0 days left` once the end has passed while the popover holds the
-    /// card (DESIGN.md, "Dismissed list").
+    /// `0 days left` once the end has passed while the card still shows
+    /// (an open popover or window keeps a card the daemon removed until it
+    /// closes; DESIGN.md, "Dismissed list").
     public static func daysLeft(_ expiresAt: Int64?, now: Int64) -> String {
         guard let expiresAt else { return "" }
         let days = expiresAt <= now ? 0 : (expiresAt - now + 86_399) / 86_400
@@ -897,6 +911,23 @@ public enum DismissedText {
 
     public static func confirmAllText(keepDays: Int64) -> String {
         "They move to the Dismissed list and are removed after " + RelativeTime.days(keepDays) + ". You can restore them from there."
+    }
+
+    /// The confirmation of `Remove from Dismissed…` (DESIGN.md, "Dismissed
+    /// list", "Remove from Dismissed"): the count of cards it was asked
+    /// for, the PR when one.
+    /// No `Don't ask again` and no days: the days left differ per card.
+    public static func removeTitle(cards: [Card]) -> String {
+        if cards.count == 1, let card = cards.first {
+            return "Remove \(Warnings.prLabel(card.pr)) from Dismissed?"
+        }
+        return "Remove \(cards.count) pull requests from Dismissed?"
+    }
+
+    public static func removeText(count: Int) -> String {
+        count == 1
+            ? "It is removed now, without waiting for the days left. It still comes back on a mention, reply, review request, assignment or reopen."
+            : "They are removed now, without waiting for the days left. They still come back on a mention, reply, review request, assignment or reopen."
     }
 
     /// The text button at the right of Done's heading.

@@ -19,17 +19,21 @@ final class HeaderAndWindowTests: XCTestCase {
             actions.openPopover = {}
         }
         return Header(
-            login: "example-user", color: .red, updated: "Updated 1 min ago", usage: usage, keepOnTop: true,
+            login: "example-user", color: .red, updated: "Updated 1m ago", usage: usage, keepOnTop: true,
             toggleKeepOnTop: {}, surface: surface, refreshing: refreshing, actions: actions, refresh: {}
         )
     }
 
-    /// DESIGN.md, "Screens", "Open in window": the popover has Refresh,
-    /// Open in window, Settings, ⌄; the window Refresh, Open in popover,
-    /// the pin, Settings, ⌄.
+    /// DESIGN.md, "Screens", "Open in window": the popover has Mark all as
+    /// read, Refresh, Open in window, Settings, ⌄; the window Mark all as
+    /// read, Refresh, Open in popover, the pin, Settings, ⌄.
     func testTheButtonsOfThePopoverAndTheWindow() {
-        XCTAssertEqual(Header.buttons(surface: .popover, canOpenWindow: true), [.refresh, .openWindow, .settings, .more])
-        XCTAssertEqual(Header.buttons(surface: .window, canOpenWindow: false), [.refresh, .openPopover, .pin, .settings, .more])
+        XCTAssertEqual(Header.buttons(surface: .popover, canOpenWindow: true), [.markRead, .refresh, .openWindow, .settings, .more])
+        XCTAssertEqual(Header.buttons(surface: .window, canOpenWindow: false), [.markRead, .refresh, .openPopover, .pin, .settings, .more])
+        XCTAssertEqual(MarkAllReadButton.help, "Mark all as read (\u{21E7}R)")
+        XCTAssertEqual(MarkAllReadButton.disabledOpacity, 0.4)
+        XCTAssertEqual(BoardIcons.markAllRead.elements, [.path("M1.5 8.5l3 3 6-7"), .path("M8.2 10.9l.6.6 6-7")])
+        XCTAssertEqual(BoardIcons.markAllRead.lineWidth, 1.5)
         XCTAssertEqual(Header.refreshHelp, "Refresh (\u{2318}R)")
         // The header lays them out without trouble at both widths.
         _ = Probe.host(header(.popover), width: 460)
@@ -39,6 +43,32 @@ final class HeaderAndWindowTests: XCTestCase {
     /// The `Open in popover` icon: the rounded square, the menu bar's line
     /// and the arrow up (DESIGN.md, "Constants"), stroked 1.5, round caps
     /// and joins.
+    /// The ⌄ menu opens under its button as the Group menu does (DESIGN.md,
+    /// "Constants"): 4 points below the button's bottom edge, left edges
+    /// aligned, in the button's own view and frame, at every text size and
+    /// in the popover's and the window's header.
+    func testTheMoreMenuOpensUnderTheButton() throws {
+        final class Flipped: NSView { override var isFlipped: Bool { true } }
+        XCTAssertEqual(IconMenu.anchorPoint(in: NSView(frame: NSRect(x: 50, y: 60, width: 24, height: 24))), CGPoint(x: 0, y: -4))
+        XCTAssertEqual(IconMenu.anchorPoint(in: Flipped(frame: NSRect(x: 50, y: 60, width: 24, height: 24))), CGPoint(x: 0, y: 28))
+        for (surface, k) in [(Surface.popover, CGFloat(1)), (.window, 1.5)] {
+            let host = Probe.host(header(surface).environment(\.textScale, k), width: 460 * k)
+            var anchors: [MenuAnchorView] = []
+            Probe.walk(host) { if let anchor = $0 as? MenuAnchorView { anchors.append(anchor) } }
+            let anchor = try XCTUnwrap(anchors.first, "\(surface): the ⌄ button has its anchor")
+            XCTAssertEqual(anchors.count, 1)
+            // The anchor has the button's frame: 24k square, the last of the row.
+            let frame = anchor.convert(anchor.bounds, to: nil)
+            XCTAssertEqual(frame.width, HeaderButton.side * k, accuracy: 0.01)
+            XCTAssertEqual(frame.height, HeaderButton.side * k, accuracy: 0.01)
+            XCTAssertEqual(frame.maxX, 460 * k - Header.rowInsets.trailing, accuracy: 1, "\(surface): the last button")
+            let point = anchor.convert(IconMenu.anchorPoint(in: anchor), to: nil)
+            XCTAssertEqual(point.x, frame.minX, accuracy: 0.01, "left edges aligned")
+            XCTAssertEqual(point.y, frame.minY - 4, accuracy: 0.01, "4 points under the bottom edge (window coordinates go up)")
+            XCTAssertNil(anchor.hitTest(NSPoint(x: frame.midX, y: frame.midY)), "the button takes the click")
+        }
+    }
+
     func testTheOpenInPopoverIcon() {
         let icon = BoardIcons.openInPopover
         XCTAssertEqual(icon.elements, [
@@ -136,8 +166,8 @@ final class HeaderAndWindowTests: XCTestCase {
         let k: CGFloat = 1.5
         let inner = 300 - Header.rowInsets.leading - Header.rowInsets.trailing
         let value = ApiUsage(RateLimit(graphql: Limit(used: 4000, limit: 5000)))
-        let updated = Ink.width("Updated 1 min ago", Ink.font(11 * k))
-        let usage = Ink.width("Updated 1 min ago · ", Ink.font(11 * k)) + UsageView.width(value, k: k)
+        let updated = Ink.width("Updated 1m ago", Ink.font(11 * k))
+        let usage = Ink.width("Updated 1m ago · ", Ink.font(11 * k)) + UsageView.width(value, k: k)
         let fit = HeaderRowFit.fit(width: inner, k: k, buttons: 5, updated: updated, usage: usage)
         XCTAssertEqual(fit.buttons.count, 5)
         for button in fit.buttons {
@@ -175,8 +205,8 @@ final class HeaderAndWindowTests: XCTestCase {
 
     /// With room, the usage shows.
     func testTheUsageShowsWhenThereIsRoom() {
-        let updated = Ink.width("Updated 1 min ago", Ink.font(11))
-        let usage = Ink.width("Updated 1 min ago · ", Ink.font(11)) + UsageView.width(ApiUsage(nil), k: 1)
+        let updated = Ink.width("Updated 1m ago", Ink.font(11))
+        let usage = Ink.width("Updated 1m ago · ", Ink.font(11)) + UsageView.width(ApiUsage(nil), k: 1)
         let fit = HeaderRowFit.fit(width: 460 - 26, k: 1, buttons: 4, updated: updated, usage: usage)
         XCTAssertTrue(fit.showsUsage)
         XCTAssertEqual(fit.buttons.map(\.width), [24, 24, 24, 24])
@@ -198,6 +228,47 @@ final class HeaderAndWindowTests: XCTestCase {
         XCTAssertEqual(AccountPane.message(.color, account: "1001", errors: ["color:1001": "x"], shortcuts: center), "x")
         XCTAssertNil(AccountPane.message(.token, account: "1001", errors: ["color:1001": "x"], shortcuts: center))
         center.abandonRecording()
+    }
+
+    /// The account pane's tabs: AppKit's segmented control with the four
+    /// tabs in order, the selected segment in the accent color, the binding
+    /// both ways, and the accessibility name of the control. No window.
+    func testTheAccountTabControl() throws {
+        let state = TabState()
+        let host = NSHostingView(rootView: TabHost(state: state))
+        host.frame = NSRect(x: 0, y: 0, width: 400, height: 40)
+        host.layoutSubtreeIfNeeded()
+        let control = try XCTUnwrap(Self.segmented(in: host))
+        XCTAssertEqual((0..<control.segmentCount).map { control.label(forSegment: $0) }, ["Account", "Owners", "Group order", "Muted"])
+        XCTAssertEqual(control.trackingMode, .selectOne)
+        XCTAssertEqual(control.segmentDistribution, .fillEqually)
+        XCTAssertEqual(control.selectedSegment, 1)
+        XCTAssertEqual(control.selectedSegmentBezelColor, .controlAccentColor)
+        XCTAssertEqual(control.accessibilityLabel(), "Account settings")
+        control.selectedSegment = 2
+        _ = control.sendAction(control.action, to: control.target)
+        XCTAssertEqual(state.tab, .groupOrder)
+        state.tab = .muted
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(control.selectedSegment, 3)
+    }
+
+    private final class TabState: ObservableObject {
+        @Published var tab = AccountTab.owners
+    }
+
+    private struct TabHost: View {
+        @ObservedObject var state: TabState
+        var body: some View { AccountTabControl(selection: $state.tab).fixedSize() }
+    }
+
+    private static func segmented(in view: NSView) -> NSSegmentedControl? {
+        if let control = view as? NSSegmentedControl { return control }
+        for subview in view.subviews {
+            if let found = segmented(in: subview) { return found }
+        }
+        return nil
     }
 
     /// Settings and the About panel take the level of the pinned windows:
@@ -264,8 +335,8 @@ final class HeaderAndWindowTests: XCTestCase {
     func testTheHeaderRefreshDoesNotStartTwice() {
         let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
         let app = AppModel(
-            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: FilterBoxTests.NoOpener(),
-            notifier: FilterBoxTests.NoNotifier()
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
         )
         Self.kept.append(app)
         app.handle(.snapshot(accounts: [Account(id: "1001", login: "example-user")], keychain: .known(.ok), dbUnreadable: false))
@@ -280,8 +351,8 @@ final class HeaderAndWindowTests: XCTestCase {
     func testCommandRDoesNothingWhileRefreshing() async throws {
         let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
         let app = AppModel(
-            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: FilterBoxTests.NoOpener(),
-            notifier: FilterBoxTests.NoNotifier()
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
         )
         Self.kept.append(app)
         app.handle(.snapshot(accounts: [Account(id: "1001", login: "example-user")], keychain: .known(.ok), dbUnreadable: false))
@@ -406,13 +477,12 @@ final class HeaderAndWindowTests: XCTestCase {
     }
 
     /// ⌘R through the surface's key handling: Refresh in the list, the
-    /// search field and the Dismissed list; nothing while the Grouping sheet
-    /// or the × confirmation shows (DESIGN.md, "Keyboard").
+    /// search field and the Dismissed list (DESIGN.md, "Keyboard").
     func testCommandRThroughTheSurfacesKeys() {
         let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
         let app = AppModel(
-            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: FilterBoxTests.NoOpener(),
-            notifier: FilterBoxTests.NoNotifier()
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
         )
         let data = app.viewModel("1001")
         Self.kept += [app, data]
@@ -422,10 +492,6 @@ final class HeaderAndWindowTests: XCTestCase {
             Self.kept.append(list)
             XCTAssertEqual(SurfaceController.decide(r, model: list, typing: false), .refresh, "\(surface)")
             XCTAssertEqual(SurfaceController.decide(r, model: list, typing: true), .refresh, "\(surface): the search field")
-            list.showsGrouping = true
-            XCTAssertEqual(SurfaceController.decide(r, model: list, typing: false), .ignore, "\(surface): the Grouping sheet")
-            XCTAssertEqual(SurfaceController.decide(r, model: list, typing: true), .ignore)
-            list.showsGrouping = false
         }
         XCTAssertEqual(SurfaceController.decide(r, model: nil, typing: false), .refresh, "no account: the handler does nothing with it")
     }
@@ -433,25 +499,27 @@ final class HeaderAndWindowTests: XCTestCase {
     static var kept: [AnyObject] = []
 
     /// DESIGN.md, "Minimum height": the least height the surface reports
-    /// for text sizes 9, 12 and 18 (the Filter's options open, no band), laid
-    /// out offscreen at the popover's width for the text size: the popover
-    /// with the header's band, the window's content with the row only (the
-    /// title bar is the band). The fixed part, the Filter row (24), the
-    /// options' area (2 + 62 + 6), the list's minimum (100) and the key
-    /// hints, never under 300: at 9 both come to less than 300.
+    /// for text sizes 9, 12 and 18 (no band), laid out offscreen at the
+    /// popover's width for the text size: the popover with the header's
+    /// band, the window's content with the row only (the title bar is the
+    /// band). The fixed part with the Filter row (26) and the room under it
+    /// (6), the list's minimum (100) and the key hints, never under 300:
+    /// 0.10's values without the options' 62k, with the tab row's 2k more
+    /// room under the names (DESIGN.md, "Minimum height": 300, 300, 407
+    /// and 300, 300, 375).
     func testTheLeastHeights() async throws {
         // The popover: the window's content and the band, which does not
         // follow the text size.
         let band = AccountBand.height
         let want: [Int: (popover: CGFloat, window: CGFloat)] = [
-            9: (300, 300), 12: (327 + band, 327), 18: (465 + band, 465),
+            9: (300, 300), 12: (max(300, 267 + band), 300), 18: (375 + band, 375),
         ]
         for (size, heights) in want.sorted(by: { $0.key < $1.key }) {
             for surface in [Surface.popover, .window] {
                 let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
                 let app = AppModel(
                     api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()),
-                    opener: FilterBoxTests.NoOpener(), notifier: FilterBoxTests.NoNotifier()
+                    opener: NoServices.Opener(), notifier: NoServices.Notifier()
                 )
                 app.handle(.configChanged(key: TextSize.configKey, value: .int(Int64(size))))
                 let data = app.viewModel("1001")
@@ -471,7 +539,6 @@ final class HeaderAndWindowTests: XCTestCase {
                 window.contentView = root
                 root.frame = NSRect(x: 0, y: 0, width: width, height: 900)
                 list.openTab(.all)
-                if !list.filterOpen { list.toggleFilterOpen() }
                 for _ in 0..<100 where reported == nil {
                     root.layoutSubtreeIfNeeded()
                     try await Task.sleep(nanoseconds: 20_000_000)
@@ -483,5 +550,57 @@ final class HeaderAndWindowTests: XCTestCase {
             }
         }
     }
-}
 
+    /// Settings opens and changes tab with no field focused (DESIGN.md,
+    /// "Rules of Settings" 9): the focus goes at once and again after the
+    /// tab's views are in the window; the title follows the tab.
+    func testSettingsOpensAndChangesTabWithNoFocus() {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
+        let app = AppModel(
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
+        )
+        let settings = SettingsModel(app: app, launch: nil)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let field = NSTextField(frame: NSRect(x: 10, y: 10, width: 100, height: 22))
+        window.contentView?.addSubview(field)
+        func fieldFocused() -> Bool {
+            window.firstResponder === field || (window.firstResponder as? NSText)?.delegate === field
+        }
+        /// Waits until the main queue has run what is on it now. XCTest's
+        /// wait runs the main queue on every runner; a bare
+        /// `RunLoop.main.run(until:)` does not on the macOS 15 runner.
+        func nextTurn() {
+            let turn = expectation(description: "the next turn")
+            DispatchQueue.main.async { turn.fulfill() }
+            wait(for: [turn], timeout: 2)
+        }
+
+        XCTAssertTrue(window.makeFirstResponder(field))
+        XCTAssertTrue(fieldFocused())
+        SettingsFocus.clear(window)
+        XCTAssertTrue(window.firstResponder === window, "no focus at once")
+        // A field that takes the focus in the same turn (as SwiftUI may put
+        // it while showing the window) loses it on the next. The main queue
+        // runs in order, so `turned` is set right after the clear's second
+        // step.
+        var turned = false
+        DispatchQueue.main.async { turned = true }
+        window.makeFirstResponder(field)
+        XCTAssertFalse(turned, "the field takes the focus before the next turn")
+        XCTAssertTrue(fieldFocused(), "the field has the focus until the next turn")
+        nextTurn()
+        XCTAssertTrue(turned, "the next turn has come")
+        XCTAssertTrue(window.firstResponder === window, "no focus after the turn: \(String(describing: window.firstResponder))")
+
+        let follow = SettingsFocus.follow(settings, in: window)
+        XCTAssertEqual(window.title, "General")
+        window.makeFirstResponder(field)
+        settings.tab = .accounts
+        nextTurn()
+        XCTAssertEqual(window.title, "Accounts")
+        XCTAssertTrue(window.firstResponder === window, "a tab change clears the focus")
+        follow.cancel()
+        _ = app
+    }
+}

@@ -77,10 +77,19 @@ swift build --package-path app -c release -Xswiftc -warnings-as-errors
 scripts/sandbox-env.sh start edge-cases   # 画面の確認用のデータで起動する
 scripts/sandbox-env.sh start screenshots  # README の画像用のデータで起動する
 scripts/sandbox-env.sh notify             # 新しいイベントを 1 件送り、通知を表示する
+scripts/sandbox-env.sh checks             # 自分の PR の Checks の成功と失敗を切り替える
+scripts/sandbox-env.sh restart-daemon     # サンドボックスのデーモンだけを終了し、アプリが再起動するのを待つ
+scripts/sandbox-env.sh cli <引数>          # サンドボックスのデーモンに CLI を実行する（例：cli subscribe）
 scripts/sandbox-env.sh stop               # アプリを終了し、作成したものを削除する
 ```
 
-データは `scripts/lib/make-data.py` が作成する。データの種類は 3 つで、`measure` は計測（`scripts/perf/measure.sh`）、`edge-cases` は画面が扱う必要のある場合（長い本文、多数のラベル、ミュート、Dismissed の一覧など）、`screenshots` は README の画像用の、件数を絞った整ったデータである。利用者の名前はすべて架空で、アバターは、1 色の四角を 5×5 の格子に左右対称に並べた模様の画像を生成する。
+データの出来事は、すべてデータを読み込む前の時刻である。そのため、アプリの起動のときにはどれも通知しない（「通知の判定」）。`notify` は起動のあとの出来事で、通知を表示する。
+
+- `checks` は、自分の PR 1 件の Checks の状況を成功と失敗の間で切り替える。起動のあとの最初の `checks` は、起動より前からの変化として行を作り、通知しない。2 回目からは通知する。
+- `restart-daemon` は、サンドボックスのデーモンだけを、プロセスのパスで特定して終了する。`pkill -x shiibar-ghd` は、インストール済みのアプリのデーモンも終了させるので使用しない。
+- `cli` は、サンドボックスの状態ディレクトリ（`SHIIBAR_GH_STATE_DIR`）を指定して、同梱の CLI を実行する。終了コードは CLI のものである。アプリの Quit でアプリを終了したあと（`stop` の前）は、接続するデーモンがない。
+
+データは `scripts/lib/make-data.py` が作成する。データの種類は 3 つで、`measure` は計測（`scripts/perf/measure.sh`）、`edge-cases` は画面が扱う必要のある場合（長い本文、多数のラベル、ミュート、Dismissed の一覧、3 つの owner（2 つの組織と Public）、数時間前と数日前の時刻、種類ごとの既読と未読の行など）、`screenshots` は README の画像用の、件数を絞った整ったデータである。利用者の名前はすべて架空で、アバターは、1 色の四角を 5×5 の格子に左右対称に並べた模様の画像を生成する。
 
 `start` は、`dev-ingest` のデーモンと CLI、アプリをリリースモードでビルドし、`/tmp` に作成した状態ディレクトリにデータを読み込み、独自の識別子（`shiibar.gh.sandbox`）のアプリを `~/Library/Caches/shiibar.gh.sandbox` に組み立てて、サンドボックスのモード（`SHIIBAR_GH_SANDBOX=1`）で起動する。
 

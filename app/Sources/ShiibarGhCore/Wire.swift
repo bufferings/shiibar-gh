@@ -108,9 +108,12 @@ public enum RowKind: String, Equatable {
     case checksFailed = "checks_failed"
     case checksPassed = "checks_passed"
     case conflicts
+    case conflictsResolved = "conflicts_resolved"
     case mergeable
     case readyForReview = "ready_for_review"
     case convertedToDraft = "converted_to_draft"
+    case autoMergeEnabled = "auto_merge_enabled"
+    case autoMergeDisabled = "auto_merge_disabled"
     case mergeQueueAdded = "merge_queue_added"
     case mergeQueueRemoved = "merge_queue_removed"
     case merged
@@ -139,9 +142,12 @@ public enum EventKind: String, Equatable, CaseIterable {
     case checksFailed = "checks_failed"
     case checksPassed = "checks_passed"
     case conflicts
+    case conflictsResolved = "conflicts_resolved"
     case mergeable
     case readyForReview = "ready_for_review"
     case convertedToDraft = "converted_to_draft"
+    case autoMergeEnabled = "auto_merge_enabled"
+    case autoMergeDisabled = "auto_merge_disabled"
     case mergeQueueAdded = "merge_queue_added"
     case mergeQueueRemoved = "merge_queue_removed"
     case mergedClosed = "merged_closed"
@@ -340,7 +346,6 @@ public struct Account: Equatable, Decodable, Identifiable {
     public var color: Lenient<AccountColor>
     public var token: TokenInfo
     public var updatedAt: Int64?
-    public var unread: Bool
     public var warnings: [Warning]
     public var rateLimit: RateLimit?
     public var owners: [Owner]
@@ -349,7 +354,7 @@ public struct Account: Equatable, Decodable, Identifiable {
     public var avatarUrl: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, login, color, token, unread, warnings, owners
+        case id, login, color, token, warnings, owners
         case updatedAt = "updated_at"
         case rateLimit = "rate_limit"
         case avatarUrl = "avatar_url"
@@ -357,7 +362,7 @@ public struct Account: Equatable, Decodable, Identifiable {
 
     public init(
         id: String, login: String? = nil, color: AccountColor = .none, token: TokenInfo = TokenInfo(),
-        updatedAt: Int64? = nil, unread: Bool = false, warnings: [Warning] = [],
+        updatedAt: Int64? = nil, warnings: [Warning] = [],
         rateLimit: RateLimit? = nil, owners: [Owner] = [], avatarUrl: String? = nil
     ) {
         self.id = id
@@ -365,7 +370,6 @@ public struct Account: Equatable, Decodable, Identifiable {
         self.color = .known(color)
         self.token = token
         self.updatedAt = updatedAt
-        self.unread = unread
         self.warnings = warnings
         self.rateLimit = rateLimit
         self.owners = owners
@@ -405,7 +409,7 @@ public struct Row: Equatable, Decodable, Identifiable {
     public var url: String
     public var occurredAt: Int64
     public var unread: Bool
-    /// The row is muted now: a gray ring instead of the accent-colored dot, and no
+    /// The row is muted now: a gray ring instead of the blue dot, and no
     /// notification (DESIGN.md, "Mute").
     public var muted: Bool
 
@@ -463,9 +467,9 @@ public struct Row: Equatable, Decodable, Identifiable {
         kind.value == .mentioned || kind.value == .teamMentioned
     }
 
-    /// An unread row that counts: in the accent color, not gray (DESIGN.md, "How unread
-    /// clears": muted rows count only when they are mentions of you or your
-    /// team).
+    /// An unread row that counts: its dot blue, not gray (DESIGN.md, "How
+    /// unread clears": muted rows count only when they are mentions of you
+    /// or your team).
     public var isBlueUnread: Bool {
         unread && (!muted || isMention)
     }
@@ -820,9 +824,53 @@ struct ErrorResponse: Decodable {
 }
 
 struct ListResponse: Decodable { var cards: [Card] }
+
+/// The app's `list` (with `hidden: true`): the cards; the PRs the daemon
+/// keeps but leaves out (a disabled owner's PR, an unreadable PR) with
+/// every row they hold; and every row the listed cards' PRs hold, those of
+/// kinds whose List is off included. DESIGN.md, "Wire format".
+public struct AppList: Equatable, Decodable {
+    public var cards: [Card]
+    public var hidden: [HiddenCard]
+    public var heldRows: [String]
+
+    public init(cards: [Card], hidden: [HiddenCard] = [], heldRows: [String] = []) {
+        self.cards = cards
+        self.hidden = hidden
+        self.heldRows = heldRows
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cards = try c.decode([Card].self, forKey: .cards)
+        hidden = try c.decodeIfPresent([HiddenCard].self, forKey: .hidden) ?? []
+        heldRows = try c.decodeIfPresent([String].self, forKey: .heldRows) ?? []
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cards, hidden
+        case heldRows = "held_rows"
+    }
+}
+
+public struct HiddenCard: Equatable, Decodable {
+    public var id: String
+    public var rowIds: [String]
+
+    public init(id: String, rowIds: [String]) {
+        self.id = id
+        self.rowIds = rowIds
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case rowIds = "row_ids"
+    }
+}
 struct AccountsResponse: Decodable { var accounts: [Account] }
 struct AccountResponse: Decodable { var account: Account }
 struct RefreshResponse: Decodable { var warnings: [Warning] }
+struct RemovedResponse: Decodable { var removed: [String] }
 struct TokenTestResponse: Decodable { var results: [TestResult] }
 struct EventsResponse: Decodable { var events: [String: EventCell] }
 struct MutesResponse: Decodable { var mutes: Mutes }

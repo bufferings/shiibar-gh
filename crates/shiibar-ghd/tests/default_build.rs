@@ -45,7 +45,7 @@ fn the_default_build_ignores_the_test_clock() {
 fn an_empty_state_has_no_account_and_a_keychain_never_read() {
     let dir = tempfile::tempdir().unwrap();
     let daemon = TestDaemon::spawn(dir.path(), command(dir.path()));
-    let mut sub = daemon.subscribe("cli");
+    let mut sub = daemon.subscribe();
     let snapshot = sub.snapshot();
     assert_eq!(snapshot["accounts"], json!([]));
     assert_eq!(snapshot["keychain"], "ok");

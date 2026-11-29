@@ -7,6 +7,11 @@
 // went away unexpectedly is started again on the next reconnect attempt
 // when it does not answer `info`, so a crash loop retries at most every 30
 // seconds. Quitting the app shuts the daemon down.
+//
+// Notifications (DESIGN.md, "Notification decisions"): every `subscribe`
+// names the app's launch, so the daemon sends only events from then on, and
+// the rows whose notifications this launch already showed, so a reconnect
+// (the daemon restarted, the connection dropped) shows each of them once.
 
 import Foundation
 
@@ -142,11 +147,17 @@ public final class ProcessDaemonLauncher: DaemonLauncher {
     }
 }
 
-/// Keeps one `subscribe` connection (`client` `app`) to the daemon and the
+/// Keeps one `subscribe` connection to the daemon and the
 /// daemon itself alive. Callbacks run on `callbackQueue`.
 public final class DaemonSupervisor: @unchecked Sendable {
     public let socketPath: String
     public let appVersion: String
+    /// The app's launch in epoch seconds: the start of its notifications.
+    public let launchedAt: Int
+    /// Row ids of the notifications this launch passed on, kept for the
+    /// launch only. Read and written by the reading thread and `queue`.
+    private var shown: Set<String> = []
+    private let shownLock = NSLock()
     private let launcher: DaemonLauncher?
     private let backoff: (Int) -> TimeInterval
     private let callbackQueue: DispatchQueue
@@ -165,10 +176,12 @@ public final class DaemonSupervisor: @unchecked Sendable {
     public init(
         socketPath: String, appVersion: String, launcher: DaemonLauncher?,
         callbackQueue: DispatchQueue = .main,
-        backoff: @escaping (Int) -> TimeInterval = ReconnectBackoff.delay(forAttempt:)
+        backoff: @escaping (Int) -> TimeInterval = ReconnectBackoff.delay(forAttempt:),
+        launchedAt: Int = Int(Date().timeIntervalSince1970)
     ) {
         self.socketPath = socketPath
         self.appVersion = appVersion
+        self.launchedAt = launchedAt
         self.launcher = launcher
         self.callbackQueue = callbackQueue
         self.backoff = backoff
@@ -252,7 +265,7 @@ public final class DaemonSupervisor: @unchecked Sendable {
         let socket: UnixSocket
         do {
             socket = try UnixSocket.connect(path: socketPath, timeout: nil)
-            try socket.write(Data("{\"cmd\":\"subscribe\",\"client\":\"app\"}\n".utf8))
+            try socket.write(subscribeLine())
         } catch {
             scheduleReconnect()
             return
@@ -265,6 +278,28 @@ public final class DaemonSupervisor: @unchecked Sendable {
         thread.start()
     }
 
+    /// The `subscribe` request: the launch and the rows already shown.
+    func subscribeLine() -> Data {
+        shownLock.lock()
+        let rows = shown.sorted()
+        shownLock.unlock()
+        let request: [String: Any] = [
+            "cmd": "subscribe", "launched_at": launchedAt, "shown": rows,
+        ]
+        let body = (try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys])) ?? Data()
+        return body + Data("\n".utf8)
+    }
+
+    /// Whether a notification goes on to the app: not when this launch
+    /// already passed on every row it names. The rows are kept as shown.
+    func takeIfNew(_ notification: DaemonNotification) -> Bool {
+        shownLock.lock()
+        defer { shownLock.unlock() }
+        if !notification.rows.isEmpty, shown.isSuperset(of: notification.rows) { return false }
+        shown.formUnion(notification.rows)
+        return true
+    }
+
     private func readLoop(_ socket: UnixSocket, generation current: Int) {
         var connected = false
         let decoder = JSONDecoder()
@@ -272,6 +307,7 @@ public final class DaemonSupervisor: @unchecked Sendable {
             guard let line = try? socket.readLine() else { break }
             guard let event = try? decoder.decode(SubscribeEvent.self, from: line) else { continue }
             if case .unknown = event { continue }
+            if case .notify(let notification) = event, !takeIfNew(notification) { continue }
             if !connected, case .snapshot = event {
                 connected = true
                 queue.async { [self] in attempt = 0 }

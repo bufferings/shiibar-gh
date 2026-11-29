@@ -30,6 +30,8 @@ public struct KeyPress: Equatable {
     public static let enter: UInt16 = 76
     /// ⌫ (`kVK_Delete`).
     public static let delete: UInt16 = 51
+    public static let leftArrow: UInt16 = 123
+    public static let rightArrow: UInt16 = 124
 }
 
 public enum KeyInput: Equatable {
@@ -42,7 +44,8 @@ public enum KeyInput: Equatable {
     /// search field and the Dismissed list too.
     case refresh
     case quit
-    /// The × confirmation's answer: ⏎ `Dismiss`, Esc `Cancel`.
+    /// The answer of the confirmation sheet (Dismiss or Remove): ⏎ its
+    /// default button, Esc `Cancel`.
     case answerDismiss(Bool)
     /// Taken and dropped: the confirmation sheet shows.
     case ignore
@@ -54,13 +57,12 @@ public enum KeyInput: Equatable {
 public enum KeyRules {
     /// `inDismissed`: the Dismissed list shows, where Esc goes back to the
     /// tab. `hasSelection`: something is selected, which Esc clears in a
-    /// tab. `sheet`: a sheet shows over the list (the Grouping sheet), where
-    /// ⌘R does nothing (DESIGN.md, "Keyboard"). `confirming`: the ×
-    /// confirmation sheet shows, which takes ⏎
-    /// and Esc; the list takes no other key.
+    /// tab. `confirming`: a confirmation
+    /// sheet (× or Remove) shows, which takes ⏎ and Esc; the list takes no
+    /// other key.
     public static func decide(
         _ press: KeyPress, inSearch: Bool, hasSearchText: Bool, inDismissed: Bool = false, hasSelection: Bool = false,
-        sheet: Bool = false, confirming: Bool = false
+        confirming: Bool = false
     ) -> KeyInput {
         let mods = press.modifiers
         let chars = press.characters
@@ -75,6 +77,12 @@ public enum KeyRules {
         }
         // ⌘C copies the field's own text in the search field.
         if mods == [.command] && chars == "c" { return inSearch ? .pass : .key(.copy) }
+        // ⌘⌫: Remove from Dismissed in the Dismissed list, nothing in a tab; text editing
+        // in the search field.
+        if mods == [.command] && press.keyCode == KeyPress.delete {
+            if inSearch { return .pass }
+            return inDismissed ? .key(.removeFromDismissed) : .ignore
+        }
         // ⌘ keys work in the search field too.
         if mods == [.command] || mods == [.command, .shift] {
             switch chars {
@@ -82,7 +90,7 @@ public enum KeyRules {
             case "-": return .textSize(.smaller)
             case "0": return .textSize(.reset)
             case "f" where mods == [.command]: return .key(.find)
-            case "r" where mods == [.command]: return sheet ? .ignore : .refresh
+            case "r" where mods == [.command]: return .refresh
             // ⌘A selects the field's text in the search field.
             case "a" where mods == [.command]: return inSearch ? .pass : .key(.selectAll)
             case "1" where mods == [.command]: return .key(.tab(.all))
@@ -120,6 +128,8 @@ public enum KeyRules {
         case KeyPress.downArrow: return .key(.down)
         case KeyPress.returnKey, KeyPress.enter: return .key(.open)
         case KeyPress.delete: return .key(.delete)
+        case KeyPress.leftArrow: return .key(.hideActivity)
+        case KeyPress.rightArrow: return .key(.showActivity)
         case KeyPress.escape:
             if inDismissed { return .key(.back) }
             return hasSelection ? .key(.clearSelection) : .pass

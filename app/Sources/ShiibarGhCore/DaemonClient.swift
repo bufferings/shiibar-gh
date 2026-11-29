@@ -115,17 +115,21 @@ public struct OwnerLookup: Equatable, Decodable {
 public protocol DaemonAPI: AnyObject, Sendable {
     func info() async throws -> InfoResponse
     func list(_ query: ListQuery) async throws -> [Card]
+    /// The app's list of an account: `ListQuery.app` with `hidden: true`.
+    func appList(_ account: String) async throws -> AppList
     /// Clears the unread mark of these rows; one unknown id refuses all.
     func read(_ rowIds: [String]) async throws
     /// Every row of the account but the dismissed PRs' (the CLI's `read
     /// --all`; the popover's ⇧R sends `read` instead).
     func readAll(account: String) async throws
-    func popoverOpened(_ account: String) async throws
-    func popoverClosed(_ account: String) async throws
     /// `pr` is `owner/repo#number`.
     func place(account: String, pr: String, target: PlaceTarget, position: PlacePosition) async throws
     func dismiss(account: String, pr: String) async throws
     func restore(account: String, pr: String) async throws
+    /// `dismissed_remove`: removes these PRs from the Dismissed list, all or
+    /// none; returns the removed PRs (`removed`). A PR not in the list is
+    /// `not_found`.
+    func dismissedRemove(account: String, prs: [String]) async throws -> [String]
     func mute(account: String, kind: MuteKind, name: String) async throws -> Mutes
     func unmute(account: String, kind: MuteKind, name: String) async throws -> Mutes
     func mutes(account: String) async throws -> Mutes
@@ -215,20 +219,18 @@ public final class SocketDaemonAPI: DaemonAPI, @unchecked Sendable {
         try decode(ListResponse.self, try await call(query.fields)).cards
     }
 
+    public func appList(_ account: String) async throws -> AppList {
+        var fields = ListQuery.app(account).fields
+        fields["hidden"] = true
+        return try decode(AppList.self, try await call(fields))
+    }
+
     public func read(_ rowIds: [String]) async throws {
         try await ack(["cmd": "read", "row_ids": rowIds])
     }
 
     public func readAll(account: String) async throws {
         try await ack(["cmd": "read_all", "account": account])
-    }
-
-    public func popoverOpened(_ account: String) async throws {
-        try await ack(["cmd": "popover_opened", "account": account])
-    }
-
-    public func popoverClosed(_ account: String) async throws {
-        try await ack(["cmd": "popover_closed", "account": account])
     }
 
     /// The answer's `card` is not read: the next `list` brings it.
@@ -263,6 +265,10 @@ public final class SocketDaemonAPI: DaemonAPI, @unchecked Sendable {
 
     public func restore(account: String, pr: String) async throws {
         try await ack(["cmd": "restore", "account": account, "pr": pr])
+    }
+
+    public func dismissedRemove(account: String, prs: [String]) async throws -> [String] {
+        try decode(RemovedResponse.self, try await call(["cmd": "dismissed_remove", "account": account, "prs": prs])).removed
     }
 
     public func mute(account: String, kind: MuteKind, name: String) async throws -> Mutes {

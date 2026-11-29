@@ -86,6 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             )
         }
         surfaces.onQuit = { [weak self] in self?.quit() }
+        surfaces.isSettings = { [weak self] window in window === self?.settingsWindow }
         surfaces.onWindowOpened = { [weak self] account in self?.regularWindowOpened("window:" + account) }
         surfaces.onWindowClosed = { [weak self] account in self?.regularWindowClosed("window:" + account) }
         surfaces.onHoldPopover = { [weak self] in self?.regularWindows.holdPopover() }
@@ -213,9 +214,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // an app already active keeps the previous app's menu bar after the
         // switch until activation leaves and comes back, so it bounces
         // through the Dock, which has no menu bar of its own.
+        // The popover stays open through the bounce: its resign is deferred
+        // (DESIGN.md, "UI"; `ActivationSwitch`).
         if let dock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first {
+            surfaces.activationSwitchBegan()
             dock.activate(options: [])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                self?.surfaces.activationSwitchReactivating()
                 NSApp.activate(ignoringOtherApps: true)
             }
         } else {
@@ -264,7 +269,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func showSettings(_ destination: SettingsDestination) {
         // Settings keeps the app regular before the popover closes (a
         // popover `Open in popover` opened goes without the app becoming an
-        // accessory app in between).
+        // accessory app in between). The popover closes; a window stays
+        // open (DESIGN.md, "Screens").
         regularWindowOpened("settings")
         surfaces.closePopover()
         settings.show(destination)
@@ -281,8 +287,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.isReleasedWhenClosed = false
             window.contentViewController = NSHostingController(rootView: SettingsView(model: settings, app: model, shortcuts: shortcuts))
             window.setContentSize(NSSize(width: 720, height: 640))
-            // The title is the tab (Settings.html).
-            settingsTitle = settings.$tab.sink { [weak window] tab in window?.title = tab.rawValue }
+            // The title is the tab (Settings.html); a tab shown anew has no
+            // field focused (SettingsFocus).
+            settingsTitle = SettingsFocus.follow(settings, in: window)
             window.center()
             window.delegate = self
             settingsWindow = window
@@ -291,6 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         applyAuxiliaryLevels(closing: nil)
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
+        SettingsFocus.clear(settingsWindow)
     }
 
     nonisolated func windowWillClose(_ notification: Notification) {
@@ -403,6 +411,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+}
+
+/// Settings opens, and shows a tab, with no keyboard focus (DESIGN.md,
+/// "Rules of Settings" 9): the focus moves only when a field is clicked or
+/// Tab is pressed. When the window is ordered in for the first time,
+/// AppKit makes its first key view the first responder
+/// (`makeKeyAndOrderFront` → `_setUpFirstResponder` →
+/// `_selectFirstKeyView`, seen in a stack trace on macOS 27.2): the Text
+/// size field of General. The window gives up its first responder at once
+/// after that, and again on the next turn of the run loop, after SwiftUI
+/// has put a new tab's views in the window. Sheets of Settings are windows
+/// of their own and are not touched.
+@MainActor
+enum SettingsFocus {
+    static func clear(_ window: NSWindow?) {
+        guard let window else { return }
+        window.makeFirstResponder(nil)
+        DispatchQueue.main.async { [weak window] in window?.makeFirstResponder(nil) }
+    }
+
+    /// The window's title follows the tab, and each tab change clears the
+    /// focus.
+    static func follow(_ settings: SettingsModel, in window: NSWindow) -> AnyCancellable {
+        settings.$tab.sink { [weak window] tab in
+            window?.title = tab.rawValue
+            clear(window)
+        }
     }
 }
 

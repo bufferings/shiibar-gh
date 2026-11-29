@@ -16,7 +16,7 @@
 // `kCGHelpWindowLevelKey` (the level of help windows, CGWindowLevel.h),
 // `NSFont.toolTipsFont(ofSize:)` (NSFont.h), and a local event monitor
 // (`addLocalMonitorForEvents`, NSEvent.h) that hides the tip on a press, a
-// scroll or a key.
+// scroll or a key, from the time it is scheduled.
 
 import AppKit
 import SwiftUI
@@ -43,6 +43,11 @@ public enum QuickTip {
         cancel()
         self.owner = owner
         pending = (text, appearance)
+        // A press while the tip waits stops it too: otherwise a button whose
+        // action opens another window (Settings from the header) leaves the
+        // pointer on the button, and the tip shows after the delay and stays,
+        // with no exit to hide it.
+        watchPresses()
         timer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { _ in
             MainActor.assumeIsolated { showPending() }
         }
@@ -88,6 +93,10 @@ public enum QuickTip {
 
     private static var bubbleOwner: Owner?
 
+    /// Whether a press, a scroll or a key now hides the tip or stops a
+    /// waiting one (tests).
+    public static var watchesPresses: Bool { monitor != nil }
+
     /// Whether a tip shows now (tests).
     public static var isShown: Bool { panel?.isVisible == true }
 
@@ -112,13 +121,17 @@ public enum QuickTip {
         }
         panel.setFrame(NSRect(origin: origin, size: content), display: true)
         panel.orderFront(nil)
-        if monitor == nil {
-            monitor = NSEvent.addLocalMonitorForEvents(
-                matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]
-            ) { event in
-                MainActor.assumeIsolated { cancel() }
-                return event
-            }
+        watchPresses()
+    }
+
+    /// Hides the tip, shown or waiting, on a press, a scroll or a key.
+    private static func watchPresses() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown]
+        ) { event in
+            MainActor.assumeIsolated { cancel() }
+            return event
         }
     }
 
@@ -159,7 +172,7 @@ private struct QuickHelp: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onHover { inside in
+            .onPointerHover { inside in
                 if inside {
                     QuickTip.schedule(text, owner: owner, appearance: NSApp.keyWindow?.effectiveAppearance)
                 } else {
@@ -179,7 +192,7 @@ private struct OptionalQuickHelp: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onHover { inside in
+            .onPointerHover { inside in
                 if inside, let text {
                     QuickTip.schedule(text, owner: owner, appearance: NSApp.keyWindow?.effectiveAppearance)
                 } else {

@@ -169,7 +169,6 @@ fn my_review_rows_are_read_and_never_notified() {
         assert!(!r.unread, "{kind:?}");
         assert_eq!(r.notify, NotifyState::None, "{kind:?}");
         assert!(h.delivered().is_empty(), "{kind:?}");
-        assert!(!h.dot(), "{kind:?}");
         let wire = h.wire_row("PRR_1").unwrap();
         assert_eq!(wire.actor.as_deref(), Some(ME));
         assert_eq!(wire.text, None);

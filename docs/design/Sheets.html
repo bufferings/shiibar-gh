@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>shiibar-gh — Sheets and SSO</title>
 <style>
-/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent). Literal hex values are fixed colors. */
+/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent); --unread is the fixed unread blue (systemBlue). Only Settings uses --accent for controls. Literal hex values are fixed colors. */
 :root{--ground:#F5F5F5;--card:#FFFFFF;--window:#FFFFFF;--separator:rgba(0,0,0,.1);--label:rgba(0,0,0,.85);--secondary:rgba(0,0,0,.5);--tertiary:rgba(0,0,0,.26);--quaternary:rgba(0,0,0,.1);--accent:#007AFF;--accent-line:rgba(0,122,255,.5);--selection:rgba(0,122,255,.16);--band:rgba(142,142,147,.12);--fill:rgba(142,142,147,.16);--warning-band:rgba(255,204,0,.18)}
 body{margin:0}
 a{color:var(--accent);text-decoration:none}a:hover{color:var(--accent)}
@@ -199,7 +199,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
 
 /* 0.4 tab row and header usage */
 .ptabs{align-items:flex-end}
-.ptab .uc{font-size:10px;font-weight:700;color:var(--accent);margin-left:5px}
+.ptab .uc{font-size:10px;font-weight:700;color:var(--label);margin-left:5px}
 .dbtn{margin-left:auto;align-self:center;height:22px;border:none;background:transparent;border-radius:6px;color:var(--secondary);display:flex;align-items:center;gap:4px;padding:0 6px;font:inherit;font-size:11px;margin-bottom:3px}
 .api{white-space:nowrap}
 .apibar{display:inline-block;width:36px;height:4px;border-radius:2px;background:var(--quaternary);vertical-align:middle;position:relative;overflow:hidden;margin:0 5px 1px 4px}
@@ -218,7 +218,7 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .batt b{position:absolute;left:0;right:0;top:0;bottom:0;font-size:9px;line-height:12px;font-weight:700;text-align:center;color:var(--label)}
 .api.w .batt i{background:#E0A526}
 .api.w .batt b{color:#6B4E00}
-.mre{font-size:11px;color:var(--accent);white-space:nowrap;margin-top:2px;flex:0 0 auto}
+.mre{font-size:11px;color:var(--label);text-decoration:underline;text-underline-offset:2px;white-space:nowrap;margin-top:2px;flex:0 0 auto}
 .t.x5{white-space:normal;line-height:16px;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical}
 .band.drop{background:var(--selection);box-shadow:inset 0 0 0 1.5px var(--accent)}
 .dcount{position:absolute;right:-6px;top:-6px;min-width:16px;height:16px;padding:0 4px;box-sizing:border-box;border-radius:8px;background:var(--accent);color:#FFFFFF;font-size:10px;font-weight:700;line-height:16px;text-align:center}
@@ -237,6 +237,21 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .win2 .tbar{position:relative;height:28px;padding:0 12px;gap:0;background:var(--band);border-bottom:1px solid var(--separator)}
 .win2 .tbar .ttl{position:absolute;left:76px;right:76px;top:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:7px;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden}
 .win2 .tbar .ttl>span:last-child{overflow:hidden;text-overflow:ellipsis}
+/* M14 (0.11): Mark all as read left of Refresh; on and selected states without the accent color (labelColor glyph on --fill) */
+.iconbtn.dis{opacity:.4}
+.dmode .dseg.on{background:linear-gradient(var(--fill),var(--fill)) var(--card);border-color:var(--separator);color:var(--label)}
+.dbtn.open{background:var(--fill);color:var(--label)}
+/* M14: Remove in the confirmation sheet is the destructive default button */
+:root{--destructive:#FF383C}
+.btn.dest{background:var(--destructive);border-color:var(--destructive);color:#FFFFFF}
+/* M14 (0.11): the Settings window, its sheets and the popover's sheets are drawn on the ground the real window shows,
+   #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); group boxes stay --card. Dark is not verified. */
+:root{--window-ground:#EFEFEF}
+.win,.titlebar,.side,.pane,.sheet{background:var(--window-ground)}
+/* 0.11: the unread marks are the fixed unread blue (systemBlue), never the user's accent color (DESIGN.md, Colors) */
+:root{--unread:#0088FF}
+.dk{--unread:#0091FF}
+.dot,.bdot,.sdot{background:var(--unread)}
 </style>
 </head>
 <body>
@@ -246,8 +261,8 @@ body{margin:0;padding:24px;background:#e9e9ee}
     <div class="row" style="gap: 24px; align-items: flex-start">
       <div style="width: 460px; display: flex; flex-direction: column; gap: 18px">
         <div class="pop" style="width: 460px">
-          <div class="pbar"><span class="adot"></span><span>example-work</span></div><div class="phead"><div style="flex: 1; min-width: 0"><div class="m">Updated 1 min ago · <span class="api">API<span class="batt"><i style="width: 25%"></i><b>25%</b></span></span></div></div>
-            <button class="iconbtn" aria-label="Refresh" title="Refresh (⌘R)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"></path><path d="M13.5 2.5v3h-3"></path></svg></button>
+          <div class="pbar"><span class="adot"></span><span>example-work</span></div><div class="phead"><div style="flex: 1; min-width: 0"><div class="m">Updated 1m ago · <span class="api">API<span class="batt"><i style="width: 25%"></i><b>25%</b></span></span></div></div>
+            <button class="iconbtn mread" aria-label="Mark all as read" title="Mark all as read (⇧R)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-7"></path><path d="M8.2 10.9l.6.6 6-7"></path></svg></button><button class="iconbtn" aria-label="Refresh" title="Refresh (⌘R)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"></path><path d="M13.5 2.5v3h-3"></path></svg></button>
           <button class="iconbtn" aria-label="Open in window"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"></rect><path d="M2 6h12"></path></svg></button>
           <button class="iconbtn" aria-label="Settings"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.4l1.29.13.59 1.94.84.46 1.95-.6.82 1 -.96 1.79.28.92 1.79.96-.13 1.29-1.94.59-.46.84.6 1.95-1 .82-1.79-.96-.92.28-.96 1.79-1.29-.13-.59-1.94-.84-.46-1.95.6-.82-1 .96-1.79-.28-.92L1.4 8l.13-1.29 1.94-.59.46-.84-.6-1.95 1-.82 1.79.96.92-.28z"></path><circle cx="8" cy="8" r="2.2"></circle></svg></button>
           <button class="iconbtn" aria-label="More"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"></path></svg></button>
@@ -300,6 +315,18 @@ body{margin:0;padding:24px;background:#e9e9ee}
 <div style="font-weight: 600; font-size: 13px">Add owner to example-work</div><div style="font-size: 12px"><div style="font-weight: 600">Owner</div><div class="sub" style="margin-top: 2px">The login of an organization or a personal account.</div></div><div style="border: 1px solid var(--separator); border-radius: 6px; background: var(--card); padding: 5px 8px; font-size: 12px; color: var(--label)">example-orgg</div><div class="errt" style="margin-top: -6px">Owner not found</div><div class="sub">The account's token reads pull requests in example-org's repositories.</div><div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><div><button class="btn" disabled>Add Public instead</button></div><div style="display: flex; gap: 8px"><button class="btn">Cancel</button><button class="btn" style="background: var(--accent); color: #FFFFFF; border-color: var(--accent)">Add</button></div></div>
       </div>
       <div style="width: 420px"><div><div class="gh">Account</div><div class="group"><div class="item"><div class="lbl"><span style="font-weight: 600">Token</span><span class="sub">Expires 2027-02-01</span></div><div class="ctl"><span class="st2 gray">Checking…</span><button class="btn" disabled>Edit…</button></div></div></div></div></div>
+    </div>
+  </section>
+<section class="scene">
+    <div class="cap">Remove from Dismissed…: confirmation sheet, two or more cards (left) and one card (right)</div>
+    <div class="desc" style="width: 864px">⌘⌫ and <b>Remove from Dismissed…</b> in the Dismissed list&rsquo;s right-click menu always show this sheet, in the popover or window like the × confirmation (see Main, <b>Remove from Dismissed… (confirmation)</b>). <b>Confirm before dismissing</b> and <b>Don&rsquo;t ask again</b> play no part, so there is no checkbox. The title carries the number of cards when pressed, or the one card&rsquo;s owner/repo #number; the text does not name days, since each card has its own days left. <b>Remove</b> is the default (⏎) and drawn as a destructive button; <b>Cancel</b> (Esc) removes nothing, and so does closing the popover. Title, text and targets stay as pressed while the sheet shows.</div>
+    <div class="row" style="gap: 24px; align-items: flex-start">
+      <div class="sheet" style="width: 420px">
+<div style="font-weight: 600; font-size: 13px">Remove 3 pull requests from Dismissed?</div><div style="font-size: 12px; color: var(--secondary)">They are removed now, without waiting for the days left. They still come back on a mention, reply, review request, assignment or reopen.</div><div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1"></span><button class="btn">Cancel</button><button class="btn dest">Remove</button></div>
+      </div>
+      <div class="sheet" style="width: 420px">
+<div style="font-weight: 600; font-size: 13px">Remove example-org/api #407 from Dismissed?</div><div style="font-size: 12px; color: var(--secondary)">It is removed now, without waiting for the days left. It still comes back on a mention, reply, review request, assignment or reopen.</div><div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1"></span><button class="btn">Cancel</button><button class="btn dest">Remove</button></div>
+      </div>
     </div>
   </section>
 </div>

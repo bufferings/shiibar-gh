@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>shiibar-gh — Settings: owner</title>
 <style>
-/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent). Literal hex values are fixed colors. */
+/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent); --unread is the fixed unread blue (systemBlue). Only Settings uses --accent for controls. Literal hex values are fixed colors. */
 :root{--ground:#F5F5F5;--card:#FFFFFF;--window:#FFFFFF;--separator:rgba(0,0,0,.1);--label:rgba(0,0,0,.85);--secondary:rgba(0,0,0,.5);--tertiary:rgba(0,0,0,.26);--accent:#007AFF;--accent-line:rgba(0,122,255,.5);--selection:rgba(0,122,255,.16);--band:rgba(142,142,147,.12);--fill:rgba(142,142,147,.16);--warning-band:rgba(255,204,0,.18)}
 body{margin:0}
 a{color:var(--accent);text-decoration:none}a:hover{color:var(--accent)}
@@ -196,13 +196,21 @@ a{color:var(--accent)}a:hover{color:var(--accent)}
 .nf{display:inline-block;width:56px;box-sizing:border-box;border:1px solid var(--separator);border-radius:6px;background:var(--card);padding:3px 6px;font-size:12px;color:var(--label);text-align:right;line-height:16px}
 body{margin:0;padding:24px;background:#e9e9ee}
 .ab{width:max-content;height:auto;overflow:visible;border-radius:8px}
+/* M14 (0.11): the Settings window, its sheets and the popover's sheets are drawn on the ground the real window shows,
+   #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); group boxes stay --card. Dark is not verified. */
+:root{--window-ground:#EFEFEF}
+.win,.titlebar,.side,.pane,.sheet{background:var(--window-ground)}
+/* 0.11: the unread marks are the fixed unread blue (systemBlue), never the user's accent color (DESIGN.md, Colors) */
+:root{--unread:#0088FF}
+.dk{--unread:#0091FF}
+.dot,.bdot,.sdot{background:var(--unread)}
 </style>
 </head>
 <body>
 <div class="ab">
 <section class="scene">
     <div class="cap">Settings › Accounts: owner example-org selected</div>
-    <div class="desc" style="width: 760px">One page without tabs. Boxes from the top: <b>Owner</b> (Enabled), <b>Notifications</b> (Notify for example-org, Skip draft pull requests), <b>Events</b> (the List / Notify table and Copy table from another owner) and <b>Remove</b>. When the page is taller than the window, the right side scrolls. <b>Any pull request</b> starts with <b>Ready for review</b> (List and Notify on by default) and <b>Converted to draft</b> (List on, Notify off by default), which apply to every PR you are involved in, like Merged / Closed. <b>Assigned</b> (after Review requested to my team; List and Notify on by default) tells you that you were assigned to a PR you did not open. <b>My review</b> (after Assigned) lists your own approvals and change requests as read rows; it never notifies, so its Notify cell is a dash that cannot be checked.</div>
+    <div class="desc" style="width: 760px">One page without tabs. Boxes from the top: <b>Owner</b> (Enabled), <b>Notifications</b> (Notify for example-org, Skip draft pull requests), <b>Events</b> (the List / Notify table and Copy table from another owner) and <b>Remove</b>. When the page is taller than the window, the right side scrolls. <b>Any pull request</b> starts with <b>Ready for review</b> (List and Notify on by default) and <b>Converted to draft</b> (List on, Notify off by default), which apply to every PR you are involved in, like Merged / Closed; then <b>Auto-merge enabled</b> and <b>Auto-merge disabled</b> (List on, Notify off by default). <b>Conflicts resolved</b> (after Conflicts in <b>My pull requests</b>; List on, Notify off by default) tells you that your PR no longer conflicts with its base. An owner added before 0.11 gets these three rows with their defaults; the other rows keep their values. <b>Assigned</b> (after Review requested to my team; List and Notify on by default) tells you that you were assigned to a PR you did not open. <b>My review</b> (after Assigned) lists your own approvals and change requests as read rows; it never notifies, so its Notify cell is a dash that cannot be checked.</div>
     <div class="win" style="width: 760px">
       <div class="titlebar">
         <div class="tl"><div class="dots" aria-hidden="true"><span style="background: #EC6A5E"></span><span style="background: #F4BF4F"></span><span style="background: #61C554"></span></div><div class="wt">Accounts</div><div style="width: 50px"></div></div>
@@ -247,10 +255,13 @@ body{margin:0;padding:24px;background:#e9e9ee}
 <tr><td>Checks failed</td><td><input type="checkbox" checked></td><td><input type="checkbox" checked></td></tr>
 <tr><td>Checks passed</td><td><input type="checkbox" checked></td><td><input type="checkbox" checked></td></tr>
 <tr><td>Conflicts</td><td><input type="checkbox" checked></td><td><input type="checkbox" checked></td></tr>
+<tr><td>Conflicts resolved</td><td><input type="checkbox" checked></td><td><input type="checkbox"></td></tr>
 <tr><td>Mergeable</td><td><input type="checkbox" checked></td><td><input type="checkbox" checked></td></tr>
 <tr class="g"><td colspan="3">Any pull request</td></tr>
 <tr><td>Ready for review</td><td><input type="checkbox" checked></td><td><input type="checkbox" checked></td></tr>
 <tr><td>Converted to draft</td><td><input type="checkbox" checked></td><td><input type="checkbox"></td></tr>
+<tr><td>Auto-merge enabled</td><td><input type="checkbox" checked></td><td><input type="checkbox"></td></tr>
+<tr><td>Auto-merge disabled</td><td><input type="checkbox" checked></td><td><input type="checkbox"></td></tr>
 <tr><td>Added to merge queue</td><td><input type="checkbox" checked></td><td><input type="checkbox"></td></tr>
 <tr><td>Removed from merge queue</td><td><input type="checkbox" checked></td><td><input type="checkbox" checked></td></tr>
 <tr><td>Merged / Closed</td><td><input type="checkbox" checked></td><td><input type="checkbox"></td></tr>
@@ -289,10 +300,13 @@ body{margin:0;padding:24px;background:#e9e9ee}
 <tr><td>Checks failed</td><td><span class="on">&#10003;</span></td><td><span class="off">&ndash;</span></td></tr>
 <tr><td>Checks passed</td><td><span class="off">&ndash;</span></td><td><span class="off">&ndash;</span></td></tr>
 <tr><td>Conflicts</td><td><span class="on">&#10003;</span></td><td><span class="on">&#10003;</span></td></tr>
+<tr><td>Conflicts resolved</td><td><span class="on">&#10003;</span></td><td><span class="off">&ndash;</span></td></tr>
 <tr><td>Mergeable</td><td><span class="on">&#10003;</span></td><td><span class="on">&#10003;</span></td></tr>
 <tr class="g"><td colspan="3">Any pull request</td></tr>
 <tr><td>Ready for review</td><td><span class="on">&#10003;</span></td><td><span class="on">&#10003;</span></td></tr>
 <tr><td>Converted to draft</td><td><span class="on">&#10003;</span></td><td><span class="off">&ndash;</span></td></tr>
+<tr><td>Auto-merge enabled</td><td><span class="on">&#10003;</span></td><td><span class="off">&ndash;</span></td></tr>
+<tr><td>Auto-merge disabled</td><td><span class="on">&#10003;</span></td><td><span class="off">&ndash;</span></td></tr>
 <tr><td>Added to merge queue</td><td><span class="off">&ndash;</span></td><td><span class="off">&ndash;</span></td></tr>
 <tr><td>Removed from merge queue</td><td><span class="on">&#10003;</span></td><td><span class="on">&#10003;</span></td></tr>
 <tr><td>Merged / Closed</td><td><span class="off">&ndash;</span></td><td><span class="off">&ndash;</span></td></tr>

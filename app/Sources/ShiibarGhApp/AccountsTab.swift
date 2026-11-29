@@ -1,6 +1,6 @@
 // Settings › Accounts: the sidebar of accounts and owners, the account pane
-// with its API usage and Muted lists, the owner pane on one page without
-// tabs, and the sheets (Settings.html,
+// with its tabs Account, Owners, Group order and Muted, the owner pane on one
+// page without tabs, and the sheets (Settings.html,
 // SettingsOwner.html, Sheets.html, Keychain.html; DESIGN.md, "Settings ›
 // Accounts" and "Settings rules").
 
@@ -24,6 +24,62 @@ enum AccountsSheet: Identifiable {
     }
 }
 
+/// The account pane's tabs: the standard segmented control of AppKit, its
+/// selected segment in the user's accent color like the other selections of
+/// Settings (DESIGN.md, "Colors", the accent color). SwiftUI's segmented
+/// Picker leaves that color to macOS, which can draw the selected segment
+/// gray. `selectedSegmentBezelColor` is public AppKit (NSSegmentedControl.h,
+/// macOS 10.12.2: "the color of the selected segment's bevel, in appearances
+/// that support it"). `controlAccentColor` resolves when the control draws,
+/// and a change of the system colors draws every view again
+/// (`SystemColors`, Drawing.swift).
+struct AccountTabControl: NSViewRepresentable {
+    @Binding var selection: AccountTab
+
+    static let accessibilityLabel = "Account settings"
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(
+            labels: AccountTab.allCases.map(\.rawValue),
+            trackingMode: .selectOne,
+            target: context.coordinator,
+            action: #selector(Coordinator.changed(_:))
+        )
+        control.selectedSegmentBezelColor = .controlAccentColor
+        // Equal segments, the width SwiftUI's segmented Picker gave them.
+        control.segmentDistribution = .fillEqually
+        control.setAccessibilityLabel(Self.accessibilityLabel)
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentHuggingPriority(.required, for: .vertical)
+        control.selectedSegment = Self.index(selection)
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        let index = Self.index(selection)
+        if control.selectedSegment != index { control.selectedSegment = index }
+    }
+
+    static func index(_ tab: AccountTab) -> Int {
+        AccountTab.allCases.firstIndex(of: tab) ?? 0
+    }
+
+    final class Coordinator: NSObject {
+        var selection: Binding<AccountTab>
+
+        init(selection: Binding<AccountTab>) { self.selection = selection }
+
+        @objc func changed(_ sender: NSSegmentedControl) {
+            let tabs = AccountTab.allCases
+            guard tabs.indices.contains(sender.selectedSegment) else { return }
+            selection.wrappedValue = tabs[sender.selectedSegment]
+        }
+    }
+}
+
 struct AccountsTab: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var app: AppModel
@@ -38,26 +94,28 @@ struct AccountsTab: View {
             }
             HStack(spacing: 0) {
                 Sidebar(model: model, app: app) { sheet = .addAccount }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if let owner = model.selectedOwner, let account = model.selectedAccount {
-                            OwnerPane(model: model, app: app, account: account, owner: owner) {
-                                sheet = .copy(account: account.id, owner: owner.id)
+                Group {
+                    if let owner = model.selectedOwner, let account = model.selectedAccount {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 12) {
+                                OwnerPane(model: model, app: app, account: account, owner: owner) {
+                                    sheet = .copy(account: account.id, owner: owner.id)
+                                }
                             }
-                        } else if let account = model.selectedAccount {
-                            AccountPane(model: model, app: app, shortcuts: shortcuts, account: account) { sheet = $0 }
-                        } else {
-                            // No account: the message and Add account… on
-                            // the right (DESIGN.md, "Settings › Accounts").
-                            VStack(spacing: 10) {
-                                Text(EmptyState.noAccountsTitle).font(.system(size: 13, weight: .semibold))
-                                SettingsButton(title: "Add account…", enabled: model.canAddAccount) { sheet = .addAccount }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.top, 60)
+                            .padding(Self.pane)
                         }
+                    } else if let account = model.selectedAccount {
+                        AccountPane(model: model, app: app, shortcuts: shortcuts, account: account) { sheet = $0 }
+                    } else {
+                        // No account: the message and Add account… on the
+                        // right (DESIGN.md, "Settings › Accounts").
+                        VStack(spacing: 10) {
+                            Text(EmptyState.noAccountsTitle).font(.system(size: 13, weight: .semibold))
+                            SettingsButton(title: "Add account…", enabled: model.canAddAccount) { sheet = .addAccount }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .padding(.top, 60)
                     }
-                    .padding(EdgeInsets(top: 14, leading: 16, bottom: 16, trailing: 16))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -90,6 +148,9 @@ struct AccountsTab: View {
             if model.canAddAccount { sheet = .addAccount }
         }
     }
+
+    /// The padding of the right side.
+    static let pane = EdgeInsets(top: 14, leading: 16, bottom: 16, trailing: 16)
 }
 
 // MARK: - Sidebar
@@ -224,12 +285,90 @@ struct AccountPane: View {
         }
     }
 
+    /// The segmented control at the top stays; under it Group order fills
+    /// the rest of the height and the other tabs scroll when taller than
+    /// the window (DESIGN.md, "Settings › Accounts").
     var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Spacer()
+                AccountTabControl(selection: $model.accountTab)
+                    .fixedSize()
+                Spacer()
+            }
+            .padding(EdgeInsets(top: AccountsTab.pane.top, leading: AccountsTab.pane.leading, bottom: 10, trailing: AccountsTab.pane.trailing))
+            if model.accountTab == .groupOrder {
+                Section2(title: GroupOrderBox.title, detail: GroupOrderBox.detail) {
+                    GroupOrderBox(settings: model, model: app.viewModel(account.id))
+                        .id(account.id)
+                        .frame(maxHeight: .infinity)
+                }
+                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(EdgeInsets(top: 0, leading: AccountsTab.pane.leading, bottom: AccountsTab.pane.bottom, trailing: AccountsTab.pane.trailing))
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) { tab }
+                        .padding(EdgeInsets(top: 0, leading: AccountsTab.pane.leading, bottom: AccountsTab.pane.bottom, trailing: AccountsTab.pane.trailing))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tab: some View {
+        switch model.accountTab {
+        case .account: accountTab
+        case .owners: owners
+        case .groupOrder: EmptyView()
+        case .muted: muted
+        }
+    }
+
+    /// Account, API usage and Remove.
+    @ViewBuilder
+    private var accountTab: some View {
         Section2(title: "Account") {
             ForEach(AccountRow.allCases, id: \.self) { row in
                 accountRow(row)
             }
         }
+        Section2(title: "API usage") {
+            ForEach(Array(ApiUsageLine.lines(account.rateLimit).enumerated()), id: \.offset) { index, line in
+                Item(first: index == 0) {
+                    Label2(title: line.title, sub: line.detail)
+                    Control {
+                        Text(line.value)
+                            .font(.system(size: 12).monospacedDigit())
+                            .fontWeight(line.warn ? .semibold : .regular)
+                            .foregroundColor(line.warn ? Palette.caution.color : Palette.text.color)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+            }
+        }
+        Section2(title: "Remove") {
+            SettingRow(title: "Remove this account", sub: SettingsText.removeAccountDetail, error: model.errors["account:" + account.id], first: true) {
+                SettingsButton(title: "Remove…", enabled: model.canRemoveAccount) { confirmRemove = true }
+            }
+        }
+        .alert(SettingsText.removeAccountTitle(account.login), isPresented: $confirmRemove) {
+            Button("Remove") { model.removeAccount(account) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(SettingsText.removeAccountDetail)
+        }
+    }
+
+    private var muted: some View {
+        Section2(title: "Muted") {
+            MutedRow(model: model, account: account, kind: .repo, title: "Repositories", detail: SettingsText.mutedReposDetail, first: true)
+            MutedRow(model: model, account: account, kind: .user, title: "Users", detail: SettingsText.mutedUsersDetail)
+            MutedRow(model: model, account: account, kind: .pr, title: "Pull requests", detail: SettingsText.mutedPullRequestsDetail)
+        }
+    }
+
+    private var owners: some View {
         Section2(title: "Owners") {
             ForEach(Array(account.owners.enumerated()), id: \.element.id) { index, owner in
                 Button { model.select(.owner(account: account.id, owner: owner.id)) } label: {
@@ -250,38 +389,144 @@ struct AccountPane: View {
                 if !account.owners.isEmpty { Rectangle().fill(Palette.border.color).frame(height: 1) }
             }
         }
-        Section2(title: "API usage") {
-            ForEach(Array(ApiUsageLine.lines(account.rateLimit).enumerated()), id: \.offset) { index, line in
-                Item(first: index == 0) {
-                    Label2(title: line.title, sub: line.detail)
-                    Control {
-                        Text(line.value)
-                            .font(.system(size: 12).monospacedDigit())
-                            .fontWeight(line.warn ? .semibold : .regular)
-                            .foregroundColor(line.warn ? Palette.caution.color : Palette.text.color)
-                            .lineLimit(1)
-                            .fixedSize()
+    }
+}
+
+/// Group order (DESIGN.md, "Settings › Accounts", "Group order"): the order
+/// of the groups of All for each value of Group by. At the left Owner,
+/// Repository, Status and Involvement; at the right that value's groups,
+/// dragged to reorder or moved to an end from a row's context menu. It
+/// shows the current Group by first (Owner while it is None), on every
+/// opening, for another account and on every `Group Order…`
+/// (`SettingsModel.groupOrderPicked`). Both columns reach the bottom of the
+/// tab and follow the window's height; the right list scrolls inside its
+/// box. The account's changes (owners, new repositories) show at once.
+/// Settings follows macOS: the selected value is in the accent color.
+struct GroupOrderBox: View {
+    static let title = "Group order"
+    static let detail = "The order of the groups in All. Drag to reorder."
+    static let sideWidth: CGFloat = 150
+    /// A value at the left.
+    static let sideRowHeight: CGFloat = 24
+    /// A row of the right list as List draws it on macOS: its content of
+    /// 20 points and List's 4 points above and below.
+    static let rowHeight: CGFloat = 28
+    static let rowContentHeight: CGFloat = 20
+    /// The right list is never shorter than this many rows (and its 1 point
+    /// border on each side).
+    static let leastRows = 8
+    static var leastListHeight: CGFloat { CGFloat(leastRows) * rowHeight + 2 }
+
+    @ObservedObject var settings: SettingsModel
+    @ObservedObject var model: AccountViewModel
+
+    private var value: GroupBy { settings.groupOrderValue(groupBy: model.options.groupBy) }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(GroupMenuRules.ordered, id: \.self) { item in
+                    Button { settings.pickGroupOrder(item) } label: {
+                        Text(item.title)
+                            .font(.system(size: 12, weight: value == item ? .semibold : .regular))
+                            .foregroundColor(value == item ? Palette.accent.color : Palette.text.color)
+                            .padding(.horizontal, 8)
+                            .frame(maxWidth: .infinity, minHeight: Self.sideRowHeight, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(value == item ? Palette.selection.color : .clear))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(value == item ? .isSelected : [])
+                }
+            }
+            .padding(8)
+            .frame(width: Self.sideWidth, alignment: .topLeading)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .overlay(alignment: .trailing) { Rectangle().fill(Palette.border.color).frame(width: 1) }
+            GroupOrderList(model: model, by: value, groups: model.groups(value))
+                .frame(minHeight: Self.leastListHeight, maxHeight: .infinity)
+                .padding(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// One group order, its rows moved by dragging (List `onMove`) or by `Move
+/// to Top` and `Move to Bottom` of a row's context menu, in a rounded box.
+///
+/// The drop line and the row separators run from the box's left edge to its
+/// right edge (DESIGN.md, "Constants", "Group order"). AppKit draws the drop
+/// line from 3 points left of the table to 11 points short of its right
+/// edge, so the list is 11 points wider than the box and clipped by it, and
+/// the table starts 3 points in; the scroller keeps inside the box. List's
+/// own separators start at the row content (8 points into the row) and
+/// never left of the table, as the row view clips them, so the list draws
+/// its own in each row's background, from 3 points left of the row, with
+/// the row view's clipping off.
+struct GroupOrderList: View {
+    @ObservedObject var model: AccountViewModel
+    var by: GroupBy
+    var groups: [GroupItem]
+
+    var body: some View {
+        GeometryReader { g in
+            list.frame(width: g.size.width + 11, height: g.size.height)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.border.color, lineWidth: 1))
+        .accessibilityLabel("Order of " + by.title)
+    }
+
+    private var list: some View {
+        List {
+            ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                HStack(spacing: 8) {
+                    Text("\u{2261}").foregroundColor(Palette.tertiary.color)
+                    Text(group.title).lineLimit(1)
+                }
+                .font(.system(size: 12))
+                .frame(height: GroupOrderBox.rowContentHeight)
+                .listRowSeparator(.hidden)
+                // Under every row but the last, as List draws them.
+                .listRowBackground(
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        if index < groups.count - 1 {
+                            Rectangle().fill(Palette.border.color).frame(height: 1).padding(.leading, -3)
+                        }
+                    }
+                    .background(RowUnclipper())
+                )
+                .contextMenu {
+                    ForEach(GroupOrderMove.allCases, id: \.self) { move in
+                        Button(move.title) { model.moveGroup(by, key: group.key, move) }
+                            .disabled(!move.enabled(index, count: groups.count))
                     }
                 }
             }
+            .onMove { source, destination in model.moveGroups(by, from: source, to: destination) }
         }
-        Section2(title: "Muted") {
-            MutedRow(model: model, account: account, kind: .repo, title: "Repositories", detail: SettingsText.mutedReposDetail, first: true)
-            MutedRow(model: model, account: account, kind: .user, title: "Users", detail: SettingsText.mutedUsersDetail)
-            MutedRow(model: model, account: account, kind: .pr, title: "Pull requests", detail: SettingsText.mutedPullRequestsDetail)
-        }
-        Section2(title: "Remove") {
-            SettingRow(title: "Remove this account", sub: SettingsText.removeAccountDetail, error: model.errors["account:" + account.id], first: true) {
-                SettingsButton(title: "Remove…", enabled: model.canRemoveAccount) { confirmRemove = true }
-            }
-        }
-        .alert(SettingsText.removeAccountTitle(account.login), isPresented: $confirmRemove) {
-            Button("Remove") { model.removeAccount(account) }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(SettingsText.removeAccountDetail)
+        .listStyle(.plain)
+        .environment(\.defaultMinListRowHeight, GroupOrderBox.rowHeight)
+        .safeAreaPadding(.leading, 3)
+        .contentMargins(.trailing, 11, for: .scrollIndicators)
+    }
+}
+
+/// Lets the table row view that holds it draw outside its bounds.
+struct RowUnclipper: NSViewRepresentable {
+    final class Probe: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            var view = superview
+            while let current = view, !(current is NSTableRowView) { view = current.superview }
+            view?.clipsToBounds = false
         }
     }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
 }
 
 /// The color sample of the Menu bar icon color popup.

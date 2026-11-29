@@ -270,6 +270,15 @@ final class FakeAPI: DaemonAPI, @unchecked Sendable {
         try record("list \(query.account ?? "") dismissed=\(query.dismissed?.rawValue ?? "-")")
         return cards
     }
+    /// The PRs `list`'s `hidden` names: kept by the daemon, not listed.
+    var hidden: [HiddenCard] = []
+    /// `list`'s `held_rows`: rows held besides the cards' (List off).
+    var heldRows: [String] = []
+    func appList(_ account: String) async throws -> AppList {
+        let query = ListQuery.app(account)
+        try record("list \(query.account ?? "") dismissed=\(query.dismissed?.rawValue ?? "-")")
+        return AppList(cards: cards, hidden: hidden, heldRows: heldRows)
+    }
 
     /// How long a request of an operation takes to reach the fake daemon,
     /// by command name, in nanoseconds: a slow connection.
@@ -301,14 +310,6 @@ final class FakeAPI: DaemonAPI, @unchecked Sendable {
         }
     }
     func readAll(account: String) async throws { try record("read_all \(account)") }
-    /// How long `popover_opened` takes to answer, in nanoseconds.
-    var popoverOpenedDelay: UInt64 = 0
-    func popoverOpened(_ account: String) async throws {
-        try record("popover_opened \(account)")
-        if popoverOpenedDelay > 0 { try? await Task.sleep(nanoseconds: popoverOpenedDelay) }
-        try record("answered popover_opened")
-    }
-    func popoverClosed(_ account: String) async throws { try record("popover_closed \(account)") }
     func place(account: String, pr: String, target: PlaceTarget, position: PlacePosition) async throws {
         let to: String
         switch target {
@@ -327,6 +328,10 @@ final class FakeAPI: DaemonAPI, @unchecked Sendable {
     }
     func dismiss(account: String, pr: String) async throws { try await operation("dismiss \(account) \(pr)", "dismiss") }
     func restore(account: String, pr: String) async throws { try await operation("restore \(account) \(pr)", "restore") }
+    func dismissedRemove(account: String, prs: [String]) async throws -> [String] {
+        try await operation("dismissed_remove \(account) \(prs.joined(separator: ","))", "dismissed_remove")
+        return prs
+    }
     func mute(account: String, kind: MuteKind, name: String) async throws -> Mutes {
         try await operation("mute \(account) \(kind.rawValue) \(name)", "mute")
         return mutes

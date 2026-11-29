@@ -120,7 +120,7 @@ fn event_table() {
         if row {
             assert!(h.row("E_1").unread, "{name}: unread");
             let want = if notified {
-                NotifyState::Pending
+                NotifyState::Notify
             } else {
                 NotifyState::None
             };

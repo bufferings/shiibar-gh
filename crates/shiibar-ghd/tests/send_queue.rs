@@ -2,8 +2,8 @@
 //! writer task and the kernel buffer hide how many lines are really queued.
 
 use serde_json::{Value, json};
+use shiibar_gh_proto::Request;
 use shiibar_gh_proto::paths::StateDir;
-use shiibar_gh_proto::{ClientKind, Request};
 use shiibar_ghd::clock::Clock;
 use shiibar_ghd::daemon::{Daemon, SEND_QUEUE};
 use tokio::sync::oneshot::error::TryRecvError;
@@ -26,7 +26,7 @@ fn a_queue_of_256_stays_and_the_257th_line_cuts_the_client() {
         std::sync::Arc::new(shiibar_ghd::keychain::NoKeychain),
     )
     .unwrap();
-    let mut subscribed = daemon.subscribe(ClientKind::Cli);
+    let mut subscribed = daemon.subscribe(None, Vec::new());
     assert_eq!(subscribed.rx.len(), 1, "the snapshot");
 
     for n in 1..SEND_QUEUE {

@@ -167,17 +167,15 @@ fn malformed_requests_are_invalid() {
         json!({"cmd":"done","row":"x","on":true}),
         json!({"cmd":"todo","row":"x","on":true}),
         json!({"cmd":"seen","row_ids":[]}),
+        // The screens' open state is the app's (DESIGN.md, "Wire format").
+        json!({"cmd":"popover_opened","account":"me"}),
+        json!({"cmd":"popover_closed","account":"me"}),
     ] {
         assert_eq!(daemon.code(gone.clone()), "invalid", "{gone}");
     }
     assert_eq!(daemon.code(json!({"cmd":"read"})), "invalid");
     assert_eq!(
-        daemon.code(json!({"cmd":"subscribe"})),
-        "invalid",
-        "client is required"
-    );
-    assert_eq!(
-        daemon.code(json!({"cmd":"subscribe","client":"x"})),
+        daemon.code(json!({"cmd":"subscribe","launched_at":"x"})),
         "invalid"
     );
     assert_eq!(daemon.code(json!({"cmd":"open"})), "invalid");
@@ -217,7 +215,7 @@ fn refresh_succeeds_without_fetching() {
 fn the_first_snapshot_has_no_account() {
     let dir = tempfile::tempdir().unwrap();
     let daemon = start(dir.path());
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(
         snapshot,
         json!({"event":"snapshot","accounts":[],"keychain":"ok","db_unreadable":false})
@@ -232,7 +230,7 @@ fn an_account_value_has_the_shape_of_the_wire_format() {
     let daemon = start(dir.path());
     daemon.setup_account();
     daemon.ok(json!({"cmd":"refresh","account":"ME"}));
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     let owners = snapshot["accounts"][0]["owners"].clone();
     let org = owners[0]["id"].clone();
     let public = owners[1]["id"].clone();
@@ -240,7 +238,7 @@ fn an_account_value_has_the_shape_of_the_wire_format() {
         snapshot["accounts"],
         json!([{"id":"1001","login":"me","color":"none","avatar_url":null,
             "token":{"registered":false,"expires_at":null,"last_test":null},
-            "updated_at":null,"unread":false,
+            "updated_at":null,
             "warnings":[{"kind":"no_token","account":"1001","owner":null,
                 "message":"No token","until":null,"url":null}],
             "rate_limit":null,
@@ -324,7 +322,7 @@ fn a_version_0_database_gets_the_schema() {
         .unwrap();
     drop(conn);
     let daemon = start(dir.path());
-    assert_eq!(daemon.subscribe("cli").snapshot()["accounts"], json!([]));
+    assert_eq!(daemon.subscribe().snapshot()["accounts"], json!([]));
     daemon.stop();
     let conn = rusqlite::Connection::open(&db).unwrap();
     let version: i64 = conn
@@ -345,7 +343,7 @@ fn a_damaged_file_starts_the_waiting_state_without_touching_it() {
 
     let daemon = start(dir.path());
     daemon.ok(json!({"cmd":"info"}));
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["db_unreadable"], true);
     assert_eq!(snapshot["accounts"], json!([]));
     assert_eq!(snapshot["keychain"], "ok");
@@ -356,8 +354,6 @@ fn a_damaged_file_starts_the_waiting_state_without_touching_it() {
         json!({"cmd":"status","account":"me","pr":"a/b#1"}),
         json!({"cmd":"read","row_ids":[]}),
         json!({"cmd":"read_all","account":"me"}),
-        json!({"cmd":"popover_opened","account":"me"}),
-        json!({"cmd":"popover_closed","account":"me"}),
         json!({"cmd":"place","account":"me","pr":"a/b#1","tab":"mine"}),
         json!({"cmd":"dismiss","account":"me","pr":"a/b#1"}),
         json!({"cmd":"restore","account":"me","pr":"a/b#1"}),
@@ -423,7 +419,7 @@ fn a_damaged_file_starts_the_waiting_state_without_touching_it() {
     );
     assert_ne!(std::fs::read(&db).unwrap(), damaged);
 
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["db_unreadable"], false);
     daemon.ok(json!({"cmd":"config_set","key":"dismissed_keep_days","value":3}));
     daemon.stop();
@@ -526,7 +522,7 @@ fn a_0_1_database_is_the_unreadable_state_and_stays_as_it_is() {
     let dir = tempfile::tempdir().unwrap();
     let before = v01_database(dir.path());
     let daemon = start(dir.path());
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(
         snapshot,
         json!({"event":"snapshot","accounts":[],"keychain":"ok","db_unreadable":true})
@@ -547,7 +543,7 @@ fn reset_sets_a_0_1_database_aside_and_starts_empty() {
     let before = v01_database(dir.path());
     let daemon = start(dir.path());
     daemon.ok(json!({"cmd":"reset"}));
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["db_unreadable"], false);
     assert_eq!(snapshot["accounts"], json!([]));
     let retired: Vec<String> = std::fs::read_dir(dir.path())
@@ -648,7 +644,7 @@ mod side_files {
         saved_database(dir.path());
         remove_side_files(dir.path());
         let daemon = start(dir.path());
-        assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], false);
+        assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], false);
         assert_eq!(dismissed_keep_days(&daemon), 5);
         daemon.stop();
     }
@@ -703,11 +699,11 @@ mod side_files {
         remove_side_files(dir.path());
         let damaged = damage_pages(dir.path());
         let daemon = start(dir.path());
-        assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], true);
+        assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], true);
         assert_eq!(daemon.code(json!({"cmd":"list"})), "internal");
         assert_eq!(std::fs::read(dir.path().join("state.db")).unwrap(), damaged);
         daemon.ok(json!({"cmd":"reset"}));
-        assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], false);
+        assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], false);
         assert_eq!(dismissed_keep_days(&daemon), 7, "an empty state");
         daemon.stop();
     }
@@ -719,7 +715,7 @@ mod side_files {
         saved_database(dir.path());
         let damaged = damage_pages(dir.path());
         let daemon = start(dir.path());
-        assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], true);
+        assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], true);
         assert_eq!(std::fs::read(dir.path().join("state.db")).unwrap(), damaged);
         daemon.stop();
     }
@@ -778,7 +774,7 @@ mod side_files {
         assert!(ruined > 0);
         std::fs::write(&path, &main).unwrap();
         let daemon = start(target.path());
-        assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], false);
+        assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], false);
         assert_eq!(dismissed_keep_days(&daemon), 6);
         daemon.stop();
     }
@@ -793,7 +789,7 @@ mod side_files {
         let damaged = vec![0xCD; std::fs::metadata(&path).unwrap().len() as usize];
         std::fs::write(&path, &damaged).unwrap();
         let daemon = start(target.path());
-        assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], true);
+        assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], true);
         assert_eq!(std::fs::read(&path).unwrap(), damaged);
         daemon.stop();
     }
@@ -811,7 +807,7 @@ mod side_files {
         let damaged = damage_pages(&state);
         remove_side_files(&state);
         let daemon = start(&state);
-        assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], true);
+        assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], true);
         assert_eq!(std::fs::read(state.join("state.db")).unwrap(), damaged);
         daemon.stop();
     }
@@ -821,7 +817,7 @@ mod side_files {
         let dir = tempfile::tempdir().unwrap();
         let daemon = start(dir.path());
         remove_side_files(dir.path());
-        let mut cli = daemon.subscribe("cli");
+        let mut cli = daemon.subscribe();
         assert_eq!(cli.snapshot()["db_unreadable"], false);
         daemon.ok(json!({"cmd":"list"}));
         daemon.ok(json!({"cmd":"config_set","key":"dismissed_keep_days","value":5}));

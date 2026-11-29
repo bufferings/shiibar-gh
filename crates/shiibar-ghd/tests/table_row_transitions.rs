@@ -17,12 +17,6 @@ fn trigger_table() {
     let cases: &[(&str, &[Step], bool)] = &[
         ("creation", &[], true),
         ("read", &[|h| h.read(&["E_1"])], false),
-        (
-            "popover_opened and popover_closed keep unread",
-            &[H::open, H::close],
-            true,
-        ),
-        ("read while open", &[H::open, |h| h.read(&["E_1"])], false),
         ("read_all", &[H::read_all], false),
         (
             "read twice",

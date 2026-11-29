@@ -34,6 +34,8 @@ final class TabRowTests: XCTestCase {
 
     struct Measure {
         var image: NSBitmapImageRep
+        /// The row's height in points.
+        var rowHeight: CGFloat = 0
         /// Points (the row's top-left origin) of the switch, the Dismissed
         /// icon's square and the count's ink, the tab names' ink.
         var switchFrame: CGRect
@@ -44,8 +46,10 @@ final class TabRowTests: XCTestCase {
         var glyphs: [CGRect]
     }
 
-    /// `dark`: the image only, in the dark appearance.
-    func measure(k: CGFloat, dark: Bool = false) throws -> Measure {
+    /// `scale`: the window's backing scale, the pixel grid the views are
+    /// placed on and drawn at. `dark`: the image only, in the dark
+    /// appearance.
+    func measure(k: CGFloat, scale windowScale: CGFloat, dark: Bool = false) throws -> Measure {
         let state = Derived<TabRowState>([]) {
             TabRowState(tab: .review, showingDismissed: false, counts: [.all: 6, .review: 4, .mine: 2], compact: false, dismissedCount: 12)
         }
@@ -56,7 +60,7 @@ final class TabRowTests: XCTestCase {
         host.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let fitting = host.fittingSize
         host.frame = NSRect(origin: .zero, size: CGSize(width: width, height: fitting.height))
-        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        let window = ScaledWindow(contentRect: host.frame, scale: windowScale)
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         var switchView: ModeSwitchView?
@@ -66,12 +70,16 @@ final class TabRowTests: XCTestCase {
         if !host.isFlipped { frame.origin.y = host.bounds.height - frame.maxY }
         let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
-        if dark { return Measure(image: rep, switchFrame: frame, icon: .zero, count: .zero, tabName: .zero, glyphs: []) }
         let scale = CGFloat(rep.pixelsWide) / host.bounds.width
+        XCTAssertEqual(scale, windowScale, "drawn at the window's scale")
+        if dark { return Measure(image: rep, rowHeight: host.bounds.height, switchFrame: frame, icon: .zero, count: .zero, tabName: .zero, glyphs: []) }
         // `limit`: gray text is half as dark as the label color and its
         // edges are lighter still, so the text regions use a higher limit
         // than the segments, where the fill of the selected one must not
-        // count.
+        // count. Right of the switch there is nothing but the Dismissed
+        // icon and its count on white, so they take the loosest limit: at
+        // scale 1 their strokes spread over two pixels, none as dark as at
+        // scale 2.
         func ink(_ region: CGRect, limit: CGFloat = 0.62) -> CGRect? {
             var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1
             let x0 = max(0, Int(region.minX * scale)), x1 = min(rep.pixelsWide, Int(region.maxX * scale))
@@ -95,48 +103,68 @@ final class TabRowTests: XCTestCase {
             layout.frame(mode).offsetBy(dx: frame.minX, dy: frame.minY).insetBy(dx: 2 * k, dy: 2 * k)
         }
         let right = CGRect(x: frame.maxX + 1, y: 0, width: width - frame.maxX - 1, height: host.bounds.height - 2)
-        let dismissed = try XCTUnwrap(ink(right, limit: 0.8))
+        let dismissed = try XCTUnwrap(ink(right, limit: 0.9))
         // The icon is the first 14·k points of the Dismissed ink; the count
         // the rest.
-        let iconInk = try XCTUnwrap(ink(CGRect(x: dismissed.minX, y: 0, width: 14 * k, height: host.bounds.height - 2), limit: 0.8))
-        let countInk = try XCTUnwrap(ink(CGRect(x: dismissed.minX + 14 * k + 1, y: 0, width: width, height: host.bounds.height - 2), limit: 0.8))
+        let iconInk = try XCTUnwrap(ink(CGRect(x: dismissed.minX, y: 0, width: 14 * k, height: host.bounds.height - 2), limit: 0.9))
+        let countInk = try XCTUnwrap(ink(CGRect(x: dismissed.minX + 14 * k + 1, y: 0, width: width, height: host.bounds.height - 2), limit: 0.9))
         // The icon's square: 14·k centered on its ink horizontally; its
         // glyph is placed in the square as the board places it (y 2.8 to
         // 13 of 16), so the square's top is the ink's top less 2.8/16.
         let unit = 14 * k / 16
         let square = CGRect(x: iconInk.minX - 1.8 * unit + 0.7 * unit, y: iconInk.minY - 2.8 * unit + 0.7 * unit, width: 14 * k, height: 14 * k)
         let tabName = try XCTUnwrap(ink(CGRect(x: 0, y: 0, width: 50 * k, height: host.bounds.height - 4)))
+        // The unselected segment draws its glyph in tertiaryLabelColor on
+        // white (darkest pixel about 0.79), so it needs a looser limit; its
+        // region holds nothing else that could count as ink.
         return Measure(
-            image: rep, switchFrame: frame, icon: square, count: countInk, tabName: tabName,
-            glyphs: [try XCTUnwrap(ink(inner(.detailed))), try XCTUnwrap(ink(inner(.compact))), iconInk]
+            image: rep, rowHeight: host.bounds.height, switchFrame: frame, icon: square, count: countInk, tabName: tabName,
+            glyphs: [try XCTUnwrap(ink(inner(.detailed))), try XCTUnwrap(ink(inner(.compact), limit: 0.9)), iconInk]
         )
     }
 
+    /// At backing scales 1 and 2. Views are placed on the pixel grid: a
+    /// size or a distance of the layout lands within half a pixel of its
+    /// value (at scale 2 the values here are whole pixels already), and two
+    /// views centered on one line within a pixel of each other.
     func testTheSwitchScalesAsAWholeAndTheRowSharesOneLine() throws {
         var lines: [String] = []
-        for k in [CGFloat(0.75), 1, 1.25, 1.5] {
-            let m = try measure(k: k)
-            let layout = ModeSwitchLayout(k: k)
-            XCTAssertEqual(m.switchFrame.size.width, layout.size.width, accuracy: 0.01)
-            XCTAssertEqual(m.switchFrame.size.height, 20 * k, accuracy: 0.01, "the switch grows with the text")
-            // The icon keeps its proportion to the bezel.
-            XCTAssertEqual(layout.icon / layout.size.height, 0.7, accuracy: 0.0001)
-            XCTAssertEqual(m.glyphs[0].height / m.switchFrame.height, 13.4 * (14.0 / 16) / 20, accuracy: 0.06, "Detailed")
-            // The switch, the Dismissed icon and the count on one line.
-            XCTAssertEqual(m.switchFrame.midY, m.icon.midY, accuracy: 0.5, "k \(k)")
-            XCTAssertEqual(m.switchFrame.midY, m.count.midY, accuracy: 0.5, "k \(k)")
-            lines.append(String(
-                format: "k %.2f switch %@ (mid %.2f) icon square mid %.2f, count ink %@ (mid %.2f), tab name ink %@ (mid %.2f); ink Detailed %.2fx%.2f Compact %.2fx%.2f Dismissed %.2fx%.2f; icon/control %.3f",
-                k, NSStringFromRect(m.switchFrame), m.switchFrame.midY, m.icon.midY, NSStringFromRect(m.count), m.count.midY,
-                NSStringFromRect(m.tabName), m.tabName.midY,
-                m.glyphs[0].width, m.glyphs[0].height, m.glyphs[1].width, m.glyphs[1].height, m.glyphs[2].width, m.glyphs[2].height,
-                layout.icon / m.switchFrame.height
-            ))
-            if let out = ProcessInfo.processInfo.environment["TAB_ROW_OUT"] {
-                try? m.image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/tab-row-k\(k).png"))
-                try? measure(k: k, dark: true).image.representation(using: .png, properties: [:])?
-                    .write(to: URL(fileURLWithPath: out + "/tab-row-k\(k)-dark.png"))
-                try? lines.joined(separator: "\n").write(toFile: out + "/tab-row.txt", atomically: true, encoding: .utf8)
+        for scale in [CGFloat(1), 2] {
+            let grid = 0.5 / scale + 0.01
+            for k in [CGFloat(0.75), 1, 1.25, 1.5] {
+                let m = try measure(k: k, scale: scale)
+                let layout = ModeSwitchLayout(k: k)
+                let at = "k \(k) scale \(scale)"
+                XCTAssertEqual(m.switchFrame.size.width, layout.size.width, accuracy: grid, at)
+                XCTAssertEqual(m.switchFrame.size.height, 22 * k, accuracy: grid, "the switch grows with the text, \(at)")
+                // The icon keeps its proportion to the bezel.
+                XCTAssertEqual(layout.icon / layout.size.height, 14.0 / 22, accuracy: 0.0001)
+                XCTAssertEqual(m.glyphs[0].height / m.switchFrame.height, 13.4 * (14.0 / 16) / 22, accuracy: 0.06, "Detailed, \(at)")
+                // The tab names keep 8 points above them and 8·k of room
+                // below (to the bottom line), so the switch, centered on the
+                // names, ends 3.5 points above the line at text size 12.
+                XCTAssertEqual(m.rowHeight, [0.75: 28, 1: 35, 1.25: 42, 1.5: 47][k] ?? 0, accuracy: 0.01, at)
+                XCTAssertEqual(
+                    m.rowHeight - 1 - m.switchFrame.maxY, [0.75: 2, 1: 3.5, 1.25: 4.5, 1.5: 5][k] ?? 0, accuracy: grid,
+                    "room below the switch, \(at)"
+                )
+                // The switch, the Dismissed icon and the count on one line.
+                XCTAssertEqual(m.switchFrame.midY, m.icon.midY, accuracy: 1 / scale, "the icon, \(at)")
+                XCTAssertEqual(m.switchFrame.midY, m.count.midY, accuracy: 1 / scale, "the count, \(at)")
+                lines.append(String(
+                    format: "scale %.0f k %.2f switch %@ (mid %.2f) icon square mid %.2f, count ink %@ (mid %.2f), tab name ink %@ (mid %.2f); ink Detailed %.2fx%.2f Compact %.2fx%.2f Dismissed %.2fx%.2f; icon/control %.3f",
+                    scale, k, NSStringFromRect(m.switchFrame), m.switchFrame.midY, m.icon.midY, NSStringFromRect(m.count), m.count.midY,
+                    NSStringFromRect(m.tabName), m.tabName.midY,
+                    m.glyphs[0].width, m.glyphs[0].height, m.glyphs[1].width, m.glyphs[1].height, m.glyphs[2].width, m.glyphs[2].height,
+                    layout.icon / m.switchFrame.height
+                ))
+                if let out = ProcessInfo.processInfo.environment["TAB_ROW_OUT"] {
+                    let name = "\(out)/tab-row-x\(Int(scale))-k\(k)"
+                    try? m.image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: name + ".png"))
+                    try? measure(k: k, scale: scale, dark: true).image.representation(using: .png, properties: [:])?
+                        .write(to: URL(fileURLWithPath: name + "-dark.png"))
+                    try? lines.joined(separator: "\n").write(toFile: out + "/tab-row.txt", atomically: true, encoding: .utf8)
+                }
             }
         }
     }
@@ -146,16 +174,18 @@ final class TabRowTests: XCTestCase {
     /// what assistive apps read, and no keyboard focus.
     func testTheSwitchValues() {
         let one = ModeSwitchLayout(k: 1)
-        XCTAssertEqual(one.size, CGSize(width: 51, height: 20), "the board's two 26 × 20 segments, one border shared")
+        XCTAssertEqual(one.size, CGSize(width: 51, height: 22), "the board's two 26 × 22 segments, one border shared")
         XCTAssertEqual(one.icon, 14)
-        XCTAssertEqual(one.frame(.compact), CGRect(x: 25, y: 0, width: 26, height: 20))
-        XCTAssertEqual(ModeSwitchLayout(k: 1.5).size, CGSize(width: 77, height: 30))
-        XCTAssertEqual(ModeSwitchLayout(k: 1.5).iconFrame(.detailed), CGRect(x: 9, y: 4.5, width: 21, height: 21))
+        XCTAssertEqual(one.radius, 7, "the Muted segment's corners")
+        XCTAssertEqual(one.frame(.compact), CGRect(x: 25, y: 0, width: 26, height: 22))
+        XCTAssertEqual(ModeSwitchLayout(k: 1.5).size, CGSize(width: 77, height: 33))
+        XCTAssertEqual(ModeSwitchLayout(k: 1.5).radius, 10.5)
+        XCTAssertEqual(ModeSwitchLayout(k: 1.5).iconFrame(.detailed), CGRect(x: 9, y: 6, width: 21, height: 21))
         XCTAssertEqual(one.mode(at: CGPoint(x: 5, y: 10)), .detailed, "Detailed at the left: its tooltip")
         XCTAssertEqual(one.mode(at: CGPoint(x: 47, y: 10)), .compact)
         XCTAssertNil(one.mode(at: CGPoint(x: 80, y: 10)))
 
-        let view = ModeSwitchView(frame: NSRect(x: 0, y: 0, width: 51, height: 20))
+        let view = ModeSwitchView(frame: NSRect(x: 0, y: 0, width: 51, height: 22))
         var chosen: [DisplayMode] = []
         view.choose = { chosen.append($0) }
         view.press(.compact)

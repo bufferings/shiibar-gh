@@ -120,16 +120,10 @@ final class SurfaceDirectorTests: XCTestCase {
         XCTAssertEqual(host.log, ["read \(a)", "close window \(a)"])
     }
 
-    /// A sheet in the window in front (the Grouping sheet, a Dismiss
-    /// confirmation, an AppKit sheet): nothing.
+    /// A sheet in the window in front (a Dismiss confirmation, an AppKit
+    /// sheet): nothing.
     func testASheetKeepsTheWindowInFront() {
         model.store.setSurfaceForm(.window, account: a)
-        host.windows[a] = front
-        let list = model.viewModel(a).list(.window)
-        list.showsGrouping = true
-        director.toggle(account: a, pressedAt: nil)
-        XCTAssertEqual(host.moves, [])
-        list.showsGrouping = false
         host.windows[a] = WindowFacts(appActive: true, key: false, sheetKey: true, attachedSheet: true)
         director.toggle(account: a, pressedAt: nil)
         XCTAssertEqual(host.moves, [], "a key sheet counts as the window: in front, not closed")
@@ -211,8 +205,7 @@ final class SurfaceDirectorTests: XCTestCase {
     /// other; the sheet only keeps a window in front from closing.
     func testAWindowWithASheetThatIsNotInFrontComesForward() {
         model.store.setSurfaceForm(.window, account: a)
-        model.viewModel(a).list(.window).showsGrouping = true
-        host.windows[a] = WindowFacts(appActive: false, key: true)
+        host.windows[a] = WindowFacts(appActive: false, key: true, attachedSheet: true)
         director.toggle(account: a, pressedAt: nil)
         XCTAssertEqual(host.moves, ["regular window \(a)", "present window \(a)"])
     }
@@ -354,7 +347,7 @@ final class SurfaceDirectorTests: XCTestCase {
     // MARK: Closing the popover
 
     /// Closed, the popover ends a Dismiss or `Dismiss all` confirmation as
-    /// `Cancel` does (nothing dismissed) and closes the Grouping sheet.
+    /// `Cancel` does (nothing dismissed).
     func testClosingThePopoverEndsItsSheets() async {
         api.cards = sampleCards()
         model.viewModel(a).reload()
@@ -371,13 +364,5 @@ final class SurfaceDirectorTests: XCTestCase {
         XCTAssertNil(popover.confirmingDismiss)
         await settle()
         XCTAssertFalse(api.calls.contains { $0.hasPrefix("dismiss") }, "nothing dismissed")
-        popover.openTab(.all)
-        model.surfaceDisplayed(.popover, account: a, true, opening: true)
-        model.surfaceOpened(.popover, account: a)
-        popover.openGrouping()
-        XCTAssertTrue(popover.showsGrouping)
-        model.surfaceClosed(.popover, account: a)
-        model.surfaceDisplayed(.popover, account: a, false)
-        XCTAssertFalse(popover.showsGrouping)
     }
 }

@@ -71,6 +71,10 @@ final class AppModelTests: XCTestCase {
             copier: copier, failureDuration: 0.8, clock: { T0 }
         )
         model.handle(.snapshot(accounts: [sampleAccount(), Account(id: "200001", login: "example-user")], keychain: .known(.ok), dbUnreadable: false))
+        // The snapshot reads every account's list (the menu bar dot); the
+        // tests count the reads after it.
+        await settle()
+        api.clearCalls()
     }
 
     override func tearDown() async throws {
@@ -127,7 +131,6 @@ final class AppModelTests: XCTestCase {
         await settle()
         XCTAssertEqual(lists().count, 1)
         api.clearCalls()
-        api.popoverOpenedDelay = 0
         for _ in 0..<5 { model.handle(.accountChanged(sampleAccount())) }
         await settle()
         await settle()
@@ -604,11 +607,10 @@ final class AppModelTests: XCTestCase {
         view.setSearch("example-bot")
         view.perform(.markAllRead)
         await settle()
-        XCTAssertEqual(calls("read"), ["read m1"], "the muted cards the Filter hides are left out")
-        view.setMuteChoice(.show)
-        view.perform(.markAllRead)
-        await settle()
-        XCTAssertEqual(calls("read"), ["read m1", "read t6,t7"], "after the search, folded and muted rows shown too")
+        XCTAssertEqual(
+            calls("read"), ["read m1", "read A,D,t6,t7"],
+            "every unread row of the tab, muted cards the Filter hides and cards the search hides too"
+        )
         XCTAssertFalse(api.calls.contains { $0.hasPrefix("read_all") })
     }
 
@@ -981,26 +983,18 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(view.data.cards.first { $0.id == "N1" }?.dismissExpiresAt, T0 + 10 * 86_400)
     }
 
-    /// The daemon keeps the automatic Dismiss while open: the list is read
-    /// once `popover_opened` is answered.
-    func testTheListWaitsForPopoverOpened() async throws {
-        api.popoverOpenedDelay = 200_000_000
+    /// Opening reads the list at once; the open state is not sent to the
+    /// daemon (DESIGN.md, "Wire format").
+    func testOpeningReadsTheListAtOnce() async throws {
         let list = model.viewModel("1000001").list(.popover)
         list.searchFocused = true
+        api.clearCalls()
         model.surfaceDisplayed(.popover, account: "1000001", true, opening: true)
         model.surfaceOpened(.popover, account: "1000001")
         XCTAssertFalse(list.searchFocused, "the search field does not take the keyboard on open")
-        try await Task.sleep(nanoseconds: 100_000_000)
-        XCTAssertEqual(lists(), [], "nothing before the answer")
-        for _ in 0..<200 where lists().isEmpty {
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
         await settle()
-        let calls = api.calls
-        let answered = try XCTUnwrap(calls.firstIndex(of: "answered popover_opened"))
-        let firstList = try XCTUnwrap(calls.firstIndex { $0.hasPrefix("list") })
-        XCTAssertLessThan(answered, firstList)
         XCTAssertEqual(lists().count, 1)
+        XCTAssertEqual(api.calls.filter { $0.hasPrefix("popover") }, [])
     }
 
     /// `show_labels` (DESIGN.md, "Card", "GitHub labels"): read at
@@ -1079,25 +1073,15 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(AccountViewModel(account: "1000001", app: model).keepOnTop, "read back")
     }
 
-    func testPopoverAndWindowShareOneOpenStatePerAccountAndSendTheLogin() async {
+    func testPopoverAndWindowShareOneOpenStatePerAccount() async {
         model.surfaceOpened(.popover, account: "1000001")
         model.surfaceOpened(.window, account: "1000001")
         model.surfaceClosed(.popover, account: "1000001")
-        await settle()
-        XCTAssertEqual(api.calls.filter { $0.hasPrefix("popover") }, ["popover_opened example-work"])
+        XCTAssertTrue(model.isOpen("1000001"), "the window still counts as open")
         model.surfaceClosed(.window, account: "1000001")
+        XCTAssertFalse(model.isOpen("1000001"))
         await settle()
-        XCTAssertEqual(api.calls.filter { $0.hasPrefix("popover") }, ["popover_opened example-work", "popover_closed example-work"])
-    }
-
-    func testAReconnectSendsPopoverOpenedAgainForOpenAccounts() async {
-        model.surfaceOpened(.popover, account: "200001")
-        await settle()
-        api.clearCalls()
-        model.connectionChanged(false)
-        model.connectionChanged(true)
-        await settle()
-        XCTAssertEqual(api.calls.filter { $0.hasPrefix("popover") }, ["popover_opened example-user"])
+        XCTAssertEqual(api.calls.filter { $0.hasPrefix("popover") }, [], "nothing goes to the daemon")
     }
 
     func testAccountsChangeAndGoAway() {
@@ -1245,5 +1229,199 @@ final class FakeImages: ImageLoading, @unchecked Sendable {
         lock.withLock { log.append(url.absoluteString) }
         if url.absoluteString.contains("fail") { throw URLError(.badServerResponse) }
         return Data([1])
+    }
+}
+
+/// The menu bar dot, decided by the app (DESIGN.md, "How unread clears"):
+/// a colored unread row that was not an unread row of the account the last
+/// time a screen of it was open.
+@MainActor
+final class MenuBarDotTests: XCTestCase {
+    var defaults: UserDefaults!
+    var suite = ""
+    var api: FakeAPI!
+    var model: AppModel!
+    let account = "1000001"
+    let pr = "example-org/api#1"
+
+    override func setUp() async throws {
+        (defaults, suite) = testDefaults()
+        api = FakeAPI()
+        api.cards = []
+        model = makeModel()
+        model.handle(.snapshot(accounts: [sampleAccount()], keychain: .known(.ok), dbUnreadable: false))
+        await settle()
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suite)
+    }
+
+    func makeModel() -> AppModel {
+        AppModel(api: api, store: UIStateStore(defaults: defaults), opener: FakeOpener(), notifier: FakeNotifier(), clock: { T0 })
+    }
+
+    var dot: Bool { model.dots.contains(account) }
+
+    func list(_ cards: [Card], hidden: [HiddenCard] = [], held: [String] = []) async {
+        api.cards = cards
+        api.hidden = hidden
+        api.heldRows = held
+        model.handle(.accountChanged(sampleAccount()))
+        await settle()
+    }
+
+    func open() async {
+        model.surfaceDisplayed(.popover, account: account, true, opening: true)
+        model.surfaceOpened(.popover, account: account)
+        await settle()
+    }
+
+    func close() {
+        model.surfaceClosed(.popover, account: account)
+        model.surfaceDisplayed(.popover, account: account, false)
+    }
+
+    func pr1(_ rows: [Row], muted: [MuteReason] = [], dismissed: Bool = false) -> Card {
+        card("P1", pr: pr, muted: muted, rows: rows, dismissedAt: dismissed ? T0 - 10 : nil, expires: dismissed ? T0 + 86_400 : nil)
+    }
+
+    func unread(_ id: String, muted: Bool = false, kind: RowKind = .comment) -> Row {
+        row(id, pr: pr, kind: kind, unread: true, muted: muted)
+    }
+
+    /// A new row while closed raises the dot, also on an account no screen
+    /// shows; reading it elsewhere (the CLI) takes it down at the next list.
+    func testANewRowWhileClosedAndItsReadElsewhere() async {
+        XCTAssertFalse(dot, "nothing saved: the first list counts as seen")
+        await list([pr1([unread("M1", kind: .mentioned)])])
+        XCTAssertTrue(dot, "a mention that was not there")
+        XCTAssertFalse(model.isDisplayed(.popover, account: account), "no screen shows the account")
+        await list([pr1([row("M1", pr: pr, kind: .mentioned)])])
+        XCTAssertFalse(dot, "read with the CLI: gone at the next list")
+    }
+
+    /// Opening takes the dot down at once; nothing raises it while open; the
+    /// unread rows left at the close raise nothing.
+    func testOpenAndClose() async {
+        await list([pr1([unread("A")])])
+        XCTAssertTrue(dot)
+        await open()
+        XCTAssertFalse(dot)
+        await list([pr1([unread("A"), unread("B")])])
+        XCTAssertFalse(dot, "a new row while open")
+        close()
+        XCTAssertFalse(dot)
+        await list([pr1([unread("A"), unread("B")])])
+        XCTAssertFalse(dot, "A and B were seen")
+        await list([pr1([unread("A"), unread("B"), unread("C")])])
+        XCTAssertTrue(dot, "C came after the close")
+    }
+
+    /// The window counts as open while it has the focus, like the popover.
+    func testTheWindowWhileItCountsAsOpen() async {
+        model.surfaceDisplayed(.window, account: account, true, opening: true)
+        model.surfaceOpened(.window, account: account)
+        await settle()
+        await list([pr1([unread("A")])])
+        XCTAssertFalse(dot)
+        model.surfaceClosed(.window, account: account)
+        await list([pr1([unread("A"), unread("B")])])
+        XCTAssertTrue(dot, "the window shows, but no longer counts as open")
+    }
+
+    /// A row that was unread at the last open comes back by Restore or
+    /// Unmute: no dot. A row that came gray while closed turns blue by an
+    /// Unmute: the dot.
+    func testRestoreAndUnmute() async {
+        let other = card("P2", pr: "example-org/api#2", rows: [row("G1", pr: "example-org/api#2", unread: true, muted: true)], dismissedAt: T0 - 10, expires: T0 + 86_400)
+        await open()
+        await list([pr1([unread("D1")], dismissed: true), other])
+        close()
+        // Restore of P1, Unmute of G1's card: both rows were seen.
+        await list([pr1([unread("D1")]), card("P2", pr: "example-org/api#2", rows: [row("G1", pr: "example-org/api#2", unread: true)])])
+        XCTAssertFalse(dot, "seen at the last open")
+        // A gray row arrives while closed, then its PR is unmuted.
+        await list([pr1([unread("D1"), unread("N1", muted: true)], muted: [.pr])])
+        XCTAssertFalse(dot, "gray rows raise nothing")
+        await list([pr1([unread("D1"), unread("N1")])])
+        XCTAssertTrue(dot, "N1 turned blue and was not seen")
+    }
+
+    /// Rows the daemon kept out of the cards at the last open existed: a
+    /// disabled owner enabled again, a PR readable again (`hidden`) and a
+    /// List turned back on (`held_rows`) raise no dot for them. A row that
+    /// came while closed still does.
+    func testRowsKeptOutOfTheCardsExisted() async {
+        let other = "example-org/api#2"
+        await open()
+        await list(
+            [pr1([unread("A")])],
+            hidden: [HiddenCard(id: "P2", rowIds: ["H1"])],
+            held: ["A", "L1"]
+        )
+        close()
+        // The owner enabled again, or the PR readable again: P2 is listed.
+        await list([pr1([unread("A")]), card("P2", pr: other, rows: [row("H1", pr: other, unread: true)])], held: ["A", "H1", "L1"])
+        XCTAssertFalse(dot, "H1 existed in a hidden PR")
+        // The List turned back on: L1 shows in its card.
+        await list(
+            [pr1([unread("A"), unread("L1")]), card("P2", pr: other, rows: [row("H1", pr: other, unread: true)])],
+            held: ["A", "H1", "L1"]
+        )
+        XCTAssertFalse(dot, "L1 existed under a List that was off")
+        // A row made while P2 was hidden was not there at the open.
+        await list(
+            [pr1([unread("A"), unread("L1")]), card("P2", pr: other, rows: [row("H1", pr: other, unread: true), row("H2", pr: other, unread: true)])],
+            held: ["A", "H1", "H2", "L1"]
+        )
+        XCTAssertTrue(dot, "H2 came while closed")
+    }
+
+    /// A muted card's mention is colored; a dismissed card's rows count for
+    /// nothing.
+    func testWhatCounts() async {
+        await list([pr1([unread("X")], dismissed: true)])
+        XCTAssertFalse(dot, "a dismissed card")
+        await list([pr1([unread("X"), unread("Y", muted: true)], dismissed: true)])
+        XCTAssertFalse(dot)
+        await list([pr1([unread("M", muted: true, kind: .mentioned)], muted: [.author])])
+        XCTAssertTrue(dot, "a mention on a muted card")
+    }
+
+    /// What was seen is saved per account: a new launch compares its first
+    /// list with it. Removing the account forgets it.
+    func testItSurvivesARelaunchAndGoesWithTheAccount() async {
+        await open()
+        await list([pr1([unread("A")])])
+        close()
+        XCTAssertEqual(UIStateStore(defaults: defaults).seenRows(account: account), ["A"])
+        model = makeModel()
+        api.cards = [pr1([unread("A")])]
+        model.handle(.snapshot(accounts: [sampleAccount()], keychain: .known(.ok), dbUnreadable: false))
+        await settle()
+        XCTAssertFalse(dot, "A was seen before the quit")
+        model = makeModel()
+        api.cards = [pr1([unread("A"), unread("B")])]
+        model.handle(.snapshot(accounts: [sampleAccount()], keychain: .known(.ok), dbUnreadable: false))
+        await settle()
+        XCTAssertTrue(dot, "B came while the app was not running")
+        model.handle(.accountRemoved(account))
+        XCTAssertFalse(dot)
+        XCTAssertNil(UIStateStore(defaults: defaults).seenRows(account: account))
+    }
+
+    func testTheRules() {
+        let cards = [
+            card("A", rows: [row("1", pr: "p", unread: true), row("2", pr: "p", unread: true, muted: true), row("3", pr: "p")]),
+            card("B", rows: [row("4", pr: "q", unread: true)], dismissedAt: T0, expires: T0 + 1),
+        ]
+        XCTAssertEqual(
+            MenuBarDot.knownRows(cards: cards, hidden: [HiddenCard(id: "C", rowIds: ["5"])], heldRows: ["1", "6"]),
+            ["1", "2", "3", "4", "5", "6"], "read or not, dismissed cards, hidden PRs and List-off rows too"
+        )
+        XCTAssertEqual(MenuBarDot.coloredRows(cards), ["1"])
+        XCTAssertTrue(MenuBarDot.shows(cards: cards, seen: []))
+        XCTAssertFalse(MenuBarDot.shows(cards: cards, seen: ["1"]))
     }
 }

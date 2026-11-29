@@ -2,16 +2,16 @@
 //! over the socket. DESIGN.md, sections "CLI (AI integration)" and "CLI exit
 //! codes".
 
-use shiibar_gh_client::{ClientError, request, request_json, socket_path_from_env};
+use shiibar_gh_client::{ClientError, Subscription, request, request_json, socket_path_from_env};
 use shiibar_gh_proto::{
     AccountResponse, AccountsResponse, AckResponse, ActivityResponse, At, Card, ConfigResponse,
     DismissedFilter, EventKind, EventsResponse, InfoResponse, ListResponse, MuteKind,
     MutesResponse, MyReview, OpenResponse, OwnerLookupResponse, PlaceTab, PrFilter, PrMute,
-    RefreshResponse, Request, Row, Section, StatusResponse, Tab, TestResult, TokenTestResponse,
-    Warning,
+    RefreshResponse, RemovedResponse, Request, Row, Section, StatusResponse, SubscribeEvent, Tab,
+    TestResult, TokenTestResponse, Warning,
 };
 use std::collections::BTreeMap;
-use std::io::{BufRead, IsTerminal};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -20,7 +20,7 @@ const ERROR: u8 = 1;
 const NOT_FOUND: u8 = 2;
 
 /// `(command words, arguments, what it does)`.
-const COMMANDS: [(&str, &str, &str); 33] = [
+const COMMANDS: [(&str, &str, &str); 35] = [
     (
         "list",
         "[--account <a>] [--tab all|review|mine] [--owner <o>] [--authored|--assigned|--review-requested] [--search <text>] [--dismissed] [--json]",
@@ -77,6 +77,15 @@ const COMMANDS: [(&str, &str, &str); 33] = [
         "Bring a dismissed PR back to its place",
     ),
     (
+        "dismissed remove",
+        "<pr>... --account <a> [--json]",
+        "Remove PRs from the Dismissed list now, without waiting for the days\n      \
+         left (no confirmation). All of them or none: when any of them is not in\n      \
+         the Dismissed list, nothing is removed. A removed PR still comes back\n      \
+         on a mention, reply, review request, assignment or reopen. Prints each\n      \
+         removed PR; --json prints {\"removed\":[...]}",
+    ),
+    (
         "mute",
         "pr|repo|user <name> --account <a>",
         "Mute a pull request (owner/repo#number), a repository (owner/repo) or a\n      \
@@ -119,6 +128,23 @@ const COMMANDS: [(&str, &str, &str); 33] = [
         "<key> <value>",
         "Change a setting (text_size is a whole number from 9 to 18,\n      \
          auto_dismiss_after_days at least 0, dismissed_keep_days at least 1)",
+    ),
+    (
+        "subscribe",
+        "[--json]",
+        "Print what the daemon sends its subscribers, one line each, until\n      \
+         stopped with Ctrl-C or kill: the snapshot first, then account_changed,\n      \
+         account_removed, keychain_changed, notify and config_changed. Lines:\n      \
+         snapshot keychain=ok db_unreadable=false accounts=<login>,...;\n      \
+         account_changed <login> warnings=<kind>,...;\n      \
+         account_removed <id>; keychain_changed <state>;\n      \
+         notify <title> | <subtitle> | <body>; config_changed <key> <value>\n      \
+         (- for an empty list). Notifications start when this command\n      \
+         subscribes: an event the daemon detects later but that happened\n      \
+         before is not printed. --json prints each line as received. Exits 1\n      \
+         when the daemon is not running or closes the connection, or when\n      \
+         writing to standard output fails (a reader of a pipe that quit is\n      \
+         noticed at the next line)",
     ),
     (
         "version",
@@ -347,6 +373,9 @@ enum Output {
     Nothing,
     /// A card answer (`place`, `dismiss`, `restore`): its PR and place.
     Placed,
+    /// `dismissed remove`: the PRs taken out, one a line, or with `--json`
+    /// (true) `{"removed":[...]}`.
+    Removed(bool),
     Mutes,
     /// `read <row>... --account <a>`: every row has to be the account's.
     ReadAs(String),
@@ -558,6 +587,24 @@ fn owner_command(sub: &str, rest: &[String]) -> Result<Command, UsageError> {
     })
 }
 
+fn dismissed_command(sub: &str, rest: &[String]) -> Result<Command, UsageError> {
+    Ok(match sub {
+        "remove" => {
+            let p = parse(rest, &["--account", "--json"])?;
+            if p.positional.is_empty() {
+                return Err(UsageError("expected <pr>...".into()));
+            }
+            let request = Request::DismissedRemove {
+                account: p.account()?,
+                prs: p.positional.clone(),
+            };
+            // DESIGN.md, "CLI": `--json` prints only the removed PRs.
+            Command::new(request, Output::Removed(p.json()), false)
+        }
+        other => return Err(UsageError(format!("unknown command: dismissed {other}"))),
+    })
+}
+
 fn config_command(sub: &str, rest: &[String]) -> Result<Command, UsageError> {
     Ok(match sub {
         "get" => {
@@ -613,6 +660,7 @@ fn command(name: &str, rest: &[String]) -> Result<Command, UsageError> {
                     } else {
                         DismissedFilter::Exclude
                     },
+                    hidden: false,
                 },
                 Output::Cards,
                 p.json(),
@@ -821,7 +869,7 @@ fn place_mark(card: &Card) -> String {
 }
 
 /// DESIGN.md, "Dismissed list": whole days left, rounded up; past the end
-/// while the popover holds it, `0 days left`.
+/// (until the daemon's next periodic pass removes the card), `0 days left`.
 fn days_left(expires_at: i64, now: i64) -> String {
     let left = expires_at - now;
     let days = if left <= 0 {
@@ -976,6 +1024,16 @@ fn execute(socket: &Path, command: Command) -> Result<(), ClientError> {
             };
             println!("{}{place}{dismissed}", card.pr);
         }
+        Output::Removed(json) => {
+            let response: RemovedResponse = request(socket, &command.request)?;
+            if json {
+                println!("{}", serde_json::json!({"removed": response.removed}));
+            } else {
+                for pr in &response.removed {
+                    println!("{pr}");
+                }
+            }
+        }
         Output::Mutes => {
             let response: MutesResponse = request(socket, &command.request)?;
             for name in &response.mutes.repos {
@@ -1058,12 +1116,11 @@ fn execute(socket: &Path, command: Command) -> Result<(), ClientError> {
             let response: AccountsResponse = request(socket, &command.request)?;
             for a in &response.accounts {
                 println!(
-                    "{} id={} color={} token={} unread={}",
+                    "{} id={} color={} token={}",
                     a.login,
                     a.id,
                     a.color.as_text(),
                     if a.token.registered { "yes" } else { "no" },
-                    a.unread
                 );
                 for w in &a.warnings {
                     println!("  warning: {} {}", w.kind.as_text(), w.message);
@@ -1145,7 +1202,10 @@ fn run(args: &[String]) -> u8 {
         print!("{}", usage(""));
         return OK;
     }
-    let grouped = matches!(first, "config" | "account" | "token" | "owner");
+    let grouped = matches!(
+        first,
+        "config" | "account" | "token" | "owner" | "dismissed"
+    );
     let sub = rest.first().map(String::as_str);
     let help_name = match (grouped, sub) {
         (true, Some(sub)) if sub != "--help" => format!("{first} {sub}"),
@@ -1163,14 +1223,19 @@ fn run(args: &[String]) -> u8 {
         print!("{}", usage(&help_name));
         return OK;
     }
-    if first == "version" {
-        return match parse(rest, &["--json"]).and_then(|p| p.none().map(|()| p.json())) {
-            Ok(json) => version(json),
+    if first == "version" || first == "subscribe" {
+        let json = match parse(rest, &["--json"]).and_then(|p| p.none().map(|()| p.json())) {
+            Ok(json) => json,
             Err(UsageError(message)) => {
                 eprintln!("shiibar-gh: {message}");
-                eprint!("{}", usage("version"));
-                ERROR
+                eprint!("{}", usage(first));
+                return ERROR;
             }
+        };
+        return if first == "version" {
+            version(json)
+        } else {
+            subscribe(json)
         };
     }
     let parsed = match (first, sub) {
@@ -1178,7 +1243,8 @@ fn run(args: &[String]) -> u8 {
         ("config", Some(sub)) => config_command(sub, &rest[1..]),
         ("token", Some(sub)) => token_command(sub, &rest[1..]),
         ("owner", Some(sub)) => owner_command(sub, &rest[1..]),
-        ("config" | "account" | "token" | "owner", None) => {
+        ("dismissed", Some(sub)) => dismissed_command(sub, &rest[1..]),
+        ("config" | "account" | "token" | "owner" | "dismissed", None) => {
             Err(UsageError(format!("{first} needs a subcommand")))
         }
         _ => command(first, rest),
@@ -1223,6 +1289,115 @@ fn version(json: bool) -> u8 {
         println!("daemon: {}", daemon.as_deref().unwrap_or("not running"));
     }
     OK
+}
+
+/// `subscribe`: the daemon's subscribe lines on standard output until the
+/// connection ends or writing to standard output fails (exit 1). Ctrl-C and
+/// `kill` keep the default signal behavior and end the process by the signal,
+/// like other commands that stream without end. Every line is flushed when
+/// written, so nothing waits in a buffer. DESIGN.md, "CLI (AI integration)".
+fn subscribe(json: bool) -> u8 {
+    let Some(socket) = socket_path_from_env() else {
+        eprintln!("shiibar-gh: cannot resolve the state directory");
+        return ERROR;
+    };
+    let mut subscription = match Subscription::open(&socket) {
+        Ok(subscription) => subscription,
+        Err(e @ ClientError::Connect(_)) => {
+            eprintln!("shiibar-gh: {e}; open Shiibar GH first");
+            return ERROR;
+        }
+        Err(e) => {
+            eprintln!("shiibar-gh: {e}");
+            return ERROR;
+        }
+    };
+    let mut out = std::io::stdout().lock();
+    loop {
+        let line = match subscription.next_line(None) {
+            Ok(Some(line)) => line,
+            Ok(None) => {
+                eprintln!("shiibar-gh: shiibar-ghd closed the connection");
+                return ERROR;
+            }
+            Err(e) => {
+                eprintln!("shiibar-gh: {e}");
+                return ERROR;
+            }
+        };
+        let text = if json {
+            line.trim_end().to_string()
+        } else {
+            subscribe_line(&line)
+        };
+        // A reader that went away (`| head`) ends the stream; there is
+        // nobody left to tell. The write that fails is the one after the
+        // reader quit, so this happens at the next line the daemon sends.
+        if writeln!(out, "{text}").and_then(|()| out.flush()).is_err() {
+            return ERROR;
+        }
+    }
+}
+
+/// The text line of one subscribe line (DESIGN.md, "CLI (AI integration)").
+/// An event this build does not know prints its name; a line without an
+/// event name prints as received.
+fn subscribe_line(line: &str) -> String {
+    let dash = |items: Vec<String>| {
+        if items.is_empty() {
+            "-".to_string()
+        } else {
+            items.join(",")
+        }
+    };
+    let value: serde_json::Value = match serde_json::from_str(line.trim_end()) {
+        Ok(value) => value,
+        Err(_) => return line.trim_end().to_string(),
+    };
+    let name = value
+        .get("event")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    match serde_json::from_value::<SubscribeEvent>(value) {
+        Ok(SubscribeEvent::Snapshot {
+            accounts,
+            keychain,
+            db_unreadable,
+        }) => format!(
+            "snapshot keychain={} db_unreadable={db_unreadable} accounts={}",
+            keychain.as_text(),
+            dash(accounts.into_iter().map(|a| a.login).collect())
+        ),
+        Ok(SubscribeEvent::AccountChanged { account }) => format!(
+            "account_changed {} warnings={}",
+            account.login,
+            dash(account.warnings.iter().map(|w| w.kind.as_text()).collect())
+        ),
+        Ok(SubscribeEvent::AccountRemoved { id }) => format!("account_removed {id}"),
+        Ok(SubscribeEvent::KeychainChanged { keychain }) => {
+            format!("keychain_changed {}", keychain.as_text())
+        }
+        Ok(SubscribeEvent::Notify { notification }) => {
+            let mut parts = vec![notification.title];
+            parts.extend(notification.subtitle);
+            parts.extend(notification.body);
+            let parts: Vec<String> = parts
+                .iter()
+                .map(|part| part.split_whitespace().collect::<Vec<_>>().join(" "))
+                .collect();
+            format!("notify {}", parts.join(" | "))
+        }
+        Ok(SubscribeEvent::ConfigChanged { key, value }) => {
+            let value = match value {
+                serde_json::Value::String(text) => text,
+                other => other.to_string(),
+            };
+            format!("config_changed {key} {value}")
+        }
+        Ok(SubscribeEvent::Unknown) | Err(_) if name.is_empty() => line.trim_end().to_string(),
+        Ok(SubscribeEvent::Unknown) | Err(_) => name,
+    }
 }
 
 /// The owners of one account. `--json` prints `{"ok":true,"owners":[...]}`.
@@ -1474,6 +1649,39 @@ mod tests {
             })),
             "a refused request takes the default"
         );
+    }
+
+    /// DESIGN.md, "CLI (AI integration)": the text of the events the
+    /// black-box tests do not cause.
+    #[test]
+    fn subscribe_lines_of_the_other_events() {
+        let cases = [
+            (
+                r#"{"event":"account_removed","id":"1001"}"#,
+                "account_removed 1001",
+            ),
+            (
+                r#"{"event":"keychain_changed","keychain":"unavailable"}"#,
+                "keychain_changed unavailable",
+            ),
+            (
+                r#"{"event":"snapshot","accounts":[],"keychain":"ok","db_unreadable":true}"#,
+                "snapshot keychain=ok db_unreadable=true accounts=-",
+            ),
+            (
+                r#"{"event":"notify","notification":{"id":"n-1","type":"summary","account":"1001","owner":"o2","rows":["1001:A","1001:B"],"pr":null,"url":null,"title":"me · 2 new events","subtitle":"org · in 1 PR","body":null}}"#,
+                "notify me · 2 new events | org · in 1 PR",
+            ),
+            (
+                r#"{"event":"notify","notification":{"id":"n-2","type":"single","account":"1001","owner":"o2","rows":["1001:A"],"pr":"org/app#1","url":"u","title":"me · Comment on my PR","subtitle":"org/app #1 · T","body":"two\n  lines"}}"#,
+                "notify me · Comment on my PR | org/app #1 · T | two lines",
+            ),
+            (r#"{"event":"later","x":1}"#, "later"),
+            (r#"{"ok":false,"error":"x"}"#, r#"{"ok":false,"error":"x"}"#),
+        ];
+        for (line, want) in cases {
+            assert_eq!(subscribe_line(&format!("{line}\n")), want, "{line}");
+        }
     }
 
     #[test]

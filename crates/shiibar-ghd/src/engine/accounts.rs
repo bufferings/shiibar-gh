@@ -78,7 +78,6 @@ impl Engine {
                 seq,
                 token: TokenRec::default(),
                 updated_at: None,
-                dot: false,
                 teams: Vec::new(),
                 graphql: None,
                 rest: None,
@@ -115,7 +114,6 @@ impl Engine {
         self.forget_records_of_account(id);
         self.data.accounts.remove(id);
         self.dirty.accounts.insert(id.to_string());
-        self.open.remove(id);
         self.timers.remove(id);
         self.failures.remove(id);
     }
@@ -171,7 +169,6 @@ impl Engine {
                 }),
             },
             updated_at: account.updated_at,
-            unread: account.dot,
             warnings: self.warnings(account),
             rate_limit,
             owners,
@@ -260,7 +257,6 @@ impl Engine {
                 for id in rows {
                     self.data.rows.remove(&id);
                     self.dirty.rows.insert(id.clone());
-                    self.in_flight.remove(&id);
                 }
             }
             if self.pruned_prs.remove(key) {
@@ -305,7 +301,7 @@ impl Engine {
         self.fresh.retain(|id| self.data.rows.contains_key(id));
     }
 
-    /// Remove an owner and its PRs, rows, places, Dismiss records and
+    /// Remove an owner and its PRs, rows, places, Remove records and
     /// settings.
     pub fn owner_remove(&mut self, id: &str) {
         let prs: Vec<String> = self

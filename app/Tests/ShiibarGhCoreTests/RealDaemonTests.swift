@@ -86,9 +86,10 @@ final class RealDaemonTests: XCTestCase {
     @MainActor
     func testTheAppRunsAgainstTheRealDaemon() async throws {
         let launcher = launcher()
+        // Launched at the daemon's fixed clock: the events below come after.
         let supervisor = DaemonSupervisor(
             socketPath: StateDirectory.socket(root: dir), appVersion: "0.1.0", launcher: launcher,
-            callbackQueue: .main, backoff: { _ in 0.1 }
+            callbackQueue: .main, backoff: { _ in 0.1 }, launchedAt: Int(T0)
         )
         supervisors.append(supervisor)
         let (defaults, suite) = testDefaults()
@@ -131,8 +132,8 @@ final class RealDaemonTests: XCTestCase {
             ],
             "succeeded_owners": ["example-org"],
         ]])
-        try await wait { model.account("1000001")?.unread == true }
-        XCTAssertEqual(MenuBarMarks.accessibilityLabel(try XCTUnwrap(model.account("1000001"))), "Shiibar GH, me, unread")
+        try await wait { model.dots.contains("1000001") }
+        XCTAssertEqual(MenuBarMarks.accessibilityLabel(try XCTUnwrap(model.account("1000001")), dot: true), "Shiibar GH, me, unread")
         try await wait { !notifier.shown.isEmpty }
         XCTAssertEqual(notifier.shown.first?.title, "me · Review requested")
         XCTAssertEqual(notifier.shown.first?.account, "1000001")
@@ -142,8 +143,12 @@ final class RealDaemonTests: XCTestCase {
         model.surfaceDisplayed(.popover, account: "1000001", true)
         model.surfaceOpened(.popover, account: "1000001")
         try await wait { data.cards.count == 2 }
+        XCTAssertEqual(data.options.groupBy, .none, "Group by None at first")
+        XCTAssertEqual(view.sections.count, 1, "one list")
+        XCTAssertFalse(try XCTUnwrap(view.sections.first).showsHeader, "no heading")
+        data.setGroupBy(.repository)
         let section = try XCTUnwrap(view.sections.first)
-        XCTAssertEqual(section.title, "example-org/api", "Group by Repository at first")
+        XCTAssertEqual(section.title, "example-org/api")
         XCTAssertEqual(section.detail, "2 PRs")
         let first = try XCTUnwrap(data.cards.first { $0.pr == "example-org/api#1" })
         XCTAssertTrue(first.awaitingReview)
@@ -466,6 +471,96 @@ final class RealDaemonTests: XCTestCase {
         view.setSearch("")
     }
 
+    /// DESIGN.md, "Row kinds and states", "Wire format", "Dismissed list":
+    /// the rows Auto-merge enabled and Auto-merge disabled (its `reason` as
+    /// the text) come from the daemon with their kinds (Conflicts resolved
+    /// is a state change, not an ingested event); the Dismissed list's
+    /// Remove from Dismissed sends `dismissed_remove` and the card goes; a
+    /// second `dismissed_remove` of it is `not_found`.
+    @MainActor
+    func testNewRowKindsAndRemoveFromDismissedFromTheRealDaemon() async throws {
+        let launcher = launcher()
+        let supervisor = DaemonSupervisor(
+            socketPath: StateDirectory.socket(root: dir), appVersion: "0.1.0", launcher: launcher,
+            callbackQueue: .main, backoff: { _ in 0.1 }
+        )
+        supervisors.append(supervisor)
+        let (defaults, suite) = testDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let api = SocketDaemonAPI(socketPath: StateDirectory.socket(root: dir))
+        let model = AppModel(api: api, store: UIStateStore(defaults: defaults), opener: FakeOpener(), notifier: FakeNotifier())
+        var snapshots = 0
+        supervisor.onEvent = { event in
+            if case .snapshot = event { snapshots += 1 }
+            model.handle(event)
+        }
+        supervisor.onConnectionChange = { model.connectionChanged($0) }
+        supervisor.start()
+        try await wait { snapshots == 1 }
+        try await dev(api, ["cmd": "dev_clock_set", "now": T0, "tz": "UTC"])
+        try await dev(api, ["cmd": "dev_account_add", "id": "1000001", "login": "me", "token": "t1"])
+        try await dev(api, ["cmd": "dev_owner_add", "account": "me", "owner": "example-org", "kind": "org", "github_id": 100])
+        func row(_ id: String, _ kind: String, at: Int64, text: Any = NSNull()) -> [String: Any] {
+            ["id": id, "pr_id": "PR_1", "kind": kind, "occurred_at": at, "url": "https://github.example/example-org/api/pull/1",
+             "actor": "bob", "text": text, "comment_id": NSNull()]
+        }
+        try await dev(api, ["cmd": "dev_ingest", "account": "me", "ingest": [
+            "prs": [pr("PR_1", number: 1), pr("PR_2", number: 2)],
+            "events": [
+                row("AME_1", "auto_merge_enabled", at: T0 + 10),
+                row("AMD_1", "auto_merge_disabled", at: T0 + 20, text: "Pull request was converted to draft"),
+            ],
+            "succeeded_owners": ["example-org"],
+        ]])
+        let data = model.viewModel("1000001")
+        let list = data.list(.popover)
+        model.surfaceDisplayed(.popover, account: "1000001", true)
+        model.surfaceOpened(.popover, account: "1000001")
+        try await wait { data.cards.count == 2 }
+        let card = try XCTUnwrap(data.cards.first { $0.pr == "example-org/api#1" })
+        XCTAssertEqual(card.rows.map(\.kind), [.known(.autoMergeDisabled), .known(.autoMergeEnabled)], "newest first")
+        XCTAssertEqual(card.rows.map { RowText.label($0.kind) }, ["Auto-merge disabled", "Auto-merge enabled"])
+        XCTAssertEqual(card.rows.map(\.actor), ["bob", "bob"])
+        XCTAssertEqual(card.rows.first { $0.kind == .known(.autoMergeDisabled) }?.text, "Pull request was converted to draft")
+
+        // Dismiss PR_2, then remove it from the Dismissed list.
+        try await api.dismiss(account: "me", pr: "example-org/api#2")
+        try await wait { data.cards.contains { $0.pr == "example-org/api#2" && $0.isDismissed } }
+        list.openDismissedList()
+        let dismissed = try XCTUnwrap(list.dismissedCards.first { $0.pr == "example-org/api#2" })
+        list.select(.header(card: dismissed.id))
+        list.press(.removeFromDismissed)
+        XCTAssertEqual(list.confirmingRemove?.title, "Remove example-org/api #2 from Dismissed?")
+        list.answerConfirmation(true)
+        // Shown at once; then the daemon's list has it no more.
+        XCTAssertFalse(data.cards.contains { $0.pr == "example-org/api#2" })
+        var gone = false
+        for _ in 0..<100 where !gone {
+            gone = !(try await api.list(.app("me"))).contains { $0.pr == "example-org/api#2" }
+            if !gone { try await Task.sleep(nanoseconds: 50_000_000) }
+        }
+        XCTAssertTrue(gone, "removed by the daemon")
+        XCTAssertNil(data.failure)
+        // The Remove record of an open PR stays: a second
+        // `dismissed_remove` finds the PR not in the Dismissed list.
+        do {
+            _ = try await api.dismissedRemove(account: "me", prs: ["example-org/api#2"])
+            XCTFail("a PR not in the Dismissed list")
+        } catch let error as DaemonError {
+            XCTAssertEqual(error.code?.value, .notFound, "\(error)")
+            XCTAssertEqual(error.message, "example-org/api#2 is not in the Dismissed list")
+        }
+        do {
+            _ = try await api.dismissedRemove(account: "me", prs: ["example-org/api#999"])
+            XCTFail("an unknown PR")
+        } catch let error as DaemonError {
+            XCTAssertEqual(error.code?.value, .notFound, "\(error)")
+        }
+        // The models outlive the requests still on their way.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        withExtendedLifetime((model, data, list)) {}
+    }
+
     @MainActor
     func testTheKeychainDialogFollowsTheDaemon() async throws {
         try "not json".write(toFile: (dir as NSString).appendingPathComponent("keychain.json"), atomically: true, encoding: .utf8)
@@ -512,6 +607,51 @@ final class RealDaemonTests: XCTestCase {
             }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
+    }
+
+    /// DESIGN.md, "Notification decisions": an event before the app's
+    /// launch is not notified; one after it is, once, also when the daemon
+    /// dies and the app subscribes again naming what it showed.
+    @MainActor
+    func testNotificationsStartAtTheLaunchAndComeOnceAcrossARestart() async throws {
+        let launcher = launcher()
+        let supervisor = DaemonSupervisor(
+            socketPath: StateDirectory.socket(root: dir), appVersion: "0.1.0", launcher: launcher,
+            callbackQueue: .main, backoff: { _ in 0.1 }, launchedAt: Int(T0) + 100
+        )
+        supervisors.append(supervisor)
+        let api = SocketDaemonAPI(socketPath: StateDirectory.socket(root: dir))
+        var snapshots = 0
+        var notified: [[String]] = []
+        supervisor.onEvent = { event in
+            if case .snapshot = event { snapshots += 1 }
+            if case .notify(let notification) = event { notified.append(notification.rows) }
+        }
+        supervisor.start()
+        try await wait { snapshots == 1 }
+        // The owner's watch starts at T0, before both events.
+        try await dev(api, ["cmd": "dev_clock_set", "now": T0, "tz": "UTC"])
+        try await dev(api, ["cmd": "dev_account_add", "id": "1000001", "login": "me", "token": "t1"])
+        try await dev(api, ["cmd": "dev_owner_add", "account": "me", "owner": "example-org", "kind": "org", "github_id": 100])
+        try await dev(api, ["cmd": "dev_ingest", "account": "me", "ingest": [
+            "prs": [pr("PR_1", number: 1)],
+            "events": [
+                event("E_OLD", pr: "PR_1", kind: "mentioned", at: T0 + 10),
+                event("E_NEW", pr: "PR_1", kind: "mentioned", at: T0 + 150),
+            ],
+            "succeeded_owners": ["example-org"],
+        ]])
+        try await wait { !notified.isEmpty }
+        XCTAssertEqual(notified, [["1000001:E_NEW"]])
+
+        launcher.kill()
+        try await wait { snapshots == 2 }
+        try await dev(api, ["cmd": "dev_ingest", "account": "me", "ingest": [
+            "events": [event("E_LATER", pr: "PR_1", kind: "mentioned", at: T0 + 300)],
+            "succeeded_owners": ["example-org"],
+        ]])
+        try await wait { notified.count == 2 }
+        XCTAssertEqual(notified, [["1000001:E_NEW"], ["1000001:E_LATER"]])
     }
 
     func testADaemonThatDiesIsStartedAgain() async throws {

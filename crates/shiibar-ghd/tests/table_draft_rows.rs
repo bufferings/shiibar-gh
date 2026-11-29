@@ -140,7 +140,6 @@ fn the_accounts_own_change_is_read_and_quiet() {
         h.push(vec![pr("PR_1")], vec![own], vec![]);
         assert!(h.delivered().is_empty(), "{kind:?}");
         assert!(!h.row("E_1").unread, "{kind:?}");
-        assert!(!h.dot(), "{kind:?}");
     }
 }
 
