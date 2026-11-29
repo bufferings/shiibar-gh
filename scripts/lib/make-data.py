@@ -8,6 +8,7 @@ real one.
 Usage:
   make-data.py <shiibar-ghd built with --features dev-ingest> <empty dir> <set>
   make-data.py --notify <state dir of a running sandbox> <set>
+  make-data.py --checks <state dir of a running sandbox>
 
 The sets:
 
@@ -59,7 +60,21 @@ four `reason` values seen on GitHub and one without a reason) and a
 Conflicts resolved row on an own PR. The Dismissed list holds open, draft,
 merged and closed cards and muted ones (by user and by repository). A card
 without rows (`No activity`), and one opened and updated so long ago by an
-author with a long login that its line 4 has to shorten the login.
+author with a long login that its line 4 has to shorten the login. Rows of
+every kind a fetch or a status change makes, except Reaction, unread on
+some cards and read on others (Comment on my PR, Reply in a thread I was
+mentioned in, Reopened, Merged and Closed by someone else, Added to merge
+queue by someone else, Changes requested, Checks failed, Checks passed,
+Conflicts, Conflicts resolved, Mergeable, Auto-merge disabled). Three
+owners with cards for Group by Owner: `org`, a second organization
+`example-labs`, whose cards are hours and days old (the short relative
+times `2h ago` and `3d ago`), and Public (`example-oss`). An own PR (#209,
+checks passed) whose checks --checks flips.
+
+Every row of edge-cases happened before the data is loaded, so the sandbox
+app, launched after it, notifies none of them (DESIGN.md, "Notification
+decisions": only events from the app's launch on); they are unread rows
+only.
 
 screenshots: a small, tidy data set for the README's pictures (see
 screenshot_data.py).
@@ -73,6 +88,13 @@ be started with SHIIBAR_GH_DEV_KEYCHAIN set to that file.
 
 --notify sends one new event of the set to the sandbox's running daemon, so
 the app shows a notification banner.
+
+--checks (edge-cases) is one status fetch of PR #209 against the sandbox's
+running daemon: its checks turn failed when they were passed, and passed
+otherwise. The first after the app's launch compares with the status saved
+at load (before the launch), so its row is not notified; later ones compare
+with a status seen after the launch and notify (DESIGN.md, "Notification
+decisions").
 """
 
 import json
@@ -441,41 +463,186 @@ def edge_cases(daemon, colors, start, token=None):
         })
     daemon.ok({"cmd": "dev_ingest", "account": ME, "ingest": {"prs": [], "events": rows}})
     edge_case_rows_of_0_11(daemon, colors, start, by_number)
+    edge_case_device_check_rows(daemon, colors, start)
+
+
+def plain_pr(n, author, avatar_url, updated, owner=OWNER, repo=None, **fields):
+    """An open PR of `author` with passing checks and nothing else, for the
+    cards added after the first 200; `fields` changes any field."""
+    repo = repo or REPOS[n % len(REPOS)]
+    base = f"https://github.example/{owner}/{repo}/pull/{n}"
+    pr = {
+        "id": f"PR_{n}", "owner": owner, "repo": repo, "number": n, "url": base,
+        "title": f"Change {n}: {fields.pop('title')}",
+        "author": author, "author_avatar_url": avatar_url,
+        "base": "main", "head": f"topic/change-{n}", "state": "open", "is_draft": False,
+        "review": "review_required", "checks": "passed", "base_status": "up_to_date",
+        "mergeable": False, "failed_check": None, "changes_requested_by": None,
+        "updated_at": updated, "created_at": updated - 86_400 * 2, "is_private": False,
+        "requested_me": False, "assignees": [], "labels": [],
+        "links": {"review": f"{base}/files", "checks": f"{base}/checks", "base": base},
+    }
+    pr.update(fields)
+    return pr
+
+
+def event_row(pr, row_id, kind, occurred_at, who, colors, text=None):
+    """One event of `pr` for `dev_ingest`."""
+    return {
+        "id": row_id, "pr_id": pr["id"], "kind": kind, "occurred_at": occurred_at, "url": pr["url"],
+        "actor": who, "text": text, "comment_id": None,
+        "actor_avatar_url": colors.get(who) if who else None,
+    }
+
+
+# The second organization of edge-cases, with cards hours and days old.
+SECOND_ORG = "example-labs"
+# An owner `me` has not registered: its PRs belong to Public.
+PUBLIC_OWNER = "example-oss"
+# The own PR whose checks --checks flips, and its repository.
+CHECKS_PR = 209
+
+
+def edge_case_second_org(daemon, start):
+    """`example-labs`, added three days before `start`: an owner keeps only
+    the events after it was added, and its cards carry older ones."""
+    daemon.ok({"cmd": "dev_clock_set", "now": start - 86_400 * 3, "tz": "UTC"})
+    daemon.ok({"cmd": "dev_owner_add", "account": ME, "owner": SECOND_ORG, "kind": "org", "github_id": 101})
+    daemon.ok({"cmd": "dev_clock_set", "now": start, "tz": "UTC"})
+
+
+def checks_pr(avatar_url, updated, created, checks):
+    """PR #209 (see --checks): the same fields at load and on every flip."""
+    return plain_pr(CHECKS_PR, ME, avatar_url, updated, created_at=created, checks=checks,
+                    title="a PR whose checks the sandbox flips")
+
+
+def edge_case_device_check_rows(daemon, colors, start):
+    """Rows of the kinds the rest of edge-cases leaves out or keeps only
+    unread or only read, each unread on one card and read on another, and
+    the cards of `example-labs` and Public (see the module's docstring)."""
+    def ingest(prs, events=()):
+        daemon.ok({"cmd": "dev_ingest", "account": ME, "ingest": {"prs": prs, "events": list(events)}})
+
+    # Before the load (start + 3600), so none is after the app's launch.
+    def at(n, k=0):
+        return start + 3450 + (n - 209) * 8 + k * 2
+
+    def pr(n, author, **fields):
+        return plain_pr(n, author, colors.get(author), at(n, 4), **fields)
+
+    def row(p, k, kind, who, text=None):
+        return event_row(p, f"E_{p['number']}_{kind}_{k}", kind, at(p["number"], k), who, colors, text)
+
+    # PR #209: checks passed, with one comment so its card has a row.
+    flip = checks_pr(colors[ME], at(CHECKS_PR, 4), at(CHECKS_PR, 4) - 86_400 * 2, "passed")
+    ingest([flip], [row(flip, 0, "comment", USERS[1], "Can you check the failing test on macOS?")])
+
+    # Status changes on own PRs: the first status, then the second (the
+    # daemon's clock is `start`, the time of their rows). 210, 212, 214
+    # stay unread; 211, 213, 215 are read below.
+    changes = [
+        (210, "split the retry budget per host", {"checks": "in_progress"}, {"checks": "failed", "failed_check": "test (macos-latest)"}),
+        (211, "cache the team lookups", {"checks": "failed"}, {"checks": "passed"}),
+        (212, "move the parser into its own crate", {}, {"base_status": "conflicts"}),
+        (213, "rename the settings keys", {"base_status": "conflicts"}, {"base_status": "behind"}),
+        (214, "drop the old export format", {}, {"review": "changes_requested", "changes_requested_by": USERS[4]}),
+        (215, "speed up the first fetch", {"review": "approved"}, {"review": "approved", "mergeable": True}),
+    ]
+    for n, title, first, second in changes:
+        p = pr(n, ME, title=title, **first)
+        ingest([p])
+        ingest([dict(p, **second, updated_at=p["updated_at"] + 1)])
+
+    # Comment on my PR and Reopened on an own PR; Reply in a thread I was
+    # mentioned in, Added to merge queue and Merged by someone else on a PR
+    # you were asked to review; Closed by someone else on another.
+    own = pr(216, ME, title="keep the window position per account")
+    asked = pr(217, USERS[6], title="handle the rate limit headers", requested_me=True)
+    other = pr(218, USERS[7], title="remove the legacy token path")
+    ingest([own, asked, other], [
+        row(own, 0, "comment", USERS[2], "Nice, this fixes the jump after a restart."),
+        row(own, 1, "comment", USERS[3], "One nit: the key name has a typo."),
+        row(own, 2, "reopened", USERS[3]),
+        row(asked, 0, "review_requested", USERS[5], f"{USERS[5]} requested your review"),
+        row(asked, 1, "reply_mentioned", USERS[8], "Agreed with @me, the header is optional."),
+        row(asked, 2, "reply_mentioned", USERS[9], "Then we keep the fallback."),
+        row(other, 0, "comment_other", USERS[0], "Is anything still reading the legacy token?"),
+    ])
+    ingest([dict(asked, state="merged", updated_at=asked["updated_at"] + 1),
+            dict(other, state="closed", updated_at=other["updated_at"] + 1)], [
+        row(asked, 3, "merge_queue_added", USERS[6]),
+        row(asked, 4, "merged", MERGE_QUEUE),
+        row(other, 3, "closed", USERS[7]),
+    ])
+    # An Auto-merge disabled row and a Conflicts resolved row to read below,
+    # beside the unread ones of edge_case_rows_of_0_11.
+    auto = pr(219, USERS[1], title="tighten the label colors")
+    ingest([auto], [row(auto, 0, "auto_merge_enabled", USERS[1]),
+                    row(auto, 1, "auto_merge_disabled", USERS[1], "Base branch was changed")])
+
+    # Hours and days old, in `example-labs` (added three days before
+    # `start`): `2h ago`, `1d ago` and `2d ago` on rows and lines 4.
+    hour = 3600
+    labs = [
+        plain_pr(301, USERS[2], colors[USERS[2]], start - 2 * hour, owner=SECOND_ORG, repo="api-server",
+                 title="add pagination to the events endpoint", requested_me=True),
+        plain_pr(302, USERS[3], colors[USERS[3]], start - 5 * hour, owner=SECOND_ORG, repo="web-client",
+                 title="show the owner in the header", is_draft=True),
+        plain_pr(303, ME, colors[ME], start - 26 * hour, owner=SECOND_ORG, repo="api-server",
+                 title="log the request ids", review="approved"),
+        plain_pr(304, USERS[5], colors[USERS[5]], start - 50 * hour, owner=SECOND_ORG, repo="web-client",
+                 title="replace the date picker", state="merged", requested_me=True),
+    ]
+    ingest(labs, [
+        event_row(labs[0], "E_301_0", "review_requested", start - 2 * hour - 60, USERS[2], colors,
+                  f"{USERS[2]} requested your review"),
+        event_row(labs[1], "E_302_0", "mentioned", start - 5 * hour - 60, USERS[3], colors,
+                  "@me does the header need the avatar too?"),
+        event_row(labs[2], "E_303_0", "approved", start - 26 * hour - 60, USERS[4], colors),
+        event_row(labs[3], "E_304_0", "review_requested", start - 51 * hour, USERS[5], colors,
+                  f"{USERS[5]} requested your review"),
+        event_row(labs[3], "E_304_1", "merged", start - 50 * hour, USERS[5], colors),
+    ])
+    # Public: PRs of an owner `me` has not registered.
+    public = [
+        plain_pr(311, USERS[8], colors[USERS[8]], at(220, 4), owner=PUBLIC_OWNER, repo="toolkit",
+                 title="support the new config file"),
+        plain_pr(312, USERS[9], colors[USERS[9]], at(221, 4), owner=PUBLIC_OWNER, repo="toolkit",
+                 title="drop the old build script", state="closed"),
+        plain_pr(313, ME, colors[ME], at(222, 4), owner=PUBLIC_OWNER, repo="docs-site",
+                 title="fix the broken links in the guide"),
+    ]
+    ingest(public, [
+        event_row(public[0], "E_311_0", "mentioned", at(220), USERS[8], colors, "@me is the YAML form enough?"),
+        event_row(public[1], "E_312_0", "team_mentioned", at(221), USERS[9], colors, "@org/platform heads up"),
+        event_row(public[1], "E_312_1", "closed", at(221, 1), USERS[9], colors),
+        event_row(public[2], "E_313_0", "comment", at(222), USERS[0], colors, "Thanks, the anchors work now."),
+    ])
+
+    # Read: the second of each pair above, by card or by row.
+    cards = daemon.ok({"cmd": "list", "account": ME})["cards"]
+    read_cards = {211, 213, 215, 302, 312}
+    read_rows = {"E_216_comment_1", "E_217_reply_mentioned_2", "E_219_auto_merge_disabled_1", "E_301_0"}
+    read = [r["id"] for c in cards for r in c["rows"]
+            if int(c["pr"].rsplit("#", 1)[1]) in read_cards or r["id"].split(":", 1)[1] in read_rows]
+    daemon.ok({"cmd": "read", "row_ids": read})
 
 
 def edge_case_rows_of_0_11(daemon, colors, start, by_number):
     """The rows and cards 0.11 adds to edge-cases: Auto-merge enabled and
     Auto-merge disabled rows, a Conflicts resolved row, a card without rows
     and a card whose line 4 is too long for its author's login."""
+    # Every row before the load (start + 3600), so none is after the
+    # sandbox app's launch.
+    def at(n):
+        return start + 3400 + (n - 200) * 20
+
     def new_pr(n, author, **fields):
-        repo = REPOS[n % len(REPOS)]
-        updated = start + 3500 + n
-        pr = {
-            "id": f"PR_{n}", "owner": OWNER, "repo": repo, "number": n,
-            "url": f"https://github.example/{OWNER}/{repo}/pull/{n}",
-            "title": f"Change {n}: {fields.pop('title')}",
-            "author": author, "author_avatar_url": colors.get(author),
-            "base": "main", "head": f"topic/change-{n}", "state": "open", "is_draft": False,
-            "review": "review_required", "checks": "passed", "base_status": "up_to_date",
-            "mergeable": False, "failed_check": None, "changes_requested_by": None,
-            "updated_at": updated, "created_at": updated - 86_400 * 2, "is_private": False,
-            "requested_me": False, "assignees": [], "labels": [],
-            "links": {
-                "review": f"https://github.example/{OWNER}/{repo}/pull/{n}/files",
-                "checks": f"https://github.example/{OWNER}/{repo}/pull/{n}/checks",
-                "base": f"https://github.example/{OWNER}/{repo}/pull/{n}",
-            },
-        }
-        pr.update(fields)
-        return pr
+        return plain_pr(n, author, colors.get(author), at(n) + 15, **fields)
 
     def row(pr, k, kind, who, text=None):
-        return {
-            "id": f"E_{pr['number']}_{kind}_{k}", "pr_id": pr["id"], "kind": kind,
-            "occurred_at": start + 3600 + pr["number"] + k * 10, "url": pr["url"],
-            "actor": who, "text": text, "comment_id": None,
-            "actor_avatar_url": colors.get(who) if who else None,
-        }
+        return event_row(pr, f"E_{pr['number']}_{kind}_{k}", kind, at(pr["number"]) + k * 5, who, colors, text)
 
     def ingest(prs, events=()):
         daemon.ok({"cmd": "dev_ingest", "account": ME, "ingest": {"prs": prs, "events": list(events)}})
@@ -543,6 +710,7 @@ def send(state, value):
         answer = json.loads(s.makefile().readline())
     if answer.get("ok") is not True:
         raise SystemExit(f"{value.get('cmd')} failed: {answer}")
+    return answer
 
 
 def notify_edge_cases(state):
@@ -564,8 +732,27 @@ def notify_edge_cases(state):
     send(state, {"cmd": "dev_ingest", "account": ME, "ingest": {"prs": [pr], "events": [event]}})
 
 
+def flip_checks(state):
+    """One status fetch of PR #209: failed when its checks were passed,
+    passed otherwise (see --checks). Prints the change."""
+    cards = send(state, {"cmd": "list", "account": ME})["cards"]
+    card = next((c for c in cards if c["pr"] == f"{OWNER}/{REPOS[CHECKS_PR % len(REPOS)]}#{CHECKS_PR}"), None)
+    if card is None:
+        raise SystemExit(f"PR #{CHECKS_PR} is not in the list of {ME}")
+    checks = "failed" if card["checks"] == "passed" else "passed"
+    avatar_url = "file://" + os.path.join(state, "avatars", ME + ".png")
+    pr = checks_pr(avatar_url, int(time.time()), card["created_at"], checks)
+    if checks == "failed":
+        pr["failed_check"] = "test (macos-latest)"
+    send(state, {"cmd": "dev_ingest", "account": ME, "ingest": {"prs": [pr], "events": []}})
+    print(f"{card['pr']}: checks {card['checks']} -> {checks}")
+
+
 def main():
     argv = sys.argv[1:]
+    if len(argv) == 2 and argv[0] == "--checks":
+        flip_checks(argv[1])
+        return
     if len(argv) == 3 and argv[0] == "--notify" and argv[2] in SETS[1:]:
         if argv[2] == "screenshots":
             send(argv[1], screenshot_data.notification(argv[1]))
@@ -619,6 +806,7 @@ def main():
     daemon.ok({"cmd": "dev_owner_add", "account": ME, "owner": "public", "kind": "public"})
 
     if sandbox:
+        edge_case_second_org(daemon, start)
         edge_cases(daemon, colors, start, token=SANDBOX_TOKEN)
         sandbox_ready(daemon, [ME, "me-two"], int(time.time()))
         cards = daemon.ok({"cmd": "list", "account": ME})["cards"]
