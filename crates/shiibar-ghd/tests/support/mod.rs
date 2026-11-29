@@ -383,11 +383,6 @@ impl H {
         self.engine.owner_id(ACCOUNT, name).unwrap()
     }
 
-    /// The blue dot of the account.
-    pub fn dot(&self) -> bool {
-        self.account().unread
-    }
-
     pub fn set(&mut self, key: &str, value: Value) {
         self.engine.config_set(key, &value, &self.now).unwrap();
     }
@@ -449,15 +444,6 @@ impl H {
 
     pub fn read_all(&mut self) {
         self.engine.read_all(ME).unwrap();
-    }
-
-    pub fn close(&mut self) {
-        self.engine.set_clock(&self.now.clone());
-        self.engine.popover_closed(ME).unwrap();
-    }
-
-    pub fn open(&mut self) {
-        self.engine.popover_opened(ME).unwrap();
     }
 
     pub fn tick(&mut self) {

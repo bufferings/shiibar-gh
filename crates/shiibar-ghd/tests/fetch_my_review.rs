@@ -287,7 +287,7 @@ fn the_events_fetch_makes_my_review_rows_once() {
     setup(&daemon);
     let f = T0 + 100;
     daemon.clock(f);
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
 
     // The account approves alice's PR, asks for changes on another review
@@ -323,7 +323,6 @@ fn the_events_fetch_makes_my_review_rows_once() {
     assert_eq!(row["occurred_at"], f + 20);
     let two = rows("org/app#2");
     assert_eq!(two[0]["kind"], "my_review_changes_requested");
-    assert_eq!(daemon.account(ME)["unread"], false, "no dot");
     assert_eq!(card(&daemon, "org/app#1")["placement"], Value::Null);
 
     // The next fetch reads the same reviews again inside its five-minute

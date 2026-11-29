@@ -1,5 +1,5 @@
 //! `dismissed_remove` over the socket: the answer, the error codes, the
-//! `account_changed` it sends, and that it runs while the popover is open.
+//! `account_changed` it sends.
 //! DESIGN.md, "Wire format" (`dismissed_remove`), "Dismissed list" (Remove
 //! from Dismissed) and "Card states"; docs/tasks/M14.md, "How to test".
 #![cfg(feature = "dev-ingest")]
@@ -37,9 +37,7 @@ fn dismissed_remove_answers_the_removed_prs_and_tells_the_app() {
     for n in 1..=3 {
         daemon.ok(json!({"cmd":"dismiss","account":"me","pr":format!("org/app#{n}")}));
     }
-    // The popover is open: the Remove still runs at once.
-    daemon.ok(json!({"cmd":"popover_opened","account":"me"}));
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
     let answer = daemon.ok(json!({"cmd":"dismissed_remove","account":"me",
         "prs":["org/app#2","org/app#1","org/app#2"]}));

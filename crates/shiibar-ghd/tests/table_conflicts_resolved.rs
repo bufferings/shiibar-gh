@@ -29,7 +29,6 @@ fn base_leaving_conflicts_makes_the_row() {
         let mut h = H::new();
         h.prs(vec![base(BaseStatus::Behind)]);
         h.prs(vec![base(BaseStatus::Conflicts)]);
-        h.close();
         h.delivered();
         let detected = h.at();
         h.prs(vec![base(to)]);
@@ -54,7 +53,6 @@ fn the_row_is_notified_when_the_table_says_so() {
     let mut h = H::new();
     h.table(EventKind::ConflictsResolved, EventColumn::Notify, true);
     h.prs(vec![base(BaseStatus::Conflicts)]);
-    h.close();
     h.prs(vec![base(BaseStatus::UpToDate)]);
     let out = h.delivered();
     assert_eq!(out.len(), 1);
@@ -138,7 +136,7 @@ fn a_mergeable_row_of_the_same_fetch_stands_for_it() {
 }
 
 #[test]
-fn the_list_off_shows_no_row_and_no_dot() {
+fn the_list_off_shows_no_row() {
     let mut h = H::new();
     h.table(EventKind::ConflictsResolved, EventColumn::List, false);
     h.prs(vec![base(BaseStatus::Conflicts)]);
@@ -146,7 +144,6 @@ fn the_list_off_shows_no_row_and_no_dot() {
     let rows = h.all_rows();
     let row = rows.iter().find(|r| r.kind.is(RowKind::ConflictsResolved));
     assert!(row.is_none(), "not listed: {rows:?}");
-    assert!(!h.dot());
 }
 
 #[test]

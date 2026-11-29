@@ -1,11 +1,10 @@
-//! The open state with several `app` connections, on the daemon itself: the
-//! order of the disconnects has to be exact, and over a socket a close only
-//! reaches the daemon at some later point.
+//! Subscribers on the daemon itself: a save that fails while a connection
+//! is held has to be set up exactly, which a socket hides.
 #![cfg(feature = "dev-ingest")]
 
 use serde_json::{Value, json};
+use shiibar_gh_proto::Request;
 use shiibar_gh_proto::paths::StateDir;
-use shiibar_gh_proto::{ClientKind, Request};
 use shiibar_ghd::clock::{Clock, Now};
 use shiibar_ghd::daemon::Daemon;
 
@@ -28,28 +27,13 @@ fn pr() -> Value {
     })
 }
 
-fn merged(id: &str) -> Value {
-    json!({"id":id,"pr_id":"PR_1","kind":"merged","occurred_at":T0 + 1,"url":"u",
-           "actor":null,"text":null,"comment_id":null})
-}
-
 /// A Mentioned event, notified by default (Merged is not).
 fn mentioned(id: &str) -> Value {
     json!({"id":id,"pr_id":"PR_1","kind":"mentioned","occurred_at":T0 + 1,"url":"u",
            "actor":"alice","text":"hi","comment_id":null})
 }
 
-fn row(daemon: &mut Daemon, id: &str) {
-    let (pr, event) = (pr(), merged(id));
-    request(
-        daemon,
-        json!({"cmd":"dev_ingest","account":"me","ingest":{
-            "missing_pr_ids":[],"prs":[pr],"events":[event],"reactions":[]
-        }}),
-    );
-}
-
-/// The account `me` with Public, which the PR of `row` belongs to.
+/// The account `me` with Public, which the PR belongs to.
 fn setup(daemon: &mut Daemon) {
     request(
         daemon,
@@ -59,55 +43,6 @@ fn setup(daemon: &mut Daemon) {
         daemon,
         json!({"cmd":"dev_owner_add","account":"me","owner":"public","kind":"public"}),
     );
-}
-
-fn dot(daemon: &mut Daemon) -> Value {
-    request(daemon, json!({"cmd":"account_list"}))["accounts"][0]["unread"].clone()
-}
-
-#[test]
-fn the_open_state_lasts_until_the_last_app_connection_drops() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut clock = Clock::system();
-    clock.fix(Now::fixed(T0, "Asia/Tokyo").unwrap());
-    let mut daemon = Daemon::start(
-        StateDir::new(dir.path()),
-        clock,
-        std::sync::Arc::new(shiibar_ghd::keychain::NoKeychain),
-    )
-    .unwrap();
-    setup(&mut daemon);
-    let first = daemon.subscribe(ClientKind::App, None, Vec::new());
-    let second = daemon.subscribe(ClientKind::App, None, Vec::new());
-    request(&mut daemon, json!({"cmd":"popover_opened","account":"me"}));
-
-    daemon.connection_closed(first.id);
-    row(&mut daemon, "E_1");
-    assert_eq!(dot(&mut daemon), false, "one app connection remains");
-
-    daemon.connection_closed(second.id);
-    row(&mut daemon, "E_2");
-    assert_eq!(dot(&mut daemon), true, "the last one dropped");
-}
-
-#[test]
-fn a_cli_connection_does_not_end_the_open_state() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut clock = Clock::system();
-    clock.fix(Now::fixed(T0, "Asia/Tokyo").unwrap());
-    let mut daemon = Daemon::start(
-        StateDir::new(dir.path()),
-        clock,
-        std::sync::Arc::new(shiibar_ghd::keychain::NoKeychain),
-    )
-    .unwrap();
-    setup(&mut daemon);
-    let cli = daemon.subscribe(ClientKind::Cli, None, Vec::new());
-    let _app = daemon.subscribe(ClientKind::App, None, Vec::new());
-    request(&mut daemon, json!({"cmd":"popover_opened","account":"me"}));
-    daemon.connection_closed(cli.id);
-    row(&mut daemon, "E_1");
-    assert_eq!(dot(&mut daemon), false);
 }
 
 /// The lines queued for one connection so far.
@@ -135,7 +70,7 @@ fn notifications_go_out_when_the_save_fails() {
     )
     .unwrap();
     setup(&mut daemon);
-    let mut live = daemon.subscribe(ClientKind::App, Some(T0), Vec::new());
+    let mut live = daemon.subscribe(Some(T0), Vec::new());
     queued(&mut live);
 
     let lock = rusqlite::Connection::open(StateDir::new(dir.path()).db()).unwrap();
@@ -156,14 +91,14 @@ fn notifications_go_out_when_the_save_fails() {
     };
     let lines = queued(&mut live);
     assert!(
-        lines.iter().any(|line| line["event"] == "account_changed"
-            && line["account"]["login"] == "me"
-            && line["account"]["unread"] == true),
+        lines
+            .iter()
+            .any(|line| line["event"] == "account_changed" && line["account"]["login"] == "me"),
         "{lines:?}"
     );
     assert_eq!(notify(&lines), vec![json!(["1001:E_1"])]);
 
-    let mut later = daemon.subscribe(ClientKind::App, Some(T0), Vec::new());
+    let mut later = daemon.subscribe(Some(T0), Vec::new());
     assert_eq!(notify(&queued(&mut later)), vec![json!(["1001:E_1"])]);
     drop(lock);
 }

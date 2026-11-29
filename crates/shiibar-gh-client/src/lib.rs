@@ -3,7 +3,7 @@
 
 use serde::de::DeserializeOwned;
 use shiibar_gh_proto::paths::StateDir;
-use shiibar_gh_proto::{ClientKind, ErrorCode, Lenient, Request, SubscribeEvent, codec};
+use shiibar_gh_proto::{ErrorCode, Lenient, Request, SubscribeEvent, codec};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -127,7 +127,7 @@ pub struct Subscription {
 }
 
 impl Subscription {
-    pub fn open(socket: &Path, client: ClientKind) -> Result<Self, ClientError> {
+    pub fn open(socket: &Path) -> Result<Self, ClientError> {
         let mut stream = UnixStream::connect(socket).map_err(ClientError::Connect)?;
         stream
             .set_write_timeout(Some(SEND_TIMEOUT))
@@ -135,7 +135,6 @@ impl Subscription {
         // Only the app names a launch and the notifications it showed; any
         // other client's notifications start when it subscribes.
         let request = Request::Subscribe {
-            client,
             launched_at: None,
             shown: Vec::new(),
         };
@@ -206,7 +205,7 @@ mod tests {
             stream.flush().unwrap();
             stream.write_all(tail).unwrap();
         });
-        let mut subscription = Subscription::open(&socket, ClientKind::Cli).unwrap();
+        let mut subscription = Subscription::open(&socket).unwrap();
         let event = subscription
             .next_event(Some(Duration::from_secs(5)))
             .unwrap();
@@ -236,7 +235,7 @@ mod tests {
                 .unwrap();
             stream.write_all(br#"{"event":"snap"#).unwrap();
         });
-        let mut subscription = Subscription::open(&socket, ClientKind::Cli).unwrap();
+        let mut subscription = Subscription::open(&socket).unwrap();
         let event = subscription.next_event(Some(Duration::from_secs(5)));
         assert!(matches!(event, Ok(None)), "{event:?}");
         server.join().unwrap();
@@ -248,7 +247,7 @@ mod tests {
         let dir = tempfile_dir("closed");
         let socket = dir.join("s.sock");
         let listener = UnixListener::bind(&socket).unwrap();
-        let mut subscription = Subscription::open(&socket, ClientKind::Cli).unwrap();
+        let mut subscription = Subscription::open(&socket).unwrap();
         // Set while the peer is open: macOS refuses it after the close.
         let reader = subscription.reader.get_ref();
         reader.set_read_timeout(Some(TEST_WAIT)).unwrap();

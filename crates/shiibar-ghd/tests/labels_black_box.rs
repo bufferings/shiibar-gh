@@ -125,8 +125,7 @@ fn a_change_of_labels_makes_no_row_but_an_account_change() {
     let daemon = TestDaemon::start(dir.path());
     daemon.setup_account();
     daemon.ingest(vec![pr("PR_1", "alice")], vec![], vec![]);
-    let before = daemon.account(ME);
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
     daemon.ingest(
         vec![with(
@@ -140,7 +139,6 @@ fn a_change_of_labels_makes_no_row_but_an_account_change() {
     assert_eq!(event["event"], "account_changed", "{event}");
     let after = card(&daemon, "org/app#1");
     assert_eq!(after["rows"], json!([]), "no row");
-    assert_eq!(daemon.account(ME)["unread"], before["unread"]);
     daemon.stop();
 }
 
@@ -211,7 +209,7 @@ fn show_labels_decides_whether_a_search_matches_a_label() {
 fn show_labels_is_a_setting_with_its_change_sent_once() {
     let dir = tempfile::tempdir().unwrap();
     let daemon = TestDaemon::start(dir.path());
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
     assert_eq!(
         daemon.ok(json!({"cmd":"config_get","key":"show_labels"}))["value"],
@@ -388,7 +386,7 @@ fn the_events_fetch_reads_ready_for_review_and_converted_to_draft() {
             ],
         );
     });
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
     daemon.clock(f + 100);
     let events = github

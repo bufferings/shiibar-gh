@@ -802,8 +802,6 @@ pub struct AccountRec {
     pub token: TokenRec,
     /// The end of the last fetch run (Updated … ago).
     pub updated_at: Option<i64>,
-    /// The blue dot of the menu bar icon.
-    pub dot: bool,
     pub teams: Vec<TeamRec>,
     pub graphql: Option<LimitRec>,
     pub rest: Option<LimitRec>,

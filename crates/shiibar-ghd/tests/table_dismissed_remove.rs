@@ -166,11 +166,10 @@ fn the_answer_names_each_pr_once() {
 }
 
 #[test]
-fn it_runs_while_the_popover_is_open() {
+fn it_takes_the_card_out_at_once() {
     let mut h = H::new();
     h.prs(vec![other("PR_1")]);
     h.dismiss(&key("PR_1")).unwrap();
-    h.open();
     remove(&mut h, &[&key("PR_1")]).unwrap();
     assert!(h.engine.pr_record(&full("PR_1")).is_none());
     assert!(dismissed_ids(&h).is_empty());

@@ -45,7 +45,6 @@ fn who_assigned_decides_read_and_notification() {
     for (name, actor, want) in cases {
         let mut h = H::new();
         h.prs(vec![other("PR_1")]);
-        h.close();
         let e = assigned(&h, "A_1", actor);
         h.events(vec![e]);
         let row = h.wire_row("A_1").expect(name);
@@ -54,7 +53,6 @@ fn who_assigned_decides_read_and_notification() {
         assert_eq!(row.actor.as_deref(), actor, "{name}: actor");
         assert_eq!(row.text, None, "{name}: no text");
         assert_eq!(row.url, "https://github.example/PR_1", "{name}: PR page");
-        assert_eq!(h.dot(), want, "{name}: dot");
         let out = h.delivered();
         assert_eq!(out.len(), usize::from(want), "{name}: notified");
         if want {
@@ -127,11 +125,9 @@ fn the_notification_follows_the_table_the_owner_draft_and_mute() {
             is_draft: draft,
             ..other("PR_1")
         }]);
-        h.close();
         let e = assigned(&h, "A_1", Some("alice"));
         h.events(vec![e]);
         assert!(h.row("A_1").unread, "{name}: unread");
-        assert_eq!(h.dot(), blue, "{name}: dot");
         let state = if notified {
             NotifyState::Notify
         } else {
@@ -139,6 +135,8 @@ fn the_notification_follows_the_table_the_owner_draft_and_mute() {
         };
         assert_eq!(h.delivered().len(), usize::from(notified), "{name}");
         assert_eq!(h.row("A_1").notify, state, "{name}");
+        let row = h.wire_row("A_1").unwrap();
+        assert_eq!(row.unread && !row.muted, blue, "{name}: colored unread");
     }
 }
 
@@ -281,14 +279,12 @@ fn a_muted_card_comes_back_through_an_assignment_with_a_gray_row() {
         h.prs(vec![other("PR_1")]);
         h.mute(kind, target);
         h.dismiss(&key("PR_1")).unwrap();
-        h.close();
         let e = assigned(&h, "A_1", Some("bob"));
         h.events(vec![e]);
         assert!(!h.dismissed("PR_1"), "{name}: back");
         let row = h.wire_row("A_1").unwrap();
         assert!(row.unread, "{name}: a gray unread mark");
         assert!(row.muted, "{name}: muted");
-        assert!(!h.dot(), "{name}: a muted row raises no dot");
         assert!(h.delivered().is_empty(), "{name}: not notified");
         assert_eq!(h.row("A_1").notify, NotifyState::None, "{name}");
     }
@@ -309,7 +305,6 @@ fn an_open_pr_with_only_a_dismiss_record_comes_back_through_an_assignment() {
         "the card is gone"
     );
     assert!(h.engine.record(&full("PR_1")).is_some(), "a record stays");
-    h.close();
     let later = IngestPr {
         updated_at: T0 + 8 * DAY + 10,
         ..other("PR_1")
@@ -319,7 +314,6 @@ fn an_open_pr_with_only_a_dismiss_record_comes_back_through_an_assignment() {
     assert!(h.visible("PR_1"), "back");
     assert!(h.engine.record(&full("PR_1")).is_none(), "the record ends");
     assert!(h.wire_row("A_1").unwrap().unread);
-    assert!(h.dot());
     let out = h.delivered();
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].title, "me · Assigned");

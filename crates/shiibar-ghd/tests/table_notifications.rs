@@ -436,14 +436,13 @@ fn an_unreadable_pr_loses_its_undelivered_record_at_reconnect() {
 }
 
 #[test]
-fn a_new_row_on_an_unreadable_pr_neither_notifies_nor_raises_the_dot() {
+fn a_new_row_on_an_unreadable_pr_is_not_notified() {
     let mut h = H::new();
     h.prs(vec![other("PR_1")]);
     h.missing("PR_1");
     let e = h.ev("E_1", "PR_1", IngestKind::Comment);
     h.events(vec![e]);
     assert!(h.delivered().is_empty());
-    assert!(!h.dot());
     assert_eq!(h.row("E_1").notify, NotifyState::None);
 }
 
@@ -516,20 +515,17 @@ fn a_relaunch_notifies_nothing_from_before_it() {
     assert_eq!(h.delivered().len(), 1, "after the launch");
 }
 
-/// DESIGN.md, "Unread": a row of an event before the launch raises the menu
-/// bar dot like any new row, without a notification.
+/// DESIGN.md, "Unread": a row of an event before the launch is unread like
+/// any new row, without a notification.
 #[test]
-fn rows_from_before_the_launch_raise_the_dot() {
+fn rows_from_before_the_launch_are_unread_without_a_notification() {
     let mut h = H::new();
     h.prs(vec![other("PR_1")]);
-    h.open();
-    h.close();
-    assert!(!h.dot());
     let e = h.ev_at("E_1", "PR_1", IngestKind::Mentioned, T0 + 1);
     h.launched_at = h.at();
     h.events(vec![e]);
+    assert!(h.row("E_1").unread);
     assert!(h.delivered().is_empty());
-    assert!(h.dot());
 }
 
 /// DESIGN.md, "Notification decisions": a state change counts from the

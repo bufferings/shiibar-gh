@@ -66,7 +66,7 @@ fn everything_saved_comes_back_after_a_restart() {
 
     let daemon = restart(daemon, dir.path(), T0 + 100);
 
-    // Read, place, Dismiss, Mute, unread, the dot and the created time.
+    // Read, place, Dismiss, Mute, unread and the created time.
     assert_eq!(daemon.row("READ").unwrap()["unread"], false);
     assert_eq!(daemon.card("PR_1").unwrap()["created_at"], T0 - 86_400);
     assert_eq!(
@@ -80,7 +80,8 @@ fn everything_saved_comes_back_after_a_restart() {
         json!({"repos":[],"users":["bob"],"prs":[]})
     );
     assert_eq!(daemon.row("SEEN").unwrap()["unread"], true);
-    assert_eq!(daemon.account("me")["unread"], true);
+    // The menu bar dot is the app's: the account carries none.
+    assert!(daemon.account("me").get("unread").is_none());
     assert_eq!(daemon.card("PR_2").unwrap()["added_at"], added);
 
     // The account color and the author's avatar.
@@ -93,10 +94,6 @@ fn everything_saved_comes_back_after_a_restart() {
         daemon.card("PR_1").unwrap()["author_avatar_url"],
         Value::Null
     );
-
-    // Closing reads nothing.
-    daemon.ok(json!({"cmd":"popover_closed","account":"me"}));
-    assert_eq!(daemon.row("SEEN").unwrap()["unread"], true);
 
     // Watch start: older than T0 stays out.
     daemon.ingest(vec![], vec![watch_probe], vec![]);
@@ -185,7 +182,7 @@ fn a_notification_the_app_showed_is_not_sent_again_after_a_restart() {
 #[test]
 fn a_cli_subscriber_takes_nothing_from_the_app() {
     let (_dir, daemon) = setup();
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.ingest(
         vec![pr("PR_1", "alice")],
@@ -213,7 +210,7 @@ fn each_connection_gets_the_events_from_its_start() {
     daemon.clock(T0 + 100);
     let mut app = daemon.subscribe_app(T0 + 50, &[]);
     app.snapshot();
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.ingest(
         vec![],
@@ -241,9 +238,9 @@ fn each_connection_gets_the_events_from_its_start() {
 #[test]
 fn a_cli_subscriber_sees_notifications_too() {
     let (_dir, daemon) = setup();
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.ingest(
         vec![pr("PR_1", "alice")],
@@ -343,7 +340,7 @@ fn dev_clock_set_runs_the_periodic_pass_before_answering() {
         vec![],
         vec![],
     );
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.clock(T0 + 3 * DAY);
     let listed = daemon.ok(json!({"cmd":"list"}))["cards"].clone();
@@ -438,7 +435,7 @@ fn a_dev_ingest_with_accounts_assignees_and_the_new_kinds_is_accepted() {
 #[test]
 fn account_changed_goes_out_on_value_and_row_changes_only() {
     let (_dir, daemon) = setup();
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.ingest(
         vec![with(pr("PR_1", "alice"), json!({"requested_me": true}))],
@@ -448,12 +445,11 @@ fn account_changed_goes_out_on_value_and_row_changes_only() {
     let event = cli.until(|e| e["event"] == "account_changed");
     assert_eq!(event["account"]["id"], ACCOUNT);
     assert!(event["account"].get("review_count").is_none());
-    assert_eq!(event["account"]["unread"], true);
+    assert!(event["account"].get("unread").is_none());
     // The row's notification follows its account_changed.
     assert_eq!(cli.next().unwrap()["event"], "notify");
 
-    // Requests that read change nothing a client shows; opening the
-    // popover clears the dot.
+    // Requests that read change nothing a client shows.
     daemon.ok(json!({"cmd":"list"}));
     daemon.ok(json!({"cmd":"activity"}));
     daemon.ok(json!({"cmd":"open","row":"1001:E_1"}));
@@ -478,7 +474,7 @@ fn removing_an_owner_or_an_account_is_an_event_not_a_disconnect() {
         vec![event("E_1", "PR_1", "comment", T0 + 1)],
         vec![],
     );
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     assert_eq!(
         cli.snapshot()["accounts"][0]["owners"]
             .as_array()
@@ -503,47 +499,7 @@ fn removing_an_owner_or_an_account_is_an_event_not_a_disconnect() {
         json!({"event":"account_removed","id":ACCOUNT})
     );
     assert!(daemon.accounts().is_empty());
-    assert_eq!(daemon.subscribe("cli").snapshot()["accounts"], json!([]));
-    daemon.stop();
-}
-
-#[test]
-fn a_disconnecting_app_ends_the_open_state_and_reads_nothing() {
-    let (_dir, daemon) = setup();
-    daemon.ingest(
-        vec![pr("PR_1", "alice")],
-        vec![event("E_1", "PR_1", "comment", T0 + 1)],
-        vec![],
-    );
-    let mut app = daemon.subscribe("app");
-    app.snapshot();
-    daemon.ok(json!({"cmd":"popover_opened","account":"me"}));
-    assert_eq!(daemon.account("me")["unread"], false);
-    app.close();
-
-    // The daemon notices the close on its own task, so retry with new rows
-    // until a row raises the dot. Each attempt is a round trip, not a sleep.
-    let mut attempt = 0;
-    while daemon.account("me")["unread"] != true {
-        attempt += 1;
-        assert!(attempt < 10_000, "the open state never ended");
-        let id = format!("L_{attempt}");
-        daemon.ingest(vec![], vec![event(&id, "PR_1", "merged", T0 + 2)], vec![]);
-    }
-    assert_eq!(daemon.row("E_1").unwrap()["unread"], true);
-    daemon.ok(json!({"cmd":"popover_closed","account":"me"}));
-    assert_eq!(daemon.row("E_1").unwrap()["unread"], true);
-    daemon.stop();
-}
-
-#[test]
-fn a_restart_ends_the_open_state() {
-    let (dir, daemon) = setup();
-    daemon.ingest(vec![pr("PR_1", "alice")], vec![], vec![]);
-    daemon.ok(json!({"cmd":"popover_opened","account":"me"}));
-    let daemon = restart(daemon, dir.path(), T0 + 5);
-    daemon.ingest(vec![], vec![event("E_1", "PR_1", "merged", T0 + 6)], vec![]);
-    assert_eq!(daemon.account("me")["unread"], true);
+    assert_eq!(daemon.subscribe().snapshot()["accounts"], json!([]));
     daemon.stop();
 }
 
@@ -551,9 +507,9 @@ fn a_restart_ends_the_open_state() {
 fn a_slow_client_is_disconnected_and_recovers_by_reconnecting() {
     let (_dir, daemon) = setup();
     daemon.ingest(vec![pr("PR_1", "alice")], vec![], vec![]);
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
-    let mut slow = daemon.subscribe("cli");
+    let mut slow = daemon.subscribe();
     slow.snapshot();
     // The slow client reads nothing while long notifications outgrow both the
     // socket buffer and the 256 line queue. The app keeps up, which also shows
@@ -573,7 +529,7 @@ fn a_slow_client_is_disconnected_and_recovers_by_reconnecting() {
     // A connection that stayed open would time out here and fail the test.
     let received = slow.until_closed();
     assert!(received.len() < 2 * events as usize, "{}", received.len());
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["accounts"].as_array().unwrap().len(), 1);
     daemon.stop();
 }
@@ -588,8 +544,8 @@ fn damage_under_a_running_daemon_moves_it_to_the_waiting_state() {
         vec![event("E_1", "PR_1", "merged", T0 + 1)],
         vec![],
     );
-    let mut app = daemon.subscribe("app");
-    let mut cli = daemon.subscribe("cli");
+    let mut app = daemon.subscribe();
+    let mut cli = daemon.subscribe();
     app.snapshot();
     cli.snapshot();
 
@@ -602,7 +558,7 @@ fn damage_under_a_running_daemon_moves_it_to_the_waiting_state() {
     cli.until_closed();
     assert_eq!(std::fs::read(&db).unwrap(), damaged, "left as it was");
 
-    let mut waiting = daemon.subscribe("app");
+    let mut waiting = daemon.subscribe();
     let snapshot = waiting.snapshot();
     assert_eq!(snapshot["db_unreadable"], true);
     assert_eq!(
@@ -614,7 +570,7 @@ fn damage_under_a_running_daemon_moves_it_to_the_waiting_state() {
 
     daemon.ok(json!({"cmd":"reset"}));
     waiting.until_closed();
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["db_unreadable"], false);
     let retired = dir.path().join(format!("state.db.corrupt-{T0}"));
     assert_eq!(std::fs::read(&retired).unwrap(), damaged);
@@ -653,7 +609,7 @@ fn damage_is_noticed_by_reset_and_by_a_snapshot() {
     assert!(dir.path().join(format!("state.db.corrupt-{T0}")).exists());
 
     std::fs::write(&db, vec![0xEF; 4096]).unwrap();
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     assert_eq!(
         cli.snapshot()["db_unreadable"],
         true,
@@ -840,10 +796,6 @@ fn error_codes_table() {
             json!({"cmd":"owner_enable","account":"nobody","owner":"org"}),
             "not_found",
         ),
-        (
-            json!({"cmd":"popover_opened","account":"nobody"}),
-            "not_found",
-        ),
         (json!({"cmd":"config_get","key":"nope"}), "invalid"),
         (
             json!({"cmd":"config_set","key":"dismissed_keep_days","value":"nope"}),
@@ -919,7 +871,7 @@ fn a_long_snapshot_arrives_as_one_line() {
         daemon.ok(json!({"cmd":"dev_owner_add","account":"me","kind":"org",
             "owner":format!("owner-{n}-{}", "x".repeat(25))}));
     }
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(
         snapshot["accounts"][0]["owners"].as_array().unwrap().len(),
         302
@@ -1019,7 +971,7 @@ fn a_slow_app_loses_no_row_and_gets_none_twice() {
 #[test]
 fn account_changed_table() {
     type Step = fn(&TestDaemon);
-    let cases: [(&str, Step, Step); 13] = [
+    let cases: [(&str, Step, Step); 12] = [
         (
             "dismiss",
             |_| {},
@@ -1057,13 +1009,6 @@ fn account_changed_table() {
             },
             |d| {
                 d.ok(json!({"cmd":"unmute","account":"me","kind":"repo","name":"org/app"}));
-            },
-        ),
-        (
-            "popover_opened clears the dot",
-            |_| {},
-            |d| {
-                d.ok(json!({"cmd":"popover_opened","account":"me"}));
             },
         ),
         (
@@ -1136,7 +1081,7 @@ fn account_changed_table() {
             vec![],
         );
         arrange(&daemon);
-        let mut cli = daemon.subscribe("cli");
+        let mut cli = daemon.subscribe();
         cli.snapshot();
         act(&daemon);
         let event = cli.next().expect(name);
@@ -1150,24 +1095,18 @@ fn account_changed_table() {
 #[test]
 fn no_account_changed_table() {
     type Step = fn(&TestDaemon);
-    let cases: [(&str, Step); 4] = [
+    let cases: [(&str, Step); 2] = [
         ("a read", |d| {
             d.ok(json!({"cmd":"activity"}));
         }),
         ("a setting nothing shows", |d| {
             d.ok(json!({"cmd":"config_set","key":"reactions_interval_minutes","value":5}));
         }),
-        ("opening without a dot", |d| {
-            d.ok(json!({"cmd":"popover_opened","account":"me"}));
-        }),
-        ("closing with nothing to dismiss", |d| {
-            d.ok(json!({"cmd":"popover_closed","account":"me"}));
-        }),
     ];
     for (name, act) in cases {
         let (_dir, daemon) = setup();
         daemon.ingest(vec![pr("PR_1", "me")], vec![], vec![]);
-        let mut cli = daemon.subscribe("cli");
+        let mut cli = daemon.subscribe();
         cli.snapshot();
         act(&daemon);
         daemon.ok(json!({"cmd":"owner_notify","account":"me","owner":"public","on":false}));
@@ -1181,25 +1120,6 @@ fn no_account_changed_table() {
         assert_eq!(event["account"]["owners"][1]["notify"], false, "{name}");
         daemon.stop();
     }
-}
-
-#[test]
-fn a_readable_again_pr_raises_the_dot_through_the_daemon() {
-    let (_dir, daemon) = setup();
-    daemon.ingest(
-        vec![pr("PR_1", "alice")],
-        vec![event("E_1", "PR_1", "merged", T0 + 1)],
-        vec![],
-    );
-    daemon.ok(json!({"cmd":"popover_opened","account":"me"}));
-    daemon.ok(json!({"cmd":"popover_closed","account":"me"}));
-    assert_eq!(daemon.account("me")["unread"], false);
-    daemon.ok(json!({"cmd":"dev_ingest","account":"me","ingest":{
-        "missing_pr_ids":["PR_1"],"prs":[],"events":[],"reactions":[]
-    }}));
-    daemon.ingest(vec![pr("PR_1", "alice")], vec![], vec![]);
-    assert_eq!(daemon.account("me")["unread"], true);
-    daemon.stop();
 }
 
 /// DESIGN.md, "CLI": `<pr>` compares owner and repository without case.
@@ -1230,9 +1150,9 @@ fn a_pr_key_ignores_the_case_of_owner_and_repository() {
 #[test]
 fn a_changed_setting_goes_to_every_subscriber_once_saved() {
     let (_dir, daemon) = setup();
-    let mut app = daemon.subscribe("app");
+    let mut app = daemon.subscribe();
     app.snapshot();
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.ok(json!({"cmd":"config_set","key":"launch_at_login","value":false}));
     for subscriber in [&mut app, &mut cli] {
@@ -1347,7 +1267,7 @@ fn the_pr_setting_over_the_socket() {
     );
     let own = daemon.card("PR_2").unwrap();
     assert_eq!(own["muted"], json!([]), "my own PR");
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     let mutes = daemon.ok(json!({"cmd":"unmute","account":"me","kind":"pr","name":"org/app#1"}));
     assert_eq!(mutes["mutes"]["prs"], json!([]), "Unmute is not listed");

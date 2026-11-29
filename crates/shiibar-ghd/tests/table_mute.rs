@@ -330,7 +330,6 @@ fn a_muted_card_still_gets_its_return_triggers() {
     h.events(vec![e]);
     assert!(!h.dismissed("PR_1"));
     assert!(h.row("E_1").unread, "a gray unread mark");
-    assert!(!h.dot(), "a muted row raises no dot");
 }
 
 // ------------------------------------------------------- the decision
@@ -555,15 +554,16 @@ fn unmute_goes_with_the_pr_record() {
 }
 
 #[test]
-fn unmuting_a_pr_with_unread_muted_rows_raises_the_dot() {
+fn unmuting_a_pr_turns_its_unread_muted_rows_blue() {
     let mut h = H::new();
     h.prs(vec![other("PR_1")]);
     h.mute(MuteKind::Repo, "org/app");
     let e = h.ev("E_1", "PR_1", IngestKind::Comment);
     h.events(vec![e]);
-    assert!(!h.dot());
+    assert!(h.wire_row("E_1").unwrap().muted);
     h.unmute(MuteKind::Pr, &key("PR_1"));
-    assert!(h.dot());
+    let row = h.wire_row("E_1").unwrap();
+    assert!(row.unread && !row.muted, "{row:?}");
 }
 
 #[test]

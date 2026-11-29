@@ -239,17 +239,16 @@ impl TestDaemon {
             .find(|r| r["id"] == id)
     }
 
-    pub fn subscribe(&self, client: &str) -> Subscriber {
-        self.subscribe_with(json!({"cmd":"subscribe","client":client}))
+    /// `subscribe` as the CLI makes it: no launch, no shown rows.
+    pub fn subscribe(&self) -> Subscriber {
+        self.subscribe_with(json!({"cmd":"subscribe"}))
     }
 
     /// `subscribe` as the app makes it: its launch and the rows whose
     /// notifications it showed since then (short ids of `me`).
     pub fn subscribe_app(&self, launched_at: i64, shown: &[&str]) -> Subscriber {
         let shown: Vec<String> = shown.iter().map(|id| rid(id)).collect();
-        self.subscribe_with(
-            json!({"cmd":"subscribe","client":"app","launched_at":launched_at,"shown":shown}),
-        )
+        self.subscribe_with(json!({"cmd":"subscribe","launched_at":launched_at,"shown":shown}))
     }
 
     fn subscribe_with(&self, request: Value) -> Subscriber {

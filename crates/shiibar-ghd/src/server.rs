@@ -398,12 +398,8 @@ async fn handle_connection(
             fetcher.run_due().await;
             response
         }
-        Ok(Request::Subscribe {
-            client,
-            launched_at,
-            shown,
-        }) => {
-            let subscribed = lock(&daemon).subscribe(client, launched_at, shown);
+        Ok(Request::Subscribe { launched_at, shown }) => {
+            let subscribed = lock(&daemon).subscribe(launched_at, shown);
             run_subscriber(reader, write, daemon, subscribed).await;
             return;
         }

@@ -184,8 +184,6 @@ fn awaiting_review_is_apart_from_the_read_state() {
     let mut h = H::new();
     asked(&mut h, "PR_1");
     h.read(&["RR_PR_1"]);
-    h.open();
-    h.close();
     assert!(h.card(&key("PR_1")).unwrap().awaiting_review);
 }
 

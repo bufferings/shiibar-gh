@@ -64,13 +64,6 @@ impl<T: PartialEq> Lenient<T> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ClientKind {
-    App,
-    Cli,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum PrState {
     Open,
     Merged,
@@ -659,12 +652,6 @@ pub enum Request {
     ReadAll {
         account: String,
     },
-    PopoverOpened {
-        account: String,
-    },
-    PopoverClosed {
-        account: String,
-    },
     Place {
         account: String,
         pr: String,
@@ -798,7 +785,6 @@ pub enum Request {
     /// when absent), `shown` the row ids whose notifications the app already
     /// showed since then.
     Subscribe {
-        client: ClientKind,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         launched_at: Option<i64>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -935,8 +921,6 @@ pub struct Account {
     pub avatar_url: Option<String>,
     pub token: TokenInfo,
     pub updated_at: Option<i64>,
-    /// The blue dot of the menu bar icon.
-    pub unread: bool,
     pub warnings: Vec<Warning>,
     pub rate_limit: Option<RateLimit>,
     pub owners: Vec<Owner>,
@@ -1266,42 +1250,51 @@ mod tests {
     }
 
     /// DESIGN.md, "Wire format": the app names its launch and the rows it
-    /// showed; a client that names neither sends `client` alone.
+    /// showed; the CLI names neither. A connection names no client: a
+    /// `client` field, as older apps sent it, is ignored like any unknown
+    /// field.
     #[test]
     fn subscribe_carries_the_launch_and_the_shown_rows() {
         let app: Request = serde_json::from_str(
-            r#"{"cmd":"subscribe","client":"app","launched_at":1800000000,"shown":["1001:E_1"]}"#,
+            r#"{"cmd":"subscribe","launched_at":1800000000,"shown":["1001:E_1"]}"#,
         )
         .unwrap();
         assert_eq!(
             app,
             Request::Subscribe {
-                client: ClientKind::App,
                 launched_at: Some(1_800_000_000),
                 shown: vec!["1001:E_1".into()],
             }
         );
         let cli = Request::Subscribe {
-            client: ClientKind::Cli,
             launched_at: None,
             shown: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&cli).unwrap(),
-            r#"{"cmd":"subscribe","client":"cli"}"#
+            r#"{"cmd":"subscribe"}"#
         );
         assert_eq!(
-            serde_json::from_str::<Request>(r#"{"cmd":"subscribe","client":"cli"}"#).unwrap(),
+            serde_json::from_str::<Request>(r#"{"cmd":"subscribe","client":"app"}"#).unwrap(),
             cli
         );
+    }
+
+    /// The open state of the screens is not on the wire: the commands that
+    /// carried it are unknown commands now.
+    #[test]
+    fn popover_opened_and_popover_closed_are_unknown() {
+        for cmd in ["popover_opened", "popover_closed"] {
+            let line = format!(r#"{{"cmd":"{cmd}","account":"me"}}"#);
+            assert!(serde_json::from_str::<Request>(&line).is_err(), "{cmd}");
+        }
     }
 
     #[test]
     fn a_request_rejects_unknown_values() {
         assert!(serde_json::from_str::<Request>(r#"{"cmd":"nope"}"#).is_err());
-        assert!(serde_json::from_str::<Request>(r#"{"cmd":"subscribe"}"#).is_err());
         assert!(
-            serde_json::from_str::<Request>(r#"{"cmd":"subscribe","client":"other"}"#).is_err()
+            serde_json::from_str::<Request>(r#"{"cmd":"subscribe","launched_at":"x"}"#).is_err()
         );
         assert!(serde_json::from_str::<IngestKind>("\"bot_comment\"").is_err());
         assert!(

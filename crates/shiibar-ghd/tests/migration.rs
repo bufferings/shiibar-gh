@@ -462,7 +462,6 @@ fn only_the_accounts_are_left(db: &Path, data: &Data) {
             "since and signals dropped"
         );
         assert_eq!(account.updated_at, None);
-        assert!(!account.dot);
         assert!(account.teams.is_empty());
         assert_eq!(account.graphql, None);
         assert_eq!(account.stopped_until, None);
@@ -615,7 +614,7 @@ fn the_daemon_starts_on_a_0_3_state_directory() {
         .env("SHIIBAR_GH_DEV_TZ", TZ)
         .env("SHIIBAR_GH_DEV_KEYCHAIN", &item);
     let daemon = TestDaemon::spawn(dir.path(), command);
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["db_unreadable"], false);
     let logins: Vec<&str> = snapshot["accounts"]
         .as_array()
@@ -701,7 +700,6 @@ fn a_0_4_database_moves_to_version_13_keeping_everything() {
     assert!(account.token.registered);
     assert_eq!(account.token.expires_at, Some(1_899_999_999));
     assert_eq!(account.updated_at, Some(1_799_999_000));
-    assert!(account.dot);
     assert_eq!(
         account.teams,
         [TeamRec {
@@ -917,7 +915,7 @@ fn the_daemon_starts_on_a_0_4_state_directory() {
         .env("SHIIBAR_GH_DEV_TZ", TZ)
         .env("SHIIBAR_GH_DEV_KEYCHAIN", &item);
     let daemon = TestDaemon::spawn(dir.path(), command);
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["db_unreadable"], false);
     let me = daemon.account("me");
     assert_eq!(me["owners"].as_array().unwrap().len(), 2);
@@ -1182,7 +1180,7 @@ fn the_daemon_starts_on_a_0_5_state_directory() {
         .env("SHIIBAR_GH_DEV_TZ", TZ)
         .env("SHIIBAR_GH_DEV_KEYCHAIN", &item);
     let daemon = TestDaemon::spawn(dir.path(), command);
-    assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], false);
+    assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], false);
     let mine = || -> Vec<(String, Value)> {
         daemon.ok(json!({"cmd":"list","account":"me","tab":"mine"}))["cards"]
             .as_array()
@@ -1553,7 +1551,7 @@ fn the_daemon_starts_on_a_0_6_state_directory() {
         .env("SHIIBAR_GH_DEV_TZ", TZ)
         .env("SHIIBAR_GH_DEV_KEYCHAIN", &item);
     let daemon = TestDaemon::spawn(dir.path(), command);
-    assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], false);
+    assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], false);
     let list = |tab: &str| -> Vec<(String, Value)> {
         daemon.ok(json!({"cmd":"list","account":"me","tab":tab}))["cards"]
             .as_array()
@@ -2022,7 +2020,7 @@ fn the_daemon_starts_on_a_0_7_state_directory() {
         .env("SHIIBAR_GH_DEV_TZ", TZ)
         .env("SHIIBAR_GH_DEV_KEYCHAIN", &item);
     let daemon = TestDaemon::spawn(dir.path(), command);
-    assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], false);
+    assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], false);
     // The cards of 0.7's Todo list in Inbox, in the same order.
     let mine: Vec<(String, serde_json::Value)> = daemon
         .ok(json!({"cmd":"list","account":"me","tab":"mine"}))["cards"]
@@ -2296,6 +2294,10 @@ fn column_of_v13(table: &str) -> Option<&'static str> {
     }
 }
 
+/// The column version 13 drops: the menu bar dot is the app's (DESIGN.md,
+/// "Updating from 0.10").
+const DROPPED_IN_V13: (&str, &str) = ("accounts", "dot");
+
 /// Every row of a table as text, in a fixed order, without the column
 /// version 13 added, so that it compares with a dump from before the move.
 fn dump_without_v13(db: &Path, table: &str) -> Vec<String> {
@@ -2330,19 +2332,34 @@ fn dump_without_v13(db: &Path, table: &str) -> Vec<String> {
 /// without a value; every value of every table but the event tables stays
 /// as saved, except a row's notification, which the move to version 13
 /// reduces to worth one (`pending` and `delivered` become `notify`) or not
-/// (`none`).
+/// (`none`). The accounts lose their `dot` and keep every other value.
 fn kept_through_version_13(db: &Path, columns_before: &[Vec<String>], before: &[Vec<String>]) {
     let columns_after: Vec<Vec<String>> = TABLES.iter().map(|t| columns(db, t)).collect();
     for ((table, columns), old) in TABLES.iter().zip(&columns_after).zip(columns_before) {
         let mut want = old.clone();
+        if *table == DROPPED_IN_V13.0 {
+            want.retain(|c| c != DROPPED_IN_V13.1);
+        }
         want.extend(column_of_v13(table).map(str::to_string));
         assert_eq!(columns, &want, "{table}");
     }
-    for (table, rows) in TABLES.iter().zip(before) {
+    for ((table, rows), old) in TABLES.iter().zip(before).zip(columns_before) {
         if *table == "owner_events" {
             continue;
         }
         let mut want = rows.clone();
+        if *table == DROPPED_IN_V13.0 {
+            let at = old.iter().position(|c| c == DROPPED_IN_V13.1).unwrap();
+            want = want
+                .iter()
+                .map(|row| {
+                    let mut values: Vec<&str> = row.split('|').collect();
+                    values.remove(at);
+                    values.join("|")
+                })
+                .collect();
+            want.sort();
+        }
         if *table == "pr_rows" {
             want = want
                 .iter()
@@ -2567,7 +2584,7 @@ fn the_daemon_starts_on_a_0_9_state_directory() {
         .env("SHIIBAR_GH_DEV_TZ", TZ)
         .env("SHIIBAR_GH_DEV_KEYCHAIN", &item);
     let daemon = TestDaemon::spawn(dir.path(), command);
-    assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], false);
+    assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], false);
     let review: Vec<(String, serde_json::Value)> = daemon
         .ok(json!({"cmd":"list","account":"me","tab":"review"}))["cards"]
         .as_array()
@@ -2858,7 +2875,7 @@ fn the_daemon_starts_on_a_0_10_state_directory() {
         .env("SHIIBAR_GH_DEV_TZ", TZ)
         .env("SHIIBAR_GH_DEV_KEYCHAIN", &item);
     let daemon = TestDaemon::spawn(dir.path(), command);
-    assert_eq!(daemon.subscribe("cli").snapshot()["db_unreadable"], false);
+    assert_eq!(daemon.subscribe().snapshot()["db_unreadable"], false);
     let mine: Vec<String> = daemon.ok(json!({"cmd":"list","account":"me","tab":"mine"}))["cards"]
         .as_array()
         .unwrap()
@@ -2950,6 +2967,57 @@ fn a_version_12_database_moves_to_version_13_keeping_everything() {
     assert_eq!(data.prs["1001:PR_4"].prev.unwrap().checked_at, 0);
     assert_eq!(data.baselines["1001:C_1"].checked_at, 0);
     assert_eq!(data.baselines["1001:C_1"].counts["THUMBS_UP"], 2);
+}
+
+/// DESIGN.md, "Updating from 0.10": a version 13 database written by a
+/// development build of 0.11 still has the account's `dot` (NOT NULL, no
+/// default). It is dropped at the next open, every other value stays, and
+/// saving an account works afterwards.
+#[test]
+fn a_version_13_database_with_the_dot_column_drops_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = old_database(dir.path(), 12, "");
+    Connection::open(&db)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE prs ADD COLUMN prev_at INTEGER;
+             ALTER TABLE pr_rows ADD COLUMN since INTEGER;
+             ALTER TABLE reaction_baselines ADD COLUMN checked_at INTEGER;
+             UPDATE pr_rows SET notify = 'notify' WHERE notify IN ('pending', 'delivered');
+             PRAGMA user_version = 13;",
+        )
+        .unwrap();
+    assert!(columns(&db, "accounts").contains(&"dot".to_string()));
+    let counts: Vec<i64> = TABLES.iter().map(|t| count(&db, t)).collect();
+    let before: Vec<Vec<String>> = TABLES
+        .iter()
+        .map(|t| {
+            if *t == "accounts" {
+                Vec::new()
+            } else {
+                dump(&db, t)
+            }
+        })
+        .collect();
+    let (mut store, mut data) = open(&db);
+    assert_eq!(version(&db), SCHEMA_VERSION);
+    assert!(!columns(&db, "accounts").contains(&"dot".to_string()));
+    let after: Vec<i64> = TABLES.iter().map(|t| count(&db, t)).collect();
+    assert_eq!(after, counts, "every row stays");
+    for (table, rows) in TABLES.iter().zip(&before) {
+        if *table != "accounts" {
+            assert_eq!(&dump(&db, table), rows, "{table}");
+        }
+    }
+    // The first account change saves without the column.
+    data.accounts.get_mut("1001").unwrap().updated_at = Some(1_799_999_999);
+    let engine = shiibar_ghd::engine::Engine::restore(data.clone());
+    let mut dirty = engine.dirty().clone();
+    dirty.accounts.insert("1001".into());
+    store.save(engine.data(), &dirty).unwrap();
+    drop(store);
+    let (_, again) = open(&db);
+    assert_eq!(&again, engine.data(), "nothing lost");
 }
 
 /// DESIGN.md, "Notification decisions": the rows saved before the move are

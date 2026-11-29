@@ -4,11 +4,11 @@
 
 use shiibar_gh_client::{ClientError, Subscription, request, request_json, socket_path_from_env};
 use shiibar_gh_proto::{
-    AccountResponse, AccountsResponse, AckResponse, ActivityResponse, At, Card, ClientKind,
-    ConfigResponse, DismissedFilter, EventKind, EventsResponse, InfoResponse, ListResponse,
-    MuteKind, MutesResponse, MyReview, OpenResponse, OwnerLookupResponse, PlaceTab, PrFilter,
-    PrMute, RefreshResponse, RemovedResponse, Request, Row, Section, StatusResponse,
-    SubscribeEvent, Tab, TestResult, TokenTestResponse, Warning,
+    AccountResponse, AccountsResponse, AckResponse, ActivityResponse, At, Card, ConfigResponse,
+    DismissedFilter, EventKind, EventsResponse, InfoResponse, ListResponse, MuteKind,
+    MutesResponse, MyReview, OpenResponse, OwnerLookupResponse, PlaceTab, PrFilter, PrMute,
+    RefreshResponse, RemovedResponse, Request, Row, Section, StatusResponse, SubscribeEvent, Tab,
+    TestResult, TokenTestResponse, Warning,
 };
 use std::collections::BTreeMap;
 use std::io::{BufRead, IsTerminal, Write};
@@ -136,7 +136,7 @@ const COMMANDS: [(&str, &str, &str); 35] = [
          stopped with Ctrl-C or kill: the snapshot first, then account_changed,\n      \
          account_removed, keychain_changed, notify and config_changed. Lines:\n      \
          snapshot keychain=ok db_unreadable=false accounts=<login>,...;\n      \
-         account_changed <login> unread=true|false warnings=<kind>,...;\n      \
+         account_changed <login> warnings=<kind>,...;\n      \
          account_removed <id>; keychain_changed <state>;\n      \
          notify <title> | <subtitle> | <body>; config_changed <key> <value>\n      \
          (- for an empty list). Notifications start when this command\n      \
@@ -869,7 +869,7 @@ fn place_mark(card: &Card) -> String {
 }
 
 /// DESIGN.md, "Dismissed list": whole days left, rounded up; past the end
-/// while the popover holds it, `0 days left`.
+/// (until the daemon's next periodic pass removes the card), `0 days left`.
 fn days_left(expires_at: i64, now: i64) -> String {
     let left = expires_at - now;
     let days = if left <= 0 {
@@ -1116,12 +1116,11 @@ fn execute(socket: &Path, command: Command) -> Result<(), ClientError> {
             let response: AccountsResponse = request(socket, &command.request)?;
             for a in &response.accounts {
                 println!(
-                    "{} id={} color={} token={} unread={}",
+                    "{} id={} color={} token={}",
                     a.login,
                     a.id,
                     a.color.as_text(),
                     if a.token.registered { "yes" } else { "no" },
-                    a.unread
                 );
                 for w in &a.warnings {
                     println!("  warning: {} {}", w.kind.as_text(), w.message);
@@ -1302,7 +1301,7 @@ fn subscribe(json: bool) -> u8 {
         eprintln!("shiibar-gh: cannot resolve the state directory");
         return ERROR;
     };
-    let mut subscription = match Subscription::open(&socket, ClientKind::Cli) {
+    let mut subscription = match Subscription::open(&socket) {
         Ok(subscription) => subscription,
         Err(e @ ClientError::Connect(_)) => {
             eprintln!("shiibar-gh: {e}; open Shiibar GH first");
@@ -1371,9 +1370,8 @@ fn subscribe_line(line: &str) -> String {
             dash(accounts.into_iter().map(|a| a.login).collect())
         ),
         Ok(SubscribeEvent::AccountChanged { account }) => format!(
-            "account_changed {} unread={} warnings={}",
+            "account_changed {} warnings={}",
             account.login,
-            account.unread,
             dash(account.warnings.iter().map(|w| w.kind.as_text()).collect())
         ),
         Ok(SubscribeEvent::AccountRemoved { id }) => format!("account_removed {id}"),

@@ -587,7 +587,7 @@ fn account_and_owner_commands_work_from_the_command_line() {
     assert!(
         accounts
             .stdout
-            .starts_with("me id=1001 color=none token=no unread=false"),
+            .starts_with("me id=1001 color=none token=no"),
         "{}",
         accounts.stdout
     );
@@ -1922,7 +1922,7 @@ mod with_events {
         }}));
         assert_eq!(
             stream.line_starting("account_changed"),
-            "account_changed me unread=true warnings=no_token"
+            "account_changed me warnings=no_token"
         );
         assert_eq!(
             stream.line_starting("notify"),

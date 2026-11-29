@@ -326,10 +326,7 @@ impl Engine {
             return Err(invalid(format!("{key} is not in the Dismissed list")));
         }
         let pr_key = pr.key.clone();
-        let account = pr.account.clone();
-        let before = self.blue_rows(&account);
         self.return_card(&pr_key, true);
-        self.raise_dot_if_new(&account, &before);
         self.card_of(&pr_key)
     }
 
@@ -418,7 +415,7 @@ impl Engine {
 
     /// DESIGN.md, "Dismiss": the automatic Dismiss n days after a merge or
     /// close, and the end of the Dismissed list m days after a Dismiss. Both
-    /// wait while the account's popover or window is open.
+    /// run on schedule, whatever any client shows.
     pub(super) fn dismiss_by_time(&mut self, now: &Now) {
         let m = self
             .data
@@ -428,9 +425,6 @@ impl Engine {
         let mut dismiss = Vec::new();
         let mut expire = Vec::new();
         for pr in self.data.prs.values() {
-            if self.open.contains(&pr.account) {
-                continue;
-            }
             match pr.dismissed_at {
                 Some(at) if now.at >= at.saturating_add(m) => expire.push(pr.key.clone()),
                 Some(_) => {}
@@ -486,8 +480,7 @@ impl Engine {
     /// changes nothing. A PR that is not in the Dismissed list (unknown,
     /// with only its Remove record left, not dismissed, of a disabled owner
     /// or no longer readable) is `not_found`; a malformed name and an empty
-    /// list are `invalid`. It runs while the popover is open too. The
-    /// answer names each PR once.
+    /// list are `invalid`. The answer names each PR once.
     pub fn dismissed_remove(&mut self, account: &str, names: &[String]) -> Result<Vec<String>> {
         if names.is_empty() {
             return Err(invalid("dismissed_remove needs at least one pull request"));
@@ -617,8 +610,8 @@ impl Engine {
         Ok(self.wire_mutes(&id))
     }
 
-    /// `unmute`: muted rows that are unread turn blue, and raise the menu bar
-    /// dot (DESIGN.md, "How unread rows go away"). A PR is taken out of
+    /// `unmute`: muted rows that are unread turn blue (DESIGN.md, "How
+    /// unread rows go away"). A PR is taken out of
     /// Mute as `Unmute this pull request` does (DESIGN.md, "Mute"): its own
     /// Mute goes, and when its repository or author would still mute it,
     /// its own setting becomes Unmute.
@@ -664,7 +657,6 @@ impl Engine {
             (Some(_), Some((_, unmuted, by_others))) => !unmuted && *by_others,
             (Some(_), None) => false,
         };
-        let before = self.blue_rows(&id);
         if let Some(index) = index
             && let Some(record) = self.account_mut(&id)
         {
@@ -676,7 +668,6 @@ impl Engine {
         {
             record.unmuted = true;
         }
-        self.raise_dot_if_new(&id, &before);
         Ok(self.wire_mutes(&id))
     }
 

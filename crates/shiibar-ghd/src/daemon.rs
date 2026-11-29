@@ -13,7 +13,7 @@ use crate::store::{self, OpenOutcome, SaveError, Store};
 use crate::tokentest::{Expect, OwnerProbe};
 use shiibar_gh_proto as proto;
 use shiibar_gh_proto::paths::StateDir;
-use shiibar_gh_proto::{ClientKind, KeychainState, Lenient, Request, SubscribeEvent, codec};
+use shiibar_gh_proto::{KeychainState, Lenient, Request, SubscribeEvent, codec};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
@@ -33,7 +33,6 @@ pub struct Outgoing {
 }
 
 struct Subscriber {
-    client: ClientKind,
     /// The start of this connection's notifications: the app's launch, or
     /// when the connection subscribed (DESIGN.md, "Wire format").
     since: i64,
@@ -274,14 +273,6 @@ impl Daemon {
             }
             Request::ReadAll { account } => {
                 self.engine.read_all(&account)?;
-                ack()
-            }
-            Request::PopoverOpened { account } => {
-                self.engine.popover_opened(&account)?;
-                ack()
-            }
-            Request::PopoverClosed { account } => {
-                self.engine.popover_closed(&account)?;
                 ack()
             }
             Request::Place {
@@ -904,12 +895,6 @@ impl Daemon {
         self.broadcast(line(&SubscribeEvent::ConfigChanged { key, value }));
     }
 
-    fn app_connected(&self) -> bool {
-        self.subscribers
-            .values()
-            .any(|s| s.alive() && s.client == ClientKind::App)
-    }
-
     /// Queue a line. A full queue is a slow client, which is disconnected and
     /// recovers through reconnecting.
     fn enqueue(&mut self, id: u64, line: String) {
@@ -937,12 +922,7 @@ impl Daemon {
         }
     }
 
-    pub fn subscribe(
-        &mut self,
-        client: ClientKind,
-        launched_at: Option<i64>,
-        shown: Vec<String>,
-    ) -> Subscribed {
+    pub fn subscribe(&mut self, launched_at: Option<i64>, shown: Vec<String>) -> Subscribed {
         // The snapshot has to tell the truth about the file on disk.
         let _ = self.check_db();
         let now = self.clock.now();
@@ -955,7 +935,6 @@ impl Daemon {
         self.subscribers.insert(
             id,
             Subscriber {
-                client,
                 since,
                 tx,
                 kill: Some(kill_tx),
@@ -987,15 +966,9 @@ impl Daemon {
         Subscribed { id, rx, kill }
     }
 
-    /// The connection task of this subscriber ended. An app's end also ends
-    /// the open state of its popovers and windows.
+    /// The connection task of this subscriber ended.
     pub fn connection_closed(&mut self, id: u64) {
-        let Some(subscriber) = self.subscribers.remove(&id) else {
-            return;
-        };
-        if subscriber.client == ClientKind::App && !self.app_connected() {
-            self.engine.app_disconnected();
-        }
+        self.subscribers.remove(&id);
     }
 
     pub fn disconnect_all(&mut self) {

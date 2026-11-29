@@ -47,7 +47,7 @@ fn an_empty_state_never_reads_the_keychain() {
     let daemon = start(dir.path(), &keychain);
     assert_eq!(daemon.ok(json!({"cmd":"refresh"}))["warnings"], json!([]));
     daemon.clock(T0 + 600);
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["keychain"], "ok");
     // With an account the first fetch reads it.
     daemon.ok(json!({"cmd":"dev_account_add","id":ACCOUNT,"login":ME}));
@@ -64,7 +64,7 @@ fn an_unavailable_keychain_warns_every_account_and_refuses_token_requests() {
     let daemon = start(dir.path(), &keychain);
     daemon.setup_account();
     daemon.ok(json!({"cmd":"dev_account_add","id":"1002","login":"you"}));
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     assert_eq!(cli.snapshot()["keychain"], "ok", "not read yet");
     daemon.ok(json!({"cmd":"refresh"}));
     assert_eq!(
@@ -84,10 +84,7 @@ fn an_unavailable_keychain_warns_every_account_and_refuses_token_requests() {
             "{login}"
         );
     }
-    assert_eq!(
-        daemon.subscribe("cli").snapshot()["keychain"],
-        "unavailable"
-    );
+    assert_eq!(daemon.subscribe().snapshot()["keychain"], "unavailable");
 
     for request in [
         json!({"cmd":"account_remove","account":"me"}),
@@ -134,7 +131,7 @@ fn unreadable_tokens_and_token_reset() {
     assert_eq!(warnings[0]["kind"], "tokens_unreadable", "{warnings}");
     assert_eq!(warnings[0]["message"], "Saved tokens are unreadable");
     assert_eq!(warnings[0]["account"], Value::Null);
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     assert_eq!(cli.snapshot()["keychain"], "unreadable");
     assert_eq!(
         daemon.code(json!({"cmd":"account_remove","account":"me"})),
@@ -182,7 +179,7 @@ fn a_token_goes_into_the_one_item_and_comes_back_after_a_restart() {
     assert_eq!(daemon.account("me")["token"]["registered"], true);
 
     // Removing an account takes its token out of the item.
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.ok(json!({"cmd":"account_remove","account":"YOU"}));
     assert_eq!(
@@ -207,7 +204,7 @@ fn a_token_goes_into_the_one_item_and_comes_back_after_a_restart() {
         .map(|w| w["kind"].as_str().unwrap())
         .collect();
     assert_eq!(kinds, ["no_token"]);
-    assert_eq!(daemon.subscribe("cli").snapshot()["keychain"], "ok");
+    assert_eq!(daemon.subscribe().snapshot()["keychain"], "ok");
     daemon.stop();
 }
 
@@ -218,16 +215,13 @@ fn refresh_reads_the_keychain_again() {
     std::fs::create_dir(&keychain).unwrap();
     let daemon = start(dir.path(), &keychain);
     daemon.setup_account();
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.ok(json!({"cmd":"refresh"}));
     cli.until(|e| e["event"] == "keychain_changed" && e["keychain"] == "unavailable");
     // Nothing reads it again by itself.
     daemon.clock(T0 + 3600);
-    assert_eq!(
-        daemon.subscribe("cli").snapshot()["keychain"],
-        "unavailable"
-    );
+    assert_eq!(daemon.subscribe().snapshot()["keychain"], "unavailable");
 
     std::fs::remove_dir(&keychain).unwrap();
     std::fs::write(
@@ -255,7 +249,7 @@ fn reset_brings_the_accounts_back_from_the_item_without_owners() {
     .unwrap();
     std::fs::write(dir.path().join("state.db"), vec![0xAB; 4096]).unwrap();
     let daemon = start(dir.path(), &keychain);
-    let snapshot = daemon.subscribe("cli").snapshot();
+    let snapshot = daemon.subscribe().snapshot();
     assert_eq!(snapshot["db_unreadable"], true);
     assert_eq!(
         snapshot["accounts"],
@@ -298,7 +292,7 @@ fn owner_settings_send_account_changed() {
     let dir = tempfile::tempdir().unwrap();
     let daemon = start(dir.path(), &keychain_path(dir.path()));
     daemon.setup_account();
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     let steps = [
         json!({"cmd":"owner_notify","account":"me","owner":"org","on":false}),
@@ -399,10 +393,7 @@ fn a_failed_read_is_tried_again_by_refresh_only() {
     let daemon = start(dir.path(), &keychain);
     daemon.setup_account();
     daemon.clock(T0 + 60);
-    assert_eq!(
-        daemon.subscribe("cli").snapshot()["keychain"],
-        "unavailable"
-    );
+    assert_eq!(daemon.subscribe().snapshot()["keychain"], "unavailable");
     std::fs::remove_dir(&keychain).unwrap();
     std::fs::write(
         &keychain,
@@ -412,11 +403,11 @@ fn a_failed_read_is_tried_again_by_refresh_only() {
     daemon.clock(T0 + 600);
     daemon.clock(T0 + 1200);
     assert_eq!(
-        daemon.subscribe("cli").snapshot()["keychain"],
+        daemon.subscribe().snapshot()["keychain"],
         "unavailable",
         "a cycle does not read again"
     );
-    let mut cli = daemon.subscribe("cli");
+    let mut cli = daemon.subscribe();
     cli.snapshot();
     daemon.ok(json!({"cmd":"refresh"}));
     assert_eq!(

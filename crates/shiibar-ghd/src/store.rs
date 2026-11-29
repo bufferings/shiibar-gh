@@ -74,7 +74,6 @@ CREATE TABLE accounts (
     seq INTEGER NOT NULL,
     token TEXT NOT NULL,
     updated_at INTEGER,
-    dot INTEGER NOT NULL,
     teams TEXT NOT NULL,
     graphql_limit TEXT,
     rest_limit TEXT,
@@ -333,15 +332,33 @@ fn migrate_v11_to_v12(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 /// stays. The new columns start without a value: a row then counts from its
 /// `occurred_at`, and the previous status values and Reaction counts saved
 /// before the move count as taken before any launch of the app, so a change
-/// they find is not notified. Every other value stays. Any error leaves the
-/// transaction for the caller to roll back.
+/// they find is not notified. The account's `dot` goes: the app decides the
+/// menu bar dot (DESIGN.md, "How unread clears"). Every other value stays.
+/// Any error leaves the transaction for the caller to roll back.
 fn migrate_v12_to_v13(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(
         "ALTER TABLE prs ADD COLUMN prev_at INTEGER;
          ALTER TABLE pr_rows ADD COLUMN since INTEGER;
          ALTER TABLE reaction_baselines ADD COLUMN checked_at INTEGER;
          UPDATE pr_rows SET notify = 'notify' WHERE notify IN ('pending', 'delivered');",
-    )
+    )?;
+    drop_account_dot(tx)
+}
+
+/// DESIGN.md, "Updating from 0.10": the account's menu bar dot column goes
+/// (the app decides the dot). Development builds of 0.11 wrote version 13
+/// with it, so a version 13 database may still have it: the column is
+/// dropped whenever it is there. Nothing else changes.
+fn drop_account_dot(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let has: bool = tx.query_row(
+        "SELECT count(*) FROM pragma_table_info('accounts') WHERE name = 'dot'",
+        [],
+        |row| row.get::<_, i64>(0).map(|n| n > 0),
+    )?;
+    if has {
+        tx.execute_batch("ALTER TABLE accounts DROP COLUMN dot;")?;
+    }
+    Ok(())
 }
 
 /// DESIGN.md, "Updating from 0.3 and 0.2": inside the caller's transaction,
@@ -380,9 +397,9 @@ fn migrate_accounts_only(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     for (id, login, color, order) in &accounts {
         tx.execute(
             "INSERT INTO accounts
-             (id, login, color, seq, token, updated_at, dot, teams, graphql_limit, rest_limit,
+             (id, login, color, seq, token, updated_at, teams, graphql_limit, rest_limit,
               stopped_until, fetch)
-             VALUES (?1, ?2, ?3, ?4, ?5, NULL, 0, '[]', NULL, NULL, NULL, ?6)",
+             VALUES (?1, ?2, ?3, ?4, ?5, NULL, '[]', NULL, NULL, NULL, ?6)",
             params![id, login, color, order, token, fetch],
         )?;
         seq = seq.max(*order);
@@ -594,7 +611,18 @@ impl Store {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         let accounts_only = MOVED_VERSIONS.contains(&version);
-        let migrating = accounts_only
+        // A version 13 database of a development build of 0.11 still has
+        // the account's `dot`; dropping it is a move like the others.
+        let stale_dot = version == SCHEMA_VERSION && {
+            let n: i64 = tx.query_row(
+                "SELECT count(*) FROM pragma_table_info('accounts') WHERE name = 'dot'",
+                [],
+                |row| row.get(0),
+            )?;
+            n > 0
+        };
+        let migrating = stale_dot
+            || accounts_only
             || version == V04_VERSION
             || version == V05_VERSION
             || version == V06_VERSION
@@ -612,6 +640,8 @@ impl Store {
             // state.
             let moved = if accounts_only {
                 migrate_accounts_only(&tx)
+            } else if stale_dot {
+                drop_account_dot(&tx)
             } else {
                 let mut step = Ok(());
                 if version <= V04_VERSION {
@@ -905,9 +935,9 @@ fn stored<T>(column: usize, text: &str, parse: fn(&str) -> Option<T>) -> rusqlit
 fn save_account(tx: &Transaction<'_>, a: &AccountRec) -> rusqlite::Result<()> {
     tx.execute(
         "INSERT OR REPLACE INTO accounts
-         (id, login, color, seq, token, updated_at, dot, teams, graphql_limit, rest_limit,
+         (id, login, color, seq, token, updated_at, teams, graphql_limit, rest_limit,
           stopped_until, fetch, avatar_url)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             a.id,
             a.login,
@@ -915,7 +945,6 @@ fn save_account(tx: &Transaction<'_>, a: &AccountRec) -> rusqlite::Result<()> {
             a.seq as i64,
             to_json(&a.token),
             a.updated_at,
-            a.dot,
             to_json(&a.teams),
             a.graphql.as_ref().map(to_json),
             a.rest.as_ref().map(to_json),
@@ -1122,13 +1151,13 @@ fn load(conn: &Connection) -> anyhow::Result<Option<Data>> {
     }
 
     let mut statement = conn.prepare(
-        "SELECT id, login, color, seq, token, updated_at, dot, teams, graphql_limit,
+        "SELECT id, login, color, seq, token, updated_at, teams, graphql_limit,
                 rest_limit, stopped_until, fetch, avatar_url
          FROM accounts",
     )?;
     let accounts = statement.query_map([], |row| {
-        let graphql: Option<String> = row.get(8)?;
-        let rest: Option<String> = row.get(9)?;
+        let graphql: Option<String> = row.get(7)?;
+        let rest: Option<String> = row.get(8)?;
         Ok(AccountRec {
             id: row.get(0)?,
             login: row.get(1)?,
@@ -1136,13 +1165,12 @@ fn load(conn: &Connection) -> anyhow::Result<Option<Data>> {
             seq: row.get::<_, i64>(3)? as u64,
             token: from_json(&row.get::<_, String>(4)?)?,
             updated_at: row.get(5)?,
-            dot: row.get(6)?,
-            teams: from_json(&row.get::<_, String>(7)?)?,
+            teams: from_json(&row.get::<_, String>(6)?)?,
             graphql: graphql.as_deref().map(from_json).transpose()?,
             rest: rest.as_deref().map(from_json).transpose()?,
-            stopped_until: row.get(10)?,
-            fetch: from_json(&row.get::<_, String>(11)?)?,
-            avatar_url: row.get(12)?,
+            stopped_until: row.get(9)?,
+            fetch: from_json(&row.get::<_, String>(10)?)?,
+            avatar_url: row.get(11)?,
             mutes: MuteRec::default(),
         })
     })?;

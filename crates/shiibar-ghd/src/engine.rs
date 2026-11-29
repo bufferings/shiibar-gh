@@ -96,8 +96,6 @@ pub struct Engine {
     rows_by_pr: HashMap<String, Vec<String>>,
     /// PR keys with deleted rows (`older_rows`).
     pruned_prs: HashSet<String>,
-    /// Accounts with an open popover or window. Never saved.
-    open: BTreeSet<String>,
     /// Rows made since the last hand-over that are worth a notification.
     fresh: Vec<String>,
     notification_seq: u64,
@@ -221,7 +219,6 @@ impl Engine {
             dirty: Dirty::default(),
             rows_by_pr,
             pruned_prs,
-            open: BTreeSet::new(),
             fresh: Vec::new(),
             notification_seq: 0,
             clock: Now {
@@ -526,40 +523,6 @@ impl Engine {
     /// A row the card shows: its kind's List is on.
     fn row_shown(&self, row: &RowRec, owner: &OwnerRec) -> bool {
         owner.events.cell(row.kind.event()).list
-    }
-
-    /// DESIGN.md, "How unread rows go away": the blue unread rows of the
-    /// account's cards in the lists.
-    fn blue_rows(&self, account: &str) -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
-        for pr in self.data.prs.values().filter(|p| p.account == account) {
-            if !self.in_lists(pr) {
-                continue;
-            }
-            let Some(owner) = self.owner_of(pr) else {
-                continue;
-            };
-            for row in self.rows_of(&pr.key) {
-                if row.unread && self.row_shown(row, owner) && !self.row_muted(row, pr) {
-                    out.insert(row.id.clone());
-                }
-            }
-        }
-        out
-    }
-
-    /// The menu bar dot goes up when blue unread rows appeared, unless the
-    /// popover or window is open.
-    fn raise_dot_if_new(&mut self, account: &str, before: &BTreeSet<String>) {
-        if self.open.contains(account) {
-            return;
-        }
-        let after = self.blue_rows(account);
-        if after.difference(before).next().is_some()
-            && let Some(record) = self.account_mut(account)
-        {
-            record.dot = true;
-        }
     }
 
     // ------------------------------------------------------ awaiting review
@@ -1292,13 +1255,6 @@ impl Engine {
         let Some(existing) = self.data.prs.get(&key).cloned() else {
             return;
         };
-        // A PR readable again raises the dot like a Restore (DESIGN.md,
-        // "When cards show, and watching").
-        let before = if existing.unreadable {
-            self.blue_rows(account)
-        } else {
-            BTreeSet::new()
-        };
         let dismissed = existing.dismissed_at.is_some();
         let mut record = pr_from(account, p, Some(&existing));
         // A card that came back from Dismiss known closed (`seen_closed`)
@@ -1353,9 +1309,6 @@ impl Engine {
                     pr.settled_head = pr.head_oid.clone();
                 }
             }
-        }
-        if existing.unreadable {
-            self.raise_dot_if_new(account, &before);
         }
     }
 
@@ -1696,22 +1649,14 @@ impl Engine {
         } else {
             NotifyState::None
         };
-        let blue = row.unread && !muted && self.in_lists(pr);
         // DESIGN.md, "Dismiss": known merged or closed when the row is made,
         // by a status, or by the events of a PR that comes back from Dismiss
         // before its status is fetched again.
         let after_close =
             (pr.closed_at.is_some() || pr.seen_closed) && cell.list && row.kind.keeps_after_close();
-        let account = pr.account.clone();
         let key = pr.key.clone();
         if row.notify == NotifyState::Notify {
             self.fresh.push(row.id.clone());
-        }
-        if blue
-            && !self.open.contains(&account)
-            && let Some(account) = self.account_mut(&account)
-        {
-            account.dot = true;
         }
         if after_close && let Some(pr) = self.pr_mut(&key) {
             pr.keep_after_close = true;
@@ -1828,31 +1773,6 @@ impl Engine {
             self.mark_read(&row);
         }
         Ok(())
-    }
-
-    pub fn popover_opened(&mut self, account: &str) -> Result<()> {
-        let id = self.account_id(account)?;
-        self.open.insert(id.clone());
-        if let Some(account) = self.account_mut(&id) {
-            account.dot = false;
-        }
-        Ok(())
-    }
-
-    /// The popover closed: the automatic Dismiss and the end of the
-    /// Dismissed list held while it was open happen now. Unread stays.
-    pub fn popover_closed(&mut self, account: &str) -> Result<()> {
-        let id = self.account_id(account)?;
-        self.open.remove(&id);
-        let now = self.clock.clone();
-        self.settle(&now);
-        Ok(())
-    }
-
-    /// The connection of the app went away, or the daemon just started: the
-    /// open state ends without counting as `popover_closed`.
-    pub fn app_disconnected(&mut self) {
-        self.open.clear();
     }
 
     /// The periodic pass.

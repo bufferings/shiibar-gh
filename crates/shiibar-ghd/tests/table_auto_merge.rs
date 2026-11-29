@@ -84,12 +84,10 @@ fn notify_is_off_by_default_and_the_list_on() {
     for (ingest, _, label) in KINDS {
         let mut h = H::new();
         h.prs(vec![other("PR_1")]);
-        h.close();
         let e = auto_merge(&h, "E_1", ingest, Some("alice"), None);
         h.events(vec![e]);
         assert!(h.row("E_1").unread, "{label}: unread");
         assert_eq!(h.row("E_1").notify, NotifyState::None, "{label}");
-        assert!(h.dot(), "{label}: dot");
         assert!(h.delivered().is_empty(), "{label}: not notified");
     }
 }
@@ -109,11 +107,9 @@ fn who_caused_it_decides_read_and_notification() {
             let mut h = H::new();
             h.table(event, EventColumn::Notify, true);
             h.prs(vec![other("PR_1")]);
-            h.close();
             let e = auto_merge(&h, "E_1", ingest, actor, None);
             h.events(vec![e]);
             assert_eq!(h.row("E_1").unread, want, "{label}, {name}: unread");
-            assert_eq!(h.dot(), want, "{label}, {name}: dot");
             let out = h.delivered();
             assert_eq!(out.len(), usize::from(want), "{label}, {name}: notified");
             if want {
@@ -184,11 +180,11 @@ fn mute_skip_draft_and_the_list_apply_as_for_merged() {
                 is_draft: draft,
                 ..other("PR_1")
             }]);
-            h.close();
             let e = auto_merge(&h, "E_1", ingest, Some("alice"), None);
             h.events(vec![e]);
             assert_eq!(h.wire_row("E_1").is_some(), listed, "{label}, {name}");
-            assert_eq!(h.dot(), blue, "{label}, {name}: dot");
+            let colored = h.wire_row("E_1").is_some_and(|r| r.unread && !r.muted);
+            assert_eq!(colored, blue, "{label}, {name}: colored unread");
             let notified = name == "defaults";
             assert_eq!(
                 h.delivered().len(),
