@@ -188,6 +188,9 @@ final class ListContent: ObservableObject {
         if let next {
             let state = states[ListEntry.id(of: next)]
             if state?.selected != next { state?.selected = next }
+            // Handed on by "+ N more" or `Show less`: the list keeps the
+            // pressed place instead (DESIGN.md, "Selection and keys").
+            if list.unrevealedSelection == next { return }
             // After the change is made: scroll only when the item is not in
             // view (a click is always in view).
             DispatchQueue.main.async { [weak self] in self?.reveal(next) }

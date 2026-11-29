@@ -43,6 +43,32 @@ final class HeaderAndWindowTests: XCTestCase {
     /// The `Open in popover` icon: the rounded square, the menu bar's line
     /// and the arrow up (DESIGN.md, "Constants"), stroked 1.5, round caps
     /// and joins.
+    /// The ⌄ menu opens under its button as the Group menu does (DESIGN.md,
+    /// "Constants"): 4 points below the button's bottom edge, left edges
+    /// aligned, in the button's own view and frame, at every text size and
+    /// in the popover's and the window's header.
+    func testTheMoreMenuOpensUnderTheButton() throws {
+        final class Flipped: NSView { override var isFlipped: Bool { true } }
+        XCTAssertEqual(IconMenu.anchorPoint(in: NSView(frame: NSRect(x: 50, y: 60, width: 24, height: 24))), CGPoint(x: 0, y: -4))
+        XCTAssertEqual(IconMenu.anchorPoint(in: Flipped(frame: NSRect(x: 50, y: 60, width: 24, height: 24))), CGPoint(x: 0, y: 28))
+        for (surface, k) in [(Surface.popover, CGFloat(1)), (.window, 1.5)] {
+            let host = Probe.host(header(surface).environment(\.textScale, k), width: 460 * k)
+            var anchors: [MenuAnchorView] = []
+            Probe.walk(host) { if let anchor = $0 as? MenuAnchorView { anchors.append(anchor) } }
+            let anchor = try XCTUnwrap(anchors.first, "\(surface): the ⌄ button has its anchor")
+            XCTAssertEqual(anchors.count, 1)
+            // The anchor has the button's frame: 24k square, the last of the row.
+            let frame = anchor.convert(anchor.bounds, to: nil)
+            XCTAssertEqual(frame.width, HeaderButton.side * k, accuracy: 0.01)
+            XCTAssertEqual(frame.height, HeaderButton.side * k, accuracy: 0.01)
+            XCTAssertEqual(frame.maxX, 460 * k - Header.rowInsets.trailing, accuracy: 1, "\(surface): the last button")
+            let point = anchor.convert(IconMenu.anchorPoint(in: anchor), to: nil)
+            XCTAssertEqual(point.x, frame.minX, accuracy: 0.01, "left edges aligned")
+            XCTAssertEqual(point.y, frame.minY - 4, accuracy: 0.01, "4 points under the bottom edge (window coordinates go up)")
+            XCTAssertNil(anchor.hitTest(NSPoint(x: frame.midX, y: frame.midY)), "the button takes the click")
+        }
+    }
+
     func testTheOpenInPopoverIcon() {
         let icon = BoardIcons.openInPopover
         XCTAssertEqual(icon.elements, [
@@ -478,14 +504,15 @@ final class HeaderAndWindowTests: XCTestCase {
     /// band, the window's content with the row only (the title bar is the
     /// band). The fixed part with the Filter row (26) and the room under it
     /// (6), the list's minimum (100) and the key hints, never under 300:
-    /// 0.10's values without the options' 62k (DESIGN.md, "Minimum
-    /// height": 300, 300, 404 and 300, 300, 372).
+    /// 0.10's values without the options' 62k, with the tab row's 2k more
+    /// room under the names (DESIGN.md, "Minimum height": 300, 300, 407
+    /// and 300, 300, 375).
     func testTheLeastHeights() async throws {
         // The popover: the window's content and the band, which does not
         // follow the text size.
         let band = AccountBand.height
         let want: [Int: (popover: CGFloat, window: CGFloat)] = [
-            9: (300, 300), 12: (max(300, 265 + band), 300), 18: (372 + band, 372),
+            9: (300, 300), 12: (max(300, 267 + band), 300), 18: (375 + band, 375),
         ]
         for (size, heights) in want.sorted(by: { $0.key < $1.key }) {
             for surface in [Surface.popover, .window] {
@@ -523,5 +550,43 @@ final class HeaderAndWindowTests: XCTestCase {
             }
         }
     }
-}
 
+    /// Settings opens and changes tab with no field focused (DESIGN.md,
+    /// "Rules of Settings" 9): the focus goes at once and again after the
+    /// tab's views are in the window; the title follows the tab.
+    func testSettingsOpensAndChangesTabWithNoFocus() {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
+        let app = AppModel(
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
+        )
+        let settings = SettingsModel(app: app, launch: nil)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let field = NSTextField(frame: NSRect(x: 10, y: 10, width: 100, height: 22))
+        window.contentView?.addSubview(field)
+        func fieldFocused() -> Bool {
+            window.firstResponder === field || (window.firstResponder as? NSText)?.delegate === field
+        }
+        func spin() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+
+        XCTAssertTrue(window.makeFirstResponder(field))
+        XCTAssertTrue(fieldFocused())
+        SettingsFocus.clear(window)
+        XCTAssertTrue(window.firstResponder === window, "no focus at once")
+        // A field that takes the focus in the same turn (as SwiftUI may put
+        // it while showing the window) loses it on the next.
+        window.makeFirstResponder(field)
+        spin()
+        XCTAssertTrue(window.firstResponder === window, "no focus after the turn")
+
+        let follow = SettingsFocus.follow(settings, in: window)
+        XCTAssertEqual(window.title, "General")
+        window.makeFirstResponder(field)
+        settings.tab = .accounts
+        spin()
+        XCTAssertEqual(window.title, "Accounts")
+        XCTAssertTrue(window.firstResponder === window, "a tab change clears the focus")
+        follow.cancel()
+        _ = app
+    }
+}

@@ -92,10 +92,21 @@ public final class SurfaceListModel: ObservableObject {
     /// `Show less` was pressed here: the list shows that change as an
     /// animation (DESIGN.md, "Row body"). Taken by the list once.
     private var animatedCard: String?
+    /// The selection `+ N more` or `Show less` hands on: the list does not
+    /// scroll to it (DESIGN.md, "Selection and keys"). Set only while the
+    /// selection is assigned.
+    public private(set) var unrevealedSelection: SelectionItem?
 
     public func takeAnimatedCard() -> String? {
         defer { animatedCard = nil }
         return animatedCard
+    }
+
+    /// Hands the selection on without scrolling to it.
+    private func handSelection(to item: SelectionItem) {
+        unrevealedSelection = item
+        selection = item
+        unrevealedSelection = nil
     }
     /// The card being dragged, while a drag is on.
     @Quiet public private(set) var dragging: String? = nil
@@ -972,17 +983,19 @@ public final class SurfaceListModel: ObservableObject {
             guard let section = sections.first(where: { $0.key == key }) else { return }
             data.setExpanded(key, section.more > 0)
         case .expandRows(let card):
+            // The card grows downward: its top and the pressed place stay.
             animatedCard = card
             // "+ N more" goes: its card's heading takes the selection.
-            if selection == .moreRows(card: card) { selection = .header(card: card) }
+            if selection == .moreRows(card: card) { handSelection(to: .header(card: card)) }
             data.setRowsExpanded(card, true)
         case .collapseRows(let card):
+            // The card's top stays and its bottom rises; nothing scrolls.
             animatedCard = card
             let previous = selection
             data.setRowsExpanded(card, false)
             // An item that went with the rows: "+ N more" takes its place.
             if let previous, previous.owningCard == card, !items.contains(previous) {
-                selection = .moreRows(card: card)
+                handSelection(to: .moreRows(card: card))
             }
         case .toggleBody(let row):
             animatedCard = data.cards.first { $0.rows.contains { $0.id == row } }?.id

@@ -1,7 +1,8 @@
 // Group order in Settings › Accounts (AccountsTab.swift; DESIGN.md,
 // "Settings › Accounts", "Group order", "Constants"): the right list's rows
-// are as tall as List draws them, and the list follows the height it is
-// given instead of the number of rows. No window is shown.
+// are as tall as List draws them, the list follows the height it is given
+// instead of the number of rows, and the drop line and the row separators
+// run from the box's left edge to its right edge. No window is shown.
 
 import AppKit
 @testable import ShiibarGhApp
@@ -34,8 +35,13 @@ final class GroupOrderBoxTests: XCTestCase {
 
     /// The box laid out at `height`: the table of the right list.
     func table(height: CGFloat) throws -> NSTableView {
+        try laidOut(height: height).table
+    }
+
+    func laidOut(height: CGFloat) throws -> (host: NSView, table: NSTableView) {
         let (settings, data) = models()
         let host = NSHostingView(rootView: GroupOrderBox(settings: settings, model: data).frame(width: 500, height: height))
+        host.appearance = NSAppearance(named: .aqua)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: height), styleMask: [.borderless], backing: .buffered, defer: true)
         window.contentView = host
         Self.kept.append(window)
@@ -43,7 +49,7 @@ final class GroupOrderBoxTests: XCTestCase {
             host.layoutSubtreeIfNeeded()
             RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         }
-        return try XCTUnwrap(tables(host).first)
+        return (host, try XCTUnwrap(tables(host).first))
     }
 
     /// Status has four groups; each row is drawn 28 points tall (the
@@ -70,5 +76,72 @@ final class GroupOrderBoxTests: XCTestCase {
         XCTAssertEqual(tall - short, 200, accuracy: 1, "follows the height")
         XCTAssertEqual(tall, 500 - 16, accuracy: 2, "to the bottom, inside the 8 point padding")
         XCTAssertGreaterThanOrEqual(try listHeight(100), GroupOrderBox.leastListHeight - 2, "eight rows at least")
+    }
+
+    /// AppKit draws the drop line from 3 points left of the table to 11
+    /// points short of its right edge, and the row separators from the
+    /// table's left edge at the earliest: the list is 11 points wider than
+    /// its box, the table starts 3 points in, and the separators are the
+    /// list's own, drawn from 3 points left of the table. Both reach the
+    /// box's border at the left and the right (DESIGN.md, "Constants",
+    /// "Group order").
+    func testTheDropLineAndTheSeparatorsSpanTheBox() throws {
+        let (host, table) = try laidOut(height: 400)
+        // The box: right of the 150 point column and inside its 12 point
+        // padding; in the host's top-left coordinates.
+        let box = CGRect(x: GroupOrderBox.sideWidth + 12, y: 8, width: 500 - GroupOrderBox.sideWidth - 24, height: 400 - 16)
+        func topLeft(_ view: NSView) -> CGRect {
+            var frame = view.convert(view.bounds, to: host)
+            if !host.isFlipped { frame.origin.y = host.bounds.height - frame.maxY }
+            return frame
+        }
+        XCTAssertEqual(topLeft(table).minX, box.minX + 3, accuracy: 0.01, "the table starts 3 points in")
+
+        func render() throws -> (NSBitmapImageRep, CGFloat) {
+            let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return (rep, CGFloat(rep.pixelsWide) / host.bounds.width)
+        }
+        /// The leftmost and rightmost ink at `y` inside the box's border.
+        func ink(_ image: (NSBitmapImageRep, CGFloat), y: CGFloat) -> ClosedRange<CGFloat>? {
+            let (rep, scale) = image
+            var xs: [Int] = []
+            for x in Int((box.minX + 0.5) * scale)..<Int((box.maxX - 0.5) * scale) {
+                guard let c = rep.colorAt(x: x, y: Int(y * scale))?.usingColorSpace(.sRGB) else { continue }
+                if c.redComponent * c.alphaComponent + (1 - c.alphaComponent) < 0.97 { xs.append(x) }
+            }
+            guard let first = xs.first, let last = xs.last else { return nil }
+            return CGFloat(first) / scale...CGFloat(last + 1) / scale
+        }
+
+        // The separators: under every row but the last, in the row's last
+        // point, from the border at the left to the border at the right.
+        let image = try render()
+        let rowTop = topLeft(table).minY
+        for row in 0..<table.numberOfRows {
+            let line = rowTop + CGFloat(row + 1) * GroupOrderBox.rowHeight - 0.5
+            if row == table.numberOfRows - 1 {
+                XCTAssertNil(ink(image, y: line), "none under the last row")
+                continue
+            }
+            let span = try XCTUnwrap(ink(image, y: line), "row \(row)")
+            XCTAssertEqual(span.lowerBound, box.minX + 0.5, accuracy: 0.01, "row \(row): from the left border")
+            XCTAssertEqual(span.upperBound, box.maxX - 0.5, accuracy: 0.01, "row \(row): to the right border")
+        }
+
+        // The drop line, between the first two rows. The selector is
+        // AppKit's private one; skip where it is gone.
+        let drop = NSSelectorFromString("addDropBetweenFeedbackViewsForRow:")
+        guard table.responds(to: drop) else { throw XCTSkip("AppKit has no addDropBetweenFeedbackViewsForRow:") }
+        let before = Set(table.subviews.map(ObjectIdentifier.init))
+        typealias Add = @convention(c) (AnyObject, Selector, Int) -> Void
+        unsafeBitCast(table.method(for: drop), to: Add.self)(table, drop, 1)
+        let indicator = try XCTUnwrap(table.subviews.first { !before.contains(ObjectIdentifier($0)) })
+        let frame = topLeft(indicator)
+        XCTAssertEqual(frame.minX, box.minX, accuracy: 0.01, "starts at the box's left edge")
+        XCTAssertGreaterThanOrEqual(frame.maxX, box.maxX, "reaches the box's right edge")
+        let line = try XCTUnwrap(ink(try render(), y: frame.midY))
+        XCTAssertEqual(line.lowerBound, box.minX + 0.5, accuracy: 1, "the circle whole, at the left border")
+        XCTAssertEqual(line.upperBound, box.maxX - 0.5, accuracy: 0.01, "the line to the right border")
     }
 }

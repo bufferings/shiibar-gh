@@ -453,12 +453,31 @@ struct GroupOrderBox: View {
 
 /// One group order, its rows moved by dragging (List `onMove`) or by `Move
 /// to Top` and `Move to Bottom` of a row's context menu, in a rounded box.
+///
+/// The drop line and the row separators run from the box's left edge to its
+/// right edge (DESIGN.md, "Constants", "Group order"). AppKit draws the drop
+/// line from 3 points left of the table to 11 points short of its right
+/// edge, so the list is 11 points wider than the box and clipped by it, and
+/// the table starts 3 points in; the scroller keeps inside the box. List's
+/// own separators start at the row content (8 points into the row) and
+/// never left of the table, as the row view clips them, so the list draws
+/// its own in each row's background, from 3 points left of the row, with
+/// the row view's clipping off.
 struct GroupOrderList: View {
     @ObservedObject var model: AccountViewModel
     var by: GroupBy
     var groups: [GroupItem]
 
     var body: some View {
+        GeometryReader { g in
+            list.frame(width: g.size.width + 11, height: g.size.height)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.border.color, lineWidth: 1))
+        .accessibilityLabel("Order of " + by.title)
+    }
+
+    private var list: some View {
         List {
             ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                 HStack(spacing: 8) {
@@ -467,6 +486,17 @@ struct GroupOrderList: View {
                 }
                 .font(.system(size: 12))
                 .frame(height: GroupOrderBox.rowContentHeight)
+                .listRowSeparator(.hidden)
+                // Under every row but the last, as List draws them.
+                .listRowBackground(
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        if index < groups.count - 1 {
+                            Rectangle().fill(Palette.border.color).frame(height: 1).padding(.leading, -3)
+                        }
+                    }
+                    .background(RowUnclipper())
+                )
                 .contextMenu {
                     ForEach(GroupOrderMove.allCases, id: \.self) { move in
                         Button(move.title) { model.moveGroup(by, key: group.key, move) }
@@ -478,10 +508,25 @@ struct GroupOrderList: View {
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, GroupOrderBox.rowHeight)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.border.color, lineWidth: 1))
-        .accessibilityLabel("Order of " + by.title)
+        .safeAreaPadding(.leading, 3)
+        .contentMargins(.trailing, 11, for: .scrollIndicators)
     }
+}
+
+/// Lets the table row view that holds it draw outside its bounds.
+struct RowUnclipper: NSViewRepresentable {
+    final class Probe: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            var view = superview
+            while let current = view, !(current is NSTableRowView) { view = current.superview }
+            view?.clipsToBounds = false
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) {}
 }
 
 /// The color sample of the Menu bar icon color popup.

@@ -789,9 +789,10 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             }
             // `more`, `less`, "+ N more" or `Show less` pressed here
             // (DESIGN.md, "Row body"): the height changes over 0.2 seconds.
-            // The rows above and the scroll position stay, so the pressed
-            // row's top edge stays where it is on the screen; the lines below
-            // slide and the card grows or shrinks with them: the row views
+            // Nothing scrolls: the lines above and the card's top stay, only
+            // the card's bottom moves (even when its top is above the view
+            // and the shrunk card leaves it); the lines below slide with
+            // that bottom: the row views
             // and the card take their new frames at once (the consistency
             // checks see those), Core Animation shows the way there.
             // With Reduce motion (NSAccessibility.h,

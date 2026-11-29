@@ -952,7 +952,10 @@ struct TabRow: View {
                         .foregroundColor(Palette.text.color)
                 }
             }
-            .padding(EdgeInsets(top: 4 * k, leading: 10, bottom: 6 * k, trailing: 10))
+            // 8·k below the names sets the row's bottom line: the display
+            // mode switch, centered on the names, keeps 3.5 points of room
+            // above the line at text size 12 (DESIGN.md, "Constants").
+            .padding(EdgeInsets(top: 4 * k, leading: 10, bottom: 8 * k, trailing: 10))
             .overlay(alignment: .bottom) {
                 Rectangle().fill(on ? Palette.text.color : .clear).frame(height: 2)
             }

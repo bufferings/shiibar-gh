@@ -104,4 +104,49 @@ final class GroupMenuTests: XCTestCase {
         menu.menuDidClose(menu.menu)
         XCTAssertFalse(view.isOn(.group))
     }
+
+    /// The Group button keeps its tooltip, but not while its menu shows: a
+    /// tooltip shown or pending goes as the menu opens, none starts while it
+    /// shows, and after it closes the tooltip shows again (DESIGN.md,
+    /// "Filter").
+    func testTheGroupTooltipHidesWhileTheMenuShows() throws {
+        let view = FilterRowView(frame: NSRect(x: 0, y: 0, width: 460, height: 26))
+        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.contentView = view
+        let menu = GroupMenuController(list: list())
+        view.groupMenu = menu
+        view.state = FilterRowState(controls: [.status(.open), .group], filter: ListFilter(), groupBy: .repository)
+        let group = try XCTUnwrap(view.geometry.part(.group)).frame
+        let open = try XCTUnwrap(view.geometry.part(.status(.open))).frame
+        func move(to rect: CGRect) throws {
+            let point = view.convert(NSPoint(x: rect.midX, y: rect.midY), to: nil)
+            view.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(
+                with: .mouseMoved, location: point, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+            )))
+        }
+        func shownAfterTheDelay() -> Bool {
+            RunLoop.main.run(until: Date().addingTimeInterval(QuickTip.delay + 0.2))
+            return QuickTip.isShown
+        }
+        QuickTip.cancel()
+        XCTAssertEqual(view.toolTip(.group), "Group by: Repository")
+        try move(to: group)
+        XCTAssertTrue(shownAfterTheDelay(), "the tooltip shows")
+        menu.menuWillOpen(menu.menu)
+        XCTAssertFalse(QuickTip.isShown, "a shown tooltip goes as the menu opens")
+        try move(to: open)
+        try move(to: group)
+        XCTAssertFalse(shownAfterTheDelay(), "none while the menu shows")
+        menu.menuDidClose(menu.menu)
+        try move(to: group)
+        XCTAssertTrue(shownAfterTheDelay(), "again after the menu closed")
+        // A pending tooltip: the menu opens before the delay ends.
+        try move(to: open)
+        try move(to: group)
+        menu.menuWillOpen(menu.menu)
+        XCTAssertFalse(shownAfterTheDelay(), "a pending tooltip goes as the menu opens")
+        menu.menuDidClose(menu.menu)
+        QuickTip.cancel()
+    }
 }

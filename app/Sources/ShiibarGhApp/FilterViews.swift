@@ -238,7 +238,20 @@ final class FilterRowView: NSView {
         }
     }
     /// The Group menu shows: the Group button is drawn on.
-    private(set) var groupMenuOpen = false { didSet { if groupMenuOpen != oldValue { needsDisplay = true; updateAccessibility() } } }
+    /// While it shows, the Group button shows no tooltip: the pointer is
+    /// still on the button and a tooltip would cover the menu (DESIGN.md,
+    /// "Filter"). One pending or shown goes as it opens.
+    private(set) var groupMenuOpen = false {
+        didSet {
+            guard groupMenuOpen != oldValue else { return }
+            if groupMenuOpen {
+                tipControl = nil
+                QuickTip.cancel(owner: tipOwner)
+            }
+            needsDisplay = true
+            updateAccessibility()
+        }
+    }
 
     private var hovered: FilterControl? { didSet { if hovered != oldValue { needsDisplay = true } } }
     private var pressed: FilterControl? { didSet { if pressed != oldValue { needsDisplay = true } } }
@@ -414,6 +427,8 @@ final class FilterRowView: NSView {
     }
 
     private func follow(_ event: NSEvent) {
+        // The menu shows: no hover shade and no tooltip until it closes.
+        guard !groupMenuOpen else { return }
         let control = geometry.control(at: convert(event.locationInWindow, from: nil))
         hovered = control
         guard control != tipControl else { return }
@@ -699,17 +714,19 @@ enum DisplayMode: Int, CaseIterable {
 }
 
 /// The switch's size at a text scale `k` (text size / 12): the board's
-/// `.dmode .dseg` (26 × 20 points, a 1-point border, 6-point corners, the
-/// 14-point icon) multiplied by `k` as a whole, so the icons keep their
-/// proportion to the bezel at every text size (DESIGN.md, "Screens",
-/// "Constants"). The two segments share the border between them.
+/// `.dmode .dseg` (26 × 22 points and 7-point corners, the frame of the
+/// Filter row's Muted segment, the 14-point icon) multiplied by `k` as a
+/// whole, so the icons keep their proportion to the bezel at every text
+/// size; the border and the icons' lines keep their width, as the Filter
+/// row's (DESIGN.md, "Screens", "Constants"). The two segments share the
+/// border between them.
 struct ModeSwitchLayout: Equatable {
     var k: CGFloat
 
-    var segment: CGSize { CGSize(width: 26 * k, height: 20 * k) }
+    var segment: CGSize { CGSize(width: 26 * k, height: 22 * k) }
     var size: CGSize { CGSize(width: segment.width * 2 - 1, height: segment.height) }
     var icon: CGFloat { 14 * k }
-    var radius: CGFloat { 6 * k }
+    var radius: CGFloat { 7 * k }
 
     /// The frame of a segment in the switch's (flipped) bounds.
     func frame(_ mode: DisplayMode) -> CGRect {
@@ -816,7 +833,9 @@ final class ModeSwitchView: NSView {
         context.setStrokeColor(stroke.cgColor)
         context.setLineWidth(1)
         context.strokePath()
-        Shapes.icon(mode.icon, in: layout.iconFrame(mode), color: ink)
+        // The lines keep their width at every text size, as the Filter
+        // row's (DESIGN.md, "Constants").
+        Shapes.icon(mode.icon.withLineWidth(mode.icon.lineWidth / layout.k), in: layout.iconFrame(mode), color: ink)
     }
 
     // MARK: Mouse

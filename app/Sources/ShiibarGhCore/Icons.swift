@@ -133,29 +133,40 @@ public struct HeaderButton: View {
     public var label: String
     /// The tooltip, when it says more than the label (`Refresh (⌘R)`).
     public var help: String?
+    /// False: no tooltip at all (the ⌄ button, whose menu opens under it
+    /// with the pointer still on it: a tooltip would cover the menu).
+    public var showsTip: Bool
     /// The ratio of the text size to 12: the button and its icon, strokes
     /// included, follow it unrounded; the hover fill's radius does not.
     public var scale: CGFloat
     public var action: () -> Void
 
-    public init(icon: BoardIcon, size: CGFloat, label: String, help: String? = nil, scale: CGFloat = 1, action: @escaping () -> Void) {
+    public init(
+        icon: BoardIcon, size: CGFloat, label: String, help: String? = nil, showsTip: Bool = true, scale: CGFloat = 1,
+        action: @escaping () -> Void
+    ) {
         self.icon = icon
         self.size = size
         self.label = label
         self.help = help
+        self.showsTip = showsTip
         self.scale = scale
         self.action = action
     }
 
+    @ViewBuilder
     public var body: some View {
-        Button(action: action) {
+        let button = Button(action: action) {
             IconView(icon: icon, size: size * scale, color: Palette.secondary.color)
                 .frame(width: Self.side * scale, height: Self.side * scale)
                 .contentShape(Rectangle())
         }
         .buttonStyle(HoverButtonStyle())
-        .quickHelp(help ?? label)
-        .accessibilityLabel(label)
+        if showsTip {
+            button.quickHelp(help ?? label).accessibilityLabel(label)
+        } else {
+            button.accessibilityLabel(label)
+        }
     }
 }
 
@@ -179,7 +190,7 @@ public struct HoverButtonStyle: ButtonStyle {
         configuration.label
             .foregroundColor(Palette.secondary.color)
             .background(RoundedRectangle(cornerRadius: Self.radius).fill(ground(pressed: configuration.isPressed)))
-            .onHover { hovering = $0 }
+            .onPointerHover { hovering = $0 }
     }
 
     private func ground(pressed: Bool) -> Color {
@@ -206,8 +217,9 @@ public struct IconMenuItem {
     }
 }
 
-/// The ⌄ menu: a header icon button that opens an AppKit menu below the
-/// pointer. Not a SwiftUI `Menu`: with `.menuStyle(.borderlessButton)` a
+/// The ⌄ menu: a header icon button that opens an AppKit menu under the
+/// button, as the Group menu opens (DESIGN.md, "Constants"). Not a SwiftUI
+/// `Menu`: with `.menuStyle(.borderlessButton)` a
 /// Menu draws its label through a pop-up button, which shows Text and Image
 /// labels but drops a Shape (a test renders both), so the board's chevron
 /// never appeared.
@@ -226,10 +238,44 @@ public struct MenuIconButton: View {
         self.scale = scale
     }
 
+    /// The AppKit view behind the button, which gives the menu its place.
+    @State private var anchor = MenuAnchor()
+
     public var body: some View {
-        HeaderButton(icon: icon, size: 14, label: label, scale: scale) {
-            IconMenu.popUp(items)
+        // No tooltip: the menu opens under the button with the pointer
+        // still on it (DESIGN.md, "Screens"); `label` stays the button's
+        // accessibility name.
+        HeaderButton(icon: icon, size: 14, label: label, showsTip: false, scale: scale) { [anchor, items] in
+            IconMenu.popUp(items, under: anchor.view)
         }
+        .background(MenuAnchorRepresentable(anchor: anchor).allowsHitTesting(false))
+    }
+}
+
+/// Holds the view a menu opens under.
+@MainActor
+public final class MenuAnchor {
+    public weak var view: NSView?
+    public init() {}
+}
+
+/// An empty view with its control's frame: the menu's place in AppKit
+/// coordinates. It takes no click (`hitTest(_:)` answers nil).
+public final class MenuAnchorView: NSView {
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct MenuAnchorRepresentable: NSViewRepresentable {
+    var anchor: MenuAnchor
+
+    func makeNSView(context: Context) -> MenuAnchorView {
+        let view = MenuAnchorView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: MenuAnchorView, context: Context) {
+        anchor.view = view
     }
 }
 
@@ -255,9 +301,28 @@ public enum IconMenu {
         return menu
     }
 
-    public static func popUp(_ items: [IconMenuItem?]) {
-        // Positioned at the pointer, in screen coordinates (view nil).
-        make(items).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    /// The room between the button's bottom edge and the menu's top edge.
+    public static let gap: CGFloat = 4
+
+    /// Where a menu opened under `view` has its top-left corner, in the
+    /// view's coordinates: `gap` below its bottom edge, left edges aligned.
+    /// The pointer, on the button, is then over no item, so none shows
+    /// highlighted as the menu opens.
+    public static func anchorPoint(in view: NSView) -> CGPoint {
+        let rect = view.bounds
+        return CGPoint(x: rect.minX, y: view.isFlipped ? rect.maxY + gap : rect.minY - gap)
+    }
+
+    /// Opens the menu under `view` (the button's frame); returns when it
+    /// closes. Without a view in a window, at the pointer.
+    public static func popUp(_ items: [IconMenuItem?], under view: NSView?) {
+        let menu = make(items)
+        if let view, view.window != nil {
+            menu.popUp(positioning: nil, at: anchorPoint(in: view), in: view)
+        } else {
+            // In screen coordinates (view nil).
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
     }
 
     public final class Target: NSObject {

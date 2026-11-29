@@ -950,6 +950,59 @@ final class CardLingerRuleTests: XCTestCase {
         XCTAssertTrue(linger.isEmpty)
     }
 
+    /// Review's Done holds #304, #217 and #184; the daemon dismisses #304
+    /// and #217 on schedule. Its positions count only the cards in the list
+    /// (both dismissed cards at 0, #184 at 0), so the kept cards go back to
+    /// the indices they showed at: #304, #217, #184 as before.
+    func testKeptCardsKeepTheirOrderAndPlace() {
+        func done(_ id: String, _ position: Int, due: Bool) -> Card {
+            var card = card(id, state: .merged, placement: review(.done, position))
+            if due { card.autoDismissAt = T0 - 10 }
+            return card
+        }
+        func dismissed(_ card: Card) -> Card {
+            var card = card
+            card.dismissedAt = T0
+            card.dismissExpiresAt = T0 + 7 * 86_400
+            card.autoDismissAt = nil
+            card.placement?.position = 0
+            return card
+        }
+        func order(_ cards: [Card]) -> [String] {
+            Listing.ranked(cards.filter { !$0.isDismissed && $0.sectionKey == SectionKey.placed(.review, .done) }).map(\.id)
+        }
+        let before = [done("304", 0, due: true), done("217", 1, due: true), done("184", 2, due: false), card("T1", placement: review(.inbox, 0))]
+        var after = [dismissed(before[0]), dismissed(before[1]), before[2], before[3]]
+        after[2].placement?.position = 0
+        var linger = CardLinger()
+        linger.update(before: before, after: after, now: T0)
+        XCTAssertEqual(order(linger.apply(after)), ["304", "217", "184"], "together")
+        XCTAssertEqual(linger.apply(after).filter { $0.sectionKey == SectionKey.placed(.review, .done) }.map { $0.placement?.position },
+                       [0, 1, 2], "renumbered")
+        XCTAssertEqual(order(linger.apply(after.reversed())), ["304", "217", "184"], "whatever order the daemon lists them in")
+
+        // One after the other: #304 first, #217 in the next list.
+        var first = before
+        first[0] = dismissed(before[0])
+        first[1].placement?.position = 0
+        first[2].placement?.position = 1
+        var stepwise = CardLinger()
+        stepwise.update(before: before, after: first, now: T0)
+        XCTAssertEqual(order(stepwise.apply(first)), ["304", "217", "184"])
+        stepwise.update(before: first, after: after, now: T0)
+        XCTAssertEqual(order(stepwise.apply(after)), ["304", "217", "184"], "the second keeps its place after the first")
+        XCTAssertEqual(stepwise.apply(after).first { $0.id == "T1" }?.placement, review(.inbox, 0), "other sections as they are")
+
+        // A card the daemon adds to the section shows among them by its
+        // own position.
+        var added = after
+        added.append(done("150", 1, due: false))
+        XCTAssertEqual(order(linger.apply(added)), ["304", "217", "184", "150"])
+        // Dropped: as the daemon has it.
+        linger.drop("304")
+        XCTAssertEqual(order(linger.apply(after)), ["217", "184"])
+    }
+
     func testOnlyAGoneOrAlreadyDismissedRefusalIsLeftBehind() {
         XCTAssertTrue(CardLinger.leftBehind(DaemonError(code: .notFound, message: "")))
         XCTAssertTrue(CardLinger.leftBehind(DaemonError(code: .invalid, message: "")))

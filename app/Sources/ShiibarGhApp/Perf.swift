@@ -1624,6 +1624,8 @@ final class PerfRunner: NSObject {
     /// (DESIGN.md, "Row body"): shown as an animation (Core Animation has
     /// animations on the lines right after), the card's top edge where it
     /// was on the screen, and the list's consistency check once it is over.
+    /// The callers scroll the list to its top first, where `Show less`
+    /// cannot scroll up either, so its card's top stays too.
     private func animated(_ name: String, row id: String, window: NSWindow, _ action: () -> Void) async {
         func card() -> CardLineView? {
             tableController(window)?.cardViews.first { "card:" + ($0.line?.card.id ?? "") == id }

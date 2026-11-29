@@ -328,9 +328,24 @@ public enum LocalChange: Equatable {
 /// it took out that way keeps showing where it was until the list closes:
 /// a tab card the daemon dismissed stays in its tab, and a Dismissed card
 /// it removed stays in the Dismissed list.
+///
+/// A tab card keeps its place too (its tab, section and rank): the
+/// daemon's `position` of a dismissed card counts only the cards in the
+/// list, so several kept cards could share one and their order would fall
+/// to their ids.
 public struct CardLinger: Equatable {
+    /// Where a kept tab card showed: its placement and the cards shown
+    /// above it in its section (its index there is their number).
+    public struct Place: Equatable {
+        public var placement: Placement
+        public var above: Set<String>
+        public var index: Int { above.count }
+    }
+
     /// Tab cards the daemon dismissed, with the `auto_dismiss_at` each had.
     public private(set) var dismissed: [String: Int64] = [:]
+    /// The places of the cards in `dismissed` that had one.
+    public private(set) var places: [String: Place] = [:]
     /// Dismissed cards the daemon removed, as they showed last.
     public private(set) var removed: [String: Card] = [:]
 
@@ -350,29 +365,53 @@ public struct CardLinger: Equatable {
     public mutating func update(before: [Card], after: [Card], now: Int64, skipping: Set<String> = []) {
         var next: [String: Card] = [:]
         for card in after where next[card.id] == nil { next[card.id] = card }
+        // The sections as the list showed them, kept cards included.
+        let shown = apply(before)
         for card in before where !skipping.contains(card.id) {
             if let later = next[card.id] {
                 if card.dismissedAt == nil, let due = card.autoDismissAt, let at = later.dismissedAt, at >= due {
                     dismissed[card.id] = due
+                    let section = Listing.ranked(shown.filter { !$0.isDismissed && $0.sectionKey == card.sectionKey }).map(\.id)
+                    if let placement = card.placement, card.sectionKey != nil, let index = section.firstIndex(of: card.id) {
+                        places[card.id] = Place(placement: placement, above: Set(section[..<index]))
+                    }
                 }
             } else if card.dismissedAt != nil, let end = card.dismissExpiresAt, end <= now {
                 removed[card.id] = card
             }
         }
         dismissed = dismissed.filter { next[$0.key]?.dismissedAt != nil }
+        places = places.filter { dismissed[$0.key] != nil }
         removed = removed.filter { next[$0.key] == nil }
     }
 
-    /// The daemon's cards with the kept ones put back.
+    /// The daemon's cards with the kept ones put back: a kept tab card at
+    /// the index it showed at in its section, less the cards above it that
+    /// have left the section since (a kept card taken off the screen, a
+    /// card moved away); the kept cards of a section from the lowest index
+    /// up, then the section renumbered.
     public func apply(_ cards: [Card]) -> [Card] {
         if isEmpty { return cards }
+        var back: [String: [(id: String, place: Place)]] = [:]
         var out = cards.map { card -> Card in
             guard let due = dismissed[card.id], card.dismissedAt != nil else { return card }
             var card = card
             card.dismissedAt = nil
             card.dismissExpiresAt = nil
             card.autoDismissAt = due
+            if let place = places[card.id] {
+                card.placement = place.placement
+                if let key = card.sectionKey { back[key, default: []].append((card.id, place)) }
+            }
             return card
+        }
+        for (key, kept) in back {
+            let ids = Set(kept.map(\.id))
+            var order = Listing.ranked(out.filter { !$0.isDismissed && $0.sectionKey == key && !ids.contains($0.id) }).map(\.id)
+            for card in kept.sorted(by: { ($0.place.index, $0.id) < ($1.place.index, $1.id) }) {
+                order.insert(card.id, at: order.filter(card.place.above.contains).count)
+            }
+            out = LocalChange.renumber(out, order)
         }
         let present = Set(cards.map(\.id))
         out += removed.values.filter { !present.contains($0.id) }.sorted { $0.id < $1.id }
@@ -381,11 +420,13 @@ public struct CardLinger: Equatable {
 
     public mutating func drop(_ card: String) {
         dismissed[card] = nil
+        places[card] = nil
         removed[card] = nil
     }
 
     public mutating func reset() {
         dismissed = [:]
+        places = [:]
         removed = [:]
     }
 
