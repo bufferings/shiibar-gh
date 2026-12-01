@@ -95,12 +95,28 @@ final class ListTopAndResetTests: XCTestCase {
         }
     }
 
-    /// The Filter row's room under it: 6k in every list.
+    /// The Filter row's room under it: 6k in every list, 4k under the line
+    /// of hidden unread pull requests.
     func testTheRoomUnderTheFilterRow() {
         let row = FilterRowState(controls: [], filter: ListFilter(), groupBy: .none)
+        let notice = FilterRowState(controls: [], filter: ListFilter(), groupBy: .none, hidden: HiddenUnread(hiders: ["Merged"]))
         for k: CGFloat in [0.75, 1, 1.5] {
             XCTAssertEqual(row.bottom(k: k), 6 * k, accuracy: 0.001)
+            XCTAssertEqual(notice.bottom(k: k), 4 * k, accuracy: 0.001)
         }
+    }
+
+    /// The line over the list's top edge shows only while the list is
+    /// scrolled, and is one whole point high.
+    func testTheLineOverTheScrolledList() {
+        let line = ScrollEdgeLine(frame: .zero)
+        XCTAssertTrue(line.isHidden)
+        line.offset = 0.5
+        XCTAssertFalse(line.isHidden)
+        line.offset = 0
+        XCTAssertTrue(line.isHidden)
+        XCTAssertEqual(ScrollEdgeLine.height, 1)
+        XCTAssertNil(line.hitTest(.zero))
     }
 
     /// Revealing a card shows its own height, not the 8 points under it;

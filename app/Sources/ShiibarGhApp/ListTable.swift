@@ -407,9 +407,12 @@ final class SurfaceViewController: NSViewController {
     }
 }
 
-/// The list's view in the surface root: the scroll view filling it.
+/// The list's view in the surface root: the scroll view filling it, and
+/// over its top edge the line shown while it is scrolled
+/// (`ScrollEdgeLine`).
 final class ListContainer: NSView {
     let scrollView: NSScrollView
+    private let edgeLine = ScrollEdgeLine()
 
     init(_ scrollView: NSScrollView) {
         self.scrollView = scrollView
@@ -417,6 +420,21 @@ final class ListContainer: NSView {
         scrollView.translatesAutoresizingMaskIntoConstraints = true
         scrollView.autoresizingMask = [.width, .height]
         addSubview(scrollView)
+        addSubview(edgeLine)
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        scrolled()
+    }
+
+    @objc private func scrolled() {
+        edgeLine.offset = scrollView.contentView.bounds.minY
+    }
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        edgeLine.frame = NSRect(x: 0, y: 0, width: bounds.width, height: ScrollEdgeLine.height)
     }
 
     @available(*, unavailable)
@@ -429,6 +447,39 @@ final class ListContainer: NSView {
     override func setFrameSize(_ size: NSSize) {
         super.setFrameSize(size)
         if scrollView.frame != bounds { scrollView.frame = bounds }
+        edgeLine.frame = NSRect(x: 0, y: 0, width: bounds.width, height: ScrollEdgeLine.height)
+    }
+}
+
+/// The line over the list's top edge (DESIGN.md, "Filter"): a 1-point
+/// separator, shown only while the list is scrolled, so a line cut by the
+/// top edge does not read as going on under the Filter row. A whole point,
+/// so it is drawn sharp at backing scale 1 as well. It takes no clicks.
+final class ScrollEdgeLine: NSView {
+    static let height: CGFloat = 1
+
+    var offset: CGFloat = 0 {
+        didSet { isHidden = offset <= 0 }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.border.nsColor.setFill()
+        bounds.fill()
     }
 }
 

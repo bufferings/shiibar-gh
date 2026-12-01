@@ -34,6 +34,10 @@ enum FilterRowLayout {
     static let height: CGFloat = 26
     /// Under the row, before the list, whatever the list starts with.
     static let bottom: CGFloat = 6
+    /// Under the line of hidden unread pull requests instead: the row
+    /// keeps 2 points under its controls and the line centers its text, so
+    /// 4 points here leave the same room above and below the text.
+    static let noticeBottom: CGFloat = 4
     /// At the left and the right, as the cards; not scaled.
     static let inset: CGFloat = SurfaceWidth.rowInset
     static let controlHeight: CGFloat = 22
@@ -71,9 +75,10 @@ struct FilterRowState: Equatable {
     /// list).
     var hidden: HiddenUnread = .none
 
-    /// The room under the row (and its line), at the text scale `k`: 6k.
+    /// The room under the row at the text scale `k`: 6k, or 4k under the
+    /// line of hidden unread pull requests.
     func bottom(k: CGFloat) -> CGFloat {
-        FilterRowLayout.bottom * k
+        (hidden.text == nil ? FilterRowLayout.bottom : FilterRowLayout.noticeBottom) * k
     }
 }
 
