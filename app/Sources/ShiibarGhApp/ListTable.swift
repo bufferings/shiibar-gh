@@ -174,7 +174,7 @@ final class SurfaceRoot: NSView {
     private var cancellables: Set<AnyCancellable> = []
 
     init<Content: View, Overlay: View>(content view: Content, overlay over: Overlay, list: ListContent) {
-        // Standard controls take the label color where they accept a tint
+        // Standard controls take the accent color where they accept a tint
         // (DESIGN.md, "Colors").
         host = NSHostingView(rootView: AnyView(view.tint(Palette.control.color)))
         overlay = NSHostingView(rootView: AnyView(over))
@@ -259,10 +259,9 @@ final class SurfaceRoot: NSView {
               let listTop = content.listAnchor?.frameInRoot?.minY, let hints = content.hintsAnchor?.frameInRoot else { return }
         let bands = content.bandsAnchor.flatMap { $0.rootView === self ? $0.frameInRoot?.height : nil } ?? 0
         // The line of hidden unread pull requests is left out as the bands
-        // are; the list keeps the room of a selected card's ring over its
-        // first line, which is part of the room under the Filter row.
+        // are.
         let notice = content.noticeAnchor.flatMap { $0.rootView === self ? $0.frameInRoot?.height : nil } ?? 0
-        let minimum = SurfaceHeight.minimum(above: listTop - bands - notice + CardRing.room, below: hints.height, k: k)
+        let minimum = SurfaceHeight.minimum(above: listTop - bands - notice, below: hints.height, k: k)
         // The same least height again only while the surface is lower
         // than it (its frame was set below it in code): `onMinimumHeight`
         // raises it.
@@ -450,6 +449,12 @@ final class ListTableView: NSTableView {
     /// presses on them (CardInput.swift).
     var onEmptyClick: (() -> Void)?
 
+    /// A click in a window that is not key only brings the window
+    /// forward, as the line views do (CardInput.swift): NSTableView takes
+    /// the first click itself otherwise, and it would reach `mouseDown`
+    /// below as a press on the empty part and clear the selection.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { false }
+
     override func mouseDown(with event: NSEvent) {
         onEmptyClick?()
     }
@@ -477,8 +482,8 @@ final class DropLineView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        // The label color (DESIGN.md, "Colors").
-        let ink = Palette.text.nsColor
+        // The accent color (DESIGN.md, "Colors").
+        let ink = Palette.control.nsColor
         let line = NSRect(x: 4, y: bounds.midY - 1, width: bounds.width - 4, height: 2)
         ink.setFill()
         line.fill()
@@ -588,8 +593,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
                 }
             }
         }.store(in: &cancellables)
-        // The system colors (the selection keeps the label color whether
-        // the list has the keys or not).
+        // The system colors.
         SystemColors.changed.sink { [weak self] in MainActor.assumeIsolated { self?.lookMayChange() } }.store(in: &cancellables)
         // The selection's colors follow whether the list's window is key.
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
@@ -689,7 +693,9 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     /// Works out the look again; a change draws every line again.
     private func refreshLook() {
-        let next = ListLook(colors: SystemColors.epoch, active: table.window?.isKeyWindow ?? true)
+        // The list takes the keys: its window is key and the search field
+        // does not have the keyboard.
+        let next = ListLook(colors: SystemColors.epoch, active: (table.window?.isKeyWindow ?? true) && !content.list.searchFocused)
         guard next != look else { return }
         look = next
         redrawAll = true
@@ -1150,8 +1156,6 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             return .dismissed(LineLayout.dismissed(card, width: w, k: k, now: now))
         case .end:
             return .height(8)
-        case .top:
-            return .height(CardRing.room)
         }
     }
 
@@ -1170,7 +1174,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         case .empty: return .empty
         case .fold: return .fold
         case .dismissed: return .dismissed
-        case .end, .top: return .end
+        case .end: return .end
         }
     }
 
@@ -1261,8 +1265,6 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
-        // A selected card's ring is drawn outside its row (`CardRing`).
-        rowView.clipsToBounds = false
         // The insertion line stays over the lines.
         if !dropLine.isHidden { table.addSubview(dropLine, positioned: .above, relativeTo: nil) }
     }
@@ -1428,9 +1430,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         let visible = scrollView.contentView.bounds
         let range = table.rows(in: visible)
         guard range.length > 0, range.location < lines.count else { return nil }
-        // The room over the first line is not a line to keep in place.
-        var row = range.location
-        if lines[row] == .top, row + 1 < lines.count, range.length > 1 { row += 1 }
+        let row = range.location
         return (lines[row].id, table.rect(ofRow: row).minY - visible.minY)
     }
 
@@ -1488,15 +1488,11 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     /// What revealing a line shows: a card's own height (not the 8 points
-    /// under it) and the room of its selection ring round it (`CardRing`);
-    /// when that is taller than the list, the item alone (`item`, worked
-    /// out from the plain row rectangle), without the ring's room.
+    /// under it); when that is taller than the list, the item alone
+    /// (`item`, worked out from the row rectangle).
     static func revealTarget(row: CGRect, isCard: Bool, visibleHeight: CGFloat, item: () -> CGRect?) -> CGRect {
         var target = row
-        if isCard {
-            target.size.height -= 8
-            target = target.insetBy(dx: 0, dy: -CardRing.room)
-        }
+        if isCard { target.size.height -= 8 }
         if target.height > visibleHeight, let rect = item() { return rect }
         return target
     }

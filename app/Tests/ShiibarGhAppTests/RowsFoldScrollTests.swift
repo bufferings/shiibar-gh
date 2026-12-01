@@ -94,7 +94,7 @@ final class RowsFoldScrollTests: XCTestCase {
         let before = rowRects(controller)
         press()
         // The change applied now (as before the run loop next sleeps).
-        _ = controller.offsetForMeasurement(ofLine: "top")
+        _ = controller.offsetForMeasurement(ofLine: "end")
         let after = rowRects(controller)
         var strays: [String] = []
         var scrolls: Set<CGFloat> = []
@@ -179,5 +179,40 @@ final class RowsFoldScrollTests: XCTestCase {
         let fourth = try XCTUnwrap(cardView(controller, "C2")).convert(geometry.rows[3].frame, to: nil).maxY
         XCTAssertEqual(fourth, pressed, accuracy: 1)
         XCTAssertEqual(controller.consistencyProblems(), [])
+    }
+
+    /// A click on `+ N more` or `Show less` in a card acts and keeps the
+    /// selection where it was (DESIGN.md, "Selection and keys").
+    func testAClickOnACardsFooterKeepsTheSelection() throws {
+        let (list, controller, window) = makeList()
+        list.data.setRowsExpanded("C2", false)
+        spin(0.3)
+        list.select(.header(card: "C1"))
+        func click(_ item: SelectionItem) throws {
+            let view = try XCTUnwrap(cardView(controller, "C0"))
+            let line = try XCTUnwrap(view.line)
+            let geometry = LineLayout.card(line, width: view.bounds.width + 24, k: 1, now: 2000)
+            let foot = try XCTUnwrap(geometry.feet.first { $0.item == item }, "\(item) shown")
+            let rect = view.convert(foot.frame, to: nil)
+            let event = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: CGPoint(x: rect.midX, y: rect.midY), modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+            view.mouseDown(with: event)
+            spin(0.3)
+        }
+        try click(.moreRows(card: "C0"))
+        XCTAssertTrue(list.data.expandedRows.contains("C0"), "+ N more acts")
+        XCTAssertEqual(list.selection, .header(card: "C1"), "the selection stays")
+        try click(.lessRows(card: "C0"))
+        XCTAssertFalse(list.data.expandedRows.contains("C0"), "Show less acts")
+        XCTAssertEqual(list.selection, .header(card: "C1"), "the selection stays")
+    }
+
+    /// The first click in a window that is not key only brings the window
+    /// forward: the table does not take it as a press on the list's empty
+    /// part.
+    func testTheTableDoesNotTakeTheFirstClick() {
+        XCTAssertFalse(ListTableView().acceptsFirstMouse(for: nil))
     }
 }

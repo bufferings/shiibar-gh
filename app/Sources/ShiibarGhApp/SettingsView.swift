@@ -206,12 +206,10 @@ struct StateText: View {
     }
 }
 
-/// The board's `.btn`; `primary` is the default button of a sheet. In
-/// Settings it is filled in the accent color with white text; over the
-/// list (`labelControls`) in the label color with its text in the card's
-/// color (DESIGN.md, "Colors").
+/// The board's `.btn`; `primary` is the default button of a sheet, filled
+/// in the accent color with white text, in Settings and over the list
+/// alike (DESIGN.md, "Colors").
 struct SettingsButton: View {
-    @Environment(\.labelControls) private var labelControls
     var title: String
     var primary = false
     var enabled = true
@@ -227,7 +225,7 @@ struct SettingsButton: View {
             Text(title)
                 .font(.system(size: small ? 11 : 12))
                 .lineLimit(1)
-                .foregroundColor(primary ? (labelControls && !destructive ? Palette.surface.color : Palette.onColor.color) : Palette.text.color)
+                .foregroundColor(primary ? Palette.onColor.color : Palette.text.color)
                 .padding(small ? EdgeInsets(top: 2, leading: 8, bottom: 2, trailing: 8) : EdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10))
                 .background(RoundedRectangle(cornerRadius: 6).fill(primary ? fill : Palette.surface.color))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(primary ? fill : Palette.border.color, lineWidth: 1))
@@ -240,8 +238,7 @@ struct SettingsButton: View {
     }
 
     private var fill: Color {
-        if destructive { return Palette.destructive.color }
-        return labelControls ? Palette.control.color : Palette.accent.color
+        destructive ? Palette.destructive.color : Palette.accent.color
     }
 }
 
@@ -393,16 +390,3 @@ struct DismissedTab: View {
     }
 }
 
-/// The surfaces the app draws in the label color rather than the user's
-/// accent color: the list's confirmation sheets (DESIGN.md, "Colors").
-/// Settings leaves it off and follows macOS.
-private struct LabelControlsKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    var labelControls: Bool {
-        get { self[LabelControlsKey.self] }
-        set { self[LabelControlsKey.self] = newValue }
-    }
-}

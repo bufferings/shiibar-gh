@@ -99,9 +99,7 @@ final class ListContent: ObservableObject {
     // MARK: The order
 
     var entries: [ListEntry] {
-        // The tabs' lists start with the room of a selected card's ring;
-        // the Dismissed list starts after its heading, with a band.
-        var out: [ListEntry] = list.showingDismissed ? [] : [.top]
+        var out: [ListEntry] = []
         if let text = list.emptyText { out.append(.message(text, reset: list.offersFilterReset)) }
         // The search of what shows (a tab's, or the Dismissed list's).
         let words = Search.words(list.search)
@@ -122,7 +120,7 @@ final class ListContent: ObservableObject {
                 var heading = HeadingLine(section)
                 // The first line: the 6 points under the Filter row are the
                 // room above it (DESIGN.md, "Filter", "Filter row").
-                if out == [.top] { heading.gap = 0 }
+                if out.isEmpty { heading.gap = 0 }
                 out.append(.heading(heading))
             }
             for card in section.cards {

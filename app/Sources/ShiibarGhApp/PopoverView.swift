@@ -176,8 +176,7 @@ final class SurfaceState {
         }
         filterRow = Derived([listChanges]) { [unowned list, unowned model] in
             FilterRowState(
-                controls: list.filterControls, filter: list.rowFilter, groupBy: model.options.groupBy, hidden: list.hiddenUnread,
-                dismissed: list.showingDismissed
+                controls: list.filterControls, filter: list.rowFilter, groupBy: model.options.groupBy, hidden: list.hiddenUnread
             )
         }
         dismissed = Derived([listChanges]) { [unowned list] in
@@ -316,9 +315,9 @@ struct SheetOverlay: View {
     var list: SurfaceListModel
 
     /// Standard controls (switches, checkboxes, segmented controls) take
-    /// the label color where they accept a tint (DESIGN.md, "Colors").
+    /// the accent color where they accept a tint (DESIGN.md, "Colors").
     var body: some View {
-        main.tint(Palette.control.color).environment(\.labelControls, true)
+        main.tint(Palette.control.color)
     }
 
     private var main: some View {
@@ -800,10 +799,12 @@ struct MarkAllReadButton: View {
     }
 }
 
-/// Keep on top (Main.html `.pin`): on, the gray ground and the pin filled
-/// in the label color; off, no ground and the pin outlined (DESIGN.md,
+/// Keep on top (Main.html `.pin`): on, the on ground and the pin filled in
+/// the on glyph's color (`Palette.onFill(key:)`, `onGlyph(key:)`); off, no
+/// ground and the pin outlined in the secondary label color (DESIGN.md,
 /// "Colors", "On and selected buttons").
 struct PinButton: View {
+    @Environment(\.controlActiveState) private var activeState
     var on: Bool
     var scale: CGFloat = 1
     var toggle: () -> Void
@@ -812,7 +813,7 @@ struct PinButton: View {
         Button(action: toggle) {
             Group {
                 if on {
-                    IconShape(icon: BoardIcons.pin).fill(Palette.onGlyph.color)
+                    IconShape(icon: BoardIcons.pin).fill(Palette.onGlyph(key: activeState == .key).color)
                 } else {
                     IconView(icon: BoardIcons.pin, size: 14 * scale, color: Palette.secondary.color)
                 }
@@ -911,6 +912,7 @@ struct TabRow: View {
     var list: SurfaceListModel
     @ObservedObject var state: Derived<TabRowState>
     @Environment(\.textScale) var k
+    @Environment(\.controlActiveState) private var activeState
 
     /// The tab names' line: the display mode switch, the Dismissed icon
     /// and its count are centered on it at every text size (DESIGN.md,
@@ -949,7 +951,7 @@ struct TabRow: View {
                 if count > 0 {
                     Text("\(count)")
                         .font(.system(size: 10 * k, weight: .bold))
-                        .foregroundColor(Palette.text.color)
+                        .foregroundColor(Palette.control.color)
                 }
             }
             // 8·k below the names sets the row's bottom line: the display
@@ -957,7 +959,7 @@ struct TabRow: View {
             // above the line at text size 12 (DESIGN.md, "Constants").
             .padding(EdgeInsets(top: 4 * k, leading: 10, bottom: 8 * k, trailing: 10))
             .overlay(alignment: .bottom) {
-                Rectangle().fill(on ? Palette.text.color : .clear).frame(height: 2)
+                Rectangle().fill(on ? Palette.tabLine(key: activeState == .key).color : .clear).frame(height: 2)
             }
             .contentShape(Rectangle())
         }
@@ -977,9 +979,10 @@ struct TabRow: View {
     var dismissedButton: some View {
         let open = state.value.showingDismissed
         let count = state.value.dismissedCount
-        // Open: the gray ground and the label color; closed, the tertiary
-        // label color (DESIGN.md, "Colors", "On and selected buttons").
-        let color = open ? Palette.onGlyph.color : Palette.secondary.color
+        // Open: the on ground and glyph (`Palette.onFill(key:)`,
+        // `onGlyph(key:)`); closed, the secondary label color (DESIGN.md,
+        // "Colors", "On and selected buttons").
+        let color = open ? Palette.onGlyph(key: activeState == .key).color : Palette.secondary.color
         return Button { open ? list.closeDismissedList() : list.openDismissedList() } label: {
             // The board's `.dbtn` (22 points high, 6 of room at the sides,
             // 4 between the icon and the count), scaled with the text.
@@ -991,7 +994,7 @@ struct TabRow: View {
             }
             .padding(.horizontal, 6 * k)
             .frame(height: 22 * k)
-            .background(RoundedRectangle(cornerRadius: 6 * k).fill(open ? Palette.onFill.color : .clear))
+            .background(RoundedRectangle(cornerRadius: 6 * k).fill(open ? Palette.onFill(key: activeState == .key).color : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
