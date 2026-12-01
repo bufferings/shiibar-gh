@@ -1,7 +1,6 @@
-// The room over a tab's first line for a selected card's ring, revealing a
-// card with that room, the room under the Filter row, and the `Reset`
-// button of an empty list whose every status is off (DESIGN.md, "Filter",
-// "Colors", "Selection", "First run, failure and empty"). No daemon: the
+// The list's first line, revealing a card, the room under the Filter row,
+// and the `Reset` button of an empty list whose every status is off
+// (DESIGN.md, "Filter", "First run, failure and empty"). No daemon: the
 // cards are handed to the account's model.
 
 import AppKit
@@ -34,23 +33,22 @@ final class ListTopAndResetTests: XCTestCase {
         for status in PRStatus.allCases { list.toggleStatus(status) }
     }
 
-    /// A tab's list starts with the ring's room, its first heading without
-    /// a gap above; the Dismissed list starts with its band, no room.
-    func testTheTopRoom() {
+    /// A tab's list starts with its first line, a heading without a gap
+    /// above; the Dismissed list starts with its band.
+    func testTheFirstLine() {
         let list = list([open, dismissed])
         list.openTab(.all)
-        let entries = ListContent(list: list).entries
-        XCTAssertEqual(entries.first, .top)
         list.data.setGroupBy(.repository)
         let grouped = ListContent(list: list).entries
-        XCTAssertEqual(grouped.first, .top)
-        if case .heading(let heading) = grouped[1] {
+        if case .heading(let heading) = grouped.first {
             XCTAssertEqual(heading.gap, 0, "the 6 points under the Filter row are the room above it")
         } else {
-            XCTFail("a heading second: \(grouped.map(\.id))")
+            XCTFail("a heading first: \(grouped.map(\.id))")
         }
         list.openDismissedList()
-        XCTAssertNotEqual(ListContent(list: list).entries.first, .top)
+        if case .heading = ListContent(list: list).entries.first {} else {
+            XCTFail("the Dismissed list's band first")
+        }
     }
 
     /// Every status off: `Nothing matches` with `Reset` in a tab and in a
@@ -60,7 +58,7 @@ final class ListTopAndResetTests: XCTestCase {
         let list = list([open, dismissed])
         list.openTab(.all)
         turnEveryStatusOff(list)
-        XCTAssertEqual(ListContent(list: list).entries.dropFirst().first, .message(EmptyState.nothingMatches, reset: true))
+        XCTAssertEqual(ListContent(list: list).entries.first, .message(EmptyState.nothingMatches, reset: true))
         list.openDismissedList()
         turnEveryStatusOff(list)
         XCTAssertEqual(ListContent(list: list).entries.first, .message(EmptyState.nothingMatches, reset: true))
@@ -97,25 +95,36 @@ final class ListTopAndResetTests: XCTestCase {
         }
     }
 
-    /// The Filter row's room under it: 6k; in a tab 3 points of it are
-    /// the list's room over its first line.
+    /// The Filter row's room under it: 6k in every list, 4k under the line
+    /// of hidden unread pull requests.
     func testTheRoomUnderTheFilterRow() {
-        let tab = FilterRowState(controls: [], filter: ListFilter(), groupBy: .none)
-        var dismissedRow = tab
-        dismissedRow.dismissed = true
+        let row = FilterRowState(controls: [], filter: ListFilter(), groupBy: .none)
+        let notice = FilterRowState(controls: [], filter: ListFilter(), groupBy: .none, hidden: HiddenUnread(hiders: ["Merged"]))
         for k: CGFloat in [0.75, 1, 1.5] {
-            XCTAssertEqual(tab.bottom(k: k) + CardRing.room, 6 * k, accuracy: 0.001)
-            XCTAssertEqual(dismissedRow.bottom(k: k), 6 * k, accuracy: 0.001, "the Dismissed heading follows")
+            XCTAssertEqual(row.bottom(k: k), 6 * k, accuracy: 0.001)
+            XCTAssertEqual(notice.bottom(k: k), 4 * k, accuracy: 0.001)
         }
     }
 
-    /// Revealing a card shows it with its ring's room, not the 8 points
-    /// under it; a card taller than the list shows the item alone, the row
-    /// it is worked out from untouched by the ring's room.
+    /// The line over the list's top edge shows only while the list is
+    /// scrolled, and is one whole point high.
+    func testTheLineOverTheScrolledList() {
+        let line = ScrollEdgeLine(frame: .zero)
+        XCTAssertTrue(line.isHidden)
+        line.offset = 0.5
+        XCTAssertFalse(line.isHidden)
+        line.offset = 0
+        XCTAssertTrue(line.isHidden)
+        XCTAssertEqual(ScrollEdgeLine.height, 1)
+        XCTAssertNil(line.hitTest(.zero))
+    }
+
+    /// Revealing a card shows its own height, not the 8 points under it;
+    /// a card taller than the list shows the item alone.
     func testTheRevealTarget() {
         let row = CGRect(x: 0, y: 100, width: 460, height: 108)
         let card = ListTableController.revealTarget(row: row, isCard: true, visibleHeight: 400) { XCTFail("not asked"); return nil }
-        XCTAssertEqual(card, CGRect(x: 0, y: 97, width: 460, height: 106))
+        XCTAssertEqual(card, CGRect(x: 0, y: 100, width: 460, height: 100))
         let line = ListTableController.revealTarget(row: row, isCard: false, visibleHeight: 400) { nil }
         XCTAssertEqual(line, row)
         let item = CGRect(x: 0, y: 150, width: 460, height: 20)

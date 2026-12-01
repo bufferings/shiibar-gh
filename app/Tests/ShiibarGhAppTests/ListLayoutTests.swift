@@ -595,11 +595,9 @@ final class HeadingBandTests: XCTestCase {
     }
 
     /// DESIGN.md, "Colors", "Selection": a selected card keeps its 1-point
-    /// border and takes the ring outside it (a 1.5-point gap, a 1.5-point
-    /// ring in the label color, shown by its cell) and the veil over its
-    /// heading; a selected row in it takes the veil alone (no left line)
-    /// and the card the same ring.
-    func testTheSelectionIsInTheLabelColor() throws {
+    /// border and takes the veil over its heading, with nothing round the
+    /// card; a selected row in it takes the veil alone (no left line).
+    func testTheSelectionIsAVeil() throws {
         let card = Card(id: "c", author: "al", updatedAt: 0, rows: [
             Row(id: "r1", kind: .comment, text: "pushed a fix", actor: "al", occurredAt: 0, unread: false),
             Row(id: "r2", kind: .comment, text: "again", actor: "al", occurredAt: 0, unread: false),
@@ -617,7 +615,6 @@ final class HeadingBandTests: XCTestCase {
             view.configure(cardLine, geometry: shape, env: env(k: 1), state: plain)
             view.updateLayer()
             XCTAssertEqual(view.layer?.borderWidth, 1, "dark \(dark)")
-            XCTAssertNil(cell.ringView.flatMap { $0.isHidden ? nil : $0 }, "dark \(dark): no ring")
             let idle = try XCTUnwrap(view.renderImage())
             let scale = CGFloat(idle.width) / shape.size.width
 
@@ -626,16 +623,7 @@ final class HeadingBandTests: XCTestCase {
             view.configure(cardLine, geometry: shape, env: env(k: 1), state: header)
             view.updateLayer()
             XCTAssertEqual(view.layer?.borderWidth, 1, "dark \(dark): the card keeps its border")
-            let ring = try XCTUnwrap(cell.ringView)
-            XCTAssertFalse(ring.isHidden, "dark \(dark): the ring")
-            XCTAssertEqual(ring.frame, cell.contentFrame.insetBy(dx: -3, dy: -3), "dark \(dark): 1.5 of gap and 1.5 of ring outside the card")
-            ring.updateLayer()
-            XCTAssertEqual(ring.layer?.borderWidth, 1.5)
-            var label = NSColor.clear
-            ring.effectiveAppearance.performAsCurrentDrawingAppearance {
-                label = Palette.selectionLine.nsColor.usingColorSpace(.sRGB)!
-            }
-            XCTAssertEqual(ring.layer?.borderColor.flatMap { NSColor(cgColor: $0) }?.usingColorSpace(.sRGB), label, "dark \(dark)")
+            XCTAssertEqual(cell.subviews, [view], "dark \(dark): nothing round the card")
             let veiled = try XCTUnwrap(view.renderImage())
             let spot = CGPoint(x: shape.header.maxX - 30, y: shape.header.maxY - 3)
             XCTAssertNotEqual(pixel(veiled, x: spot.x, y: spot.y, scale: scale), pixel(idle, x: spot.x, y: spot.y, scale: scale), "dark \(dark): the veil")
@@ -645,17 +633,13 @@ final class HeadingBandTests: XCTestCase {
             view.configure(cardLine, geometry: shape, env: env(k: 1), state: row)
             view.updateLayer()
             XCTAssertEqual(view.layer?.borderWidth, 1, "dark \(dark)")
-            XCTAssertFalse(ring.isHidden, "dark \(dark): a row selected rings its card")
+            XCTAssertEqual(cell.subviews, [view], "dark \(dark): nothing round the card")
             let rowImage = try XCTUnwrap(view.renderImage())
             let frame = try XCTUnwrap(shape.rows.last?.frame)
             let y = frame.maxY - 3
             let veil = pixel(rowImage, x: frame.maxX - 4, y: y, scale: scale)
             XCTAssertNotEqual(veil, pixel(idle, x: frame.maxX - 4, y: y, scale: scale), "dark \(dark): the row's veil")
-            XCTAssertEqual(pixel(rowImage, x: 3, y: y, scale: scale), veil, "dark \(dark): no left line")
-
-            view.configure(cardLine, geometry: shape, env: env(k: 1), state: ItemState())
-            view.updateLayer()
-            XCTAssertTrue(ring.isHidden, "dark \(dark): not selected, no ring")
+            XCTAssertEqual(pixel(rowImage, x: 6, y: y, scale: scale), veil, "dark \(dark): no left line")
         }
     }
 
@@ -731,15 +715,13 @@ final class HeadingBandTests: XCTestCase {
             view.configure(HeadingLine(section(level: 1)), env: env(k: 1), state: state)
             let selected = try XCTUnwrap(view.renderImage())
             // Selected as a row (DESIGN.md, "Colors", "Selection"): the
-            // label-colored line on the left edge, the veil across the band.
-            let left = pixel(selected, x: 1, y: frame.height / 2, scale: scale)
+            // veil across the band, no line on the left edge.
             let veil = pixel(selected, x: frame.width - 2, y: frame.height / 2, scale: scale)
             XCTAssertNotEqual(veil, middle, "dark \(dark): the veil")
             XCTAssertEqual(pixel(selected, x: frame.width / 2, y: frame.height / 2 - 6, scale: scale), veil, "dark \(dark): across the band")
-            XCTAssertNotEqual(left, veil, "dark \(dark): the line at the left edge")
-            XCTAssertEqual(pixel(selected, x: 3, y: frame.height / 2, scale: scale), veil, "dark \(dark): 2.5 points wide")
+            XCTAssertEqual(pixel(selected, x: 1, y: frame.height / 2, scale: scale), veil, "dark \(dark): no line at the left edge")
 
-            // A drop target: the veil over the whole band, a label-colored
+            // A drop target: the veil over the whole band, an accent-colored
             // frame along its edges, square.
             let over = ItemState()
             over.over = true

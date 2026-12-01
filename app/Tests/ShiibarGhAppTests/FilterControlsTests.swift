@@ -59,9 +59,9 @@ final class FilterControlsTests: XCTestCase {
     /// `Don't ask again` (DESIGN.md, "Confirming ×", "Colors"): the
     /// standard checkbox's layout (a 16-point box frame, the title at 22),
     /// a checkbox for VoiceOver named by its title and valued 0 or 1, a
-    /// press toggling through `press`, and the box in the label color when
+    /// press toggling through `press`, and the box in the accent color when
     /// on.
-    func testTheConfirmationCheckboxIsDrawnInTheLabelColor() throws {
+    func testTheConfirmationCheckboxIsDrawnInTheAccentColor() throws {
         let box = LabelCheckbox(frame: .zero)
         box.title = "Don't ask again"
         box.font = .systemFont(ofSize: 12)
@@ -82,12 +82,13 @@ final class FilterControlsTests: XCTestCase {
             let rep = try XCTUnwrap(box.bitmapImageRepForCachingDisplay(in: box.bounds))
             box.cacheDisplay(in: box.bounds, to: rep)
             let scale = CGFloat(rep.pixelsWide) / box.bounds.width
-            // The box's fill, away from the ✓: the label color.
+            // The box's fill, away from the ✓: the accent color.
             let fill = try XCTUnwrap(rep.colorAt(x: Int(11 * scale), y: Int(12 * scale))?.usingColorSpace(.sRGB))
-            var label = NSColor.clear
-            box.effectiveAppearance.performAsCurrentDrawingAppearance { label = NSColor.labelColor.usingColorSpace(.sRGB)! }
-            XCTAssertEqual(fill.redComponent, label.redComponent, accuracy: 0.05, "dark \(dark)")
-            XCTAssertLessThan(abs(fill.blueComponent - fill.redComponent), 0.05, "dark \(dark): gray, not blue")
+            var accent = NSColor.clear
+            box.effectiveAppearance.performAsCurrentDrawingAppearance { accent = NSColor.controlAccentColor.usingColorSpace(.sRGB)! }
+            XCTAssertEqual(fill.redComponent, accent.redComponent, accuracy: 0.05, "dark \(dark)")
+            XCTAssertEqual(fill.greenComponent, accent.greenComponent, accuracy: 0.05, "dark \(dark)")
+            XCTAssertEqual(fill.blueComponent, accent.blueComponent, accuracy: 0.05, "dark \(dark)")
         }
     }
 
@@ -188,16 +189,18 @@ final class FilterControlsTests: XCTestCase {
     }
 
     /// The glyphs' colors (DESIGN.md, "Colors", "On and selected buttons"):
-    /// on, the label color; an off toggle or part, tertiary; ↺ and Group
-    /// (buttons), secondary; Group on while its menu shows.
+    /// on, white on the accent color, the label color on gray in a window
+    /// that is not key; every control off, secondary; Group on while its
+    /// menu shows.
     func testTheGlyphColors() {
-        XCTAssertEqual(FilterRowView.ink(.status(.open), on: true), Palette.text.nsColor)
-        XCTAssertEqual(FilterRowView.ink(.status(.open), on: false), Palette.tertiary.nsColor)
-        XCTAssertEqual(FilterRowView.ink(.muted(.show), on: false), Palette.tertiary.nsColor)
-        XCTAssertEqual(FilterRowView.ink(.unreadOnly, on: false), Palette.tertiary.nsColor)
-        XCTAssertEqual(FilterRowView.ink(.reset, on: false), Palette.secondary.nsColor)
-        XCTAssertEqual(FilterRowView.ink(.group, on: false), Palette.secondary.nsColor)
-        XCTAssertEqual(FilterRowView.ink(.group, on: true), Palette.text.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.status(.open), on: true), Palette.onGlyph.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.status(.open), on: true, key: false), Palette.text.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.muted(.only), on: true, key: true), Palette.onGlyph.nsColor)
+        XCTAssertEqual(FilterRowView.ink(.group, on: true), Palette.onGlyph.nsColor)
+        for control in Self.all {
+            XCTAssertEqual(FilterRowView.ink(control, on: false), Palette.secondary.nsColor, "\(control)")
+            XCTAssertEqual(FilterRowView.ink(control, on: false, key: false), Palette.secondary.nsColor, "\(control)")
+        }
         let view = FilterRowView(frame: NSRect(x: 0, y: 0, width: 460, height: 26))
         view.state = FilterRowState(controls: Self.all, filter: ListFilter(), groupBy: .none)
         XCTAssertFalse(view.isOn(.group), "the Group button is off while its menu is closed")

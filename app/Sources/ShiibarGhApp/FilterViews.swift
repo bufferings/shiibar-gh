@@ -34,6 +34,10 @@ enum FilterRowLayout {
     static let height: CGFloat = 26
     /// Under the row, before the list, whatever the list starts with.
     static let bottom: CGFloat = 6
+    /// Under the line of hidden unread pull requests instead: the row
+    /// keeps 2 points under its controls and the line centers its text, so
+    /// 4 points here leave the same room above and below the text.
+    static let noticeBottom: CGFloat = 4
     /// At the left and the right, as the cards; not scaled.
     static let inset: CGFloat = SurfaceWidth.rowInset
     static let controlHeight: CGFloat = 22
@@ -70,15 +74,11 @@ struct FilterRowState: Equatable {
     /// The unread pull requests the Filter hides (none in the Dismissed
     /// list).
     var hidden: HiddenUnread = .none
-    /// The Dismissed list's row: its heading comes between the row and the
-    /// list, so the row keeps the whole room under it.
-    var dismissed = false
 
-    /// The room under the row (and its line), at the text scale `k`: 6k;
-    /// in a tab less the ring's room the list keeps over its first line
-    /// (`ListEntry.top`).
+    /// The room under the row at the text scale `k`: 6k, or 4k under the
+    /// line of hidden unread pull requests.
     func bottom(k: CGFloat) -> CGFloat {
-        FilterRowLayout.bottom * k - (dismissed ? 0 : CardRing.room)
+        (hidden.text == nil ? FilterRowLayout.bottom : FilterRowLayout.noticeBottom) * k
     }
 }
 
@@ -344,7 +344,7 @@ final class FilterRowView: NSView {
             for part in geometry.parts {
                 guard case .muted = part.control else { continue }
                 if part.control.isOn(state.filter) {
-                    Palette.onFill.nsColor.setFill()
+                    Palette.onFill(key: window?.isKeyWindow ?? true).nsColor.setFill()
                     part.frame.fill(using: .sourceOver)
                 }
                 if hovered == part.control || pressed == part.control {
@@ -368,7 +368,7 @@ final class FilterRowView: NSView {
             if case .muted = part.control {} else {
                 let path = NSBezierPath(roundedRect: part.frame, xRadius: L.toggleRadius * k, yRadius: L.toggleRadius * k)
                 if on {
-                    Palette.onFill.nsColor.setFill()
+                    Palette.onFill(key: window?.isKeyWindow ?? true).nsColor.setFill()
                     path.fill()
                 }
                 if hovered == part.control || pressed == part.control {
@@ -381,19 +381,16 @@ final class FilterRowView: NSView {
             let square = CGRect(x: part.frame.midX - glyph / 2, y: part.frame.midY - glyph / 2, width: glyph, height: glyph)
             // The lines keep their width at every text size (DESIGN.md,
             // "Constants").
-            Shapes.icon(icon.withLineWidth(icon.lineWidth / k), in: square, color: Self.ink(part.control, on: on))
+            Shapes.icon(icon.withLineWidth(icon.lineWidth / k), in: square, color: Self.ink(part.control, on: on, key: window?.isKeyWindow ?? true))
         }
     }
 
     /// A glyph's color (DESIGN.md, "Colors", "On and selected buttons"): on,
-    /// the label color; an off toggle or part, the tertiary label color; ↺
-    /// and the Group button are buttons, in the secondary label color.
-    static func ink(_ control: FilterControl, on: Bool) -> NSColor {
-        if on { return Palette.text.nsColor }
-        switch control {
-        case .reset, .group: return Palette.secondary.nsColor
-        case .status, .muted, .unreadOnly: return Palette.tertiary.nsColor
-        }
+    /// white on the accent color, or the label color in a window that is
+    /// not key (`Palette.onGlyph(key:)`); off, the secondary label color.
+    static func ink(_ control: FilterControl, on: Bool, key: Bool = true) -> NSColor {
+        if on { return Palette.onGlyph(key: key).nsColor }
+        return Palette.secondary.nsColor
     }
 
     static func icon(_ control: FilterControl) -> BoardIcon {
@@ -628,7 +625,7 @@ final class LabelCheckbox: NSView {
     }
 
     /// The box, 14 points in its 16-point frame, vertically centered: on,
-    /// filled in the label color with the ✓ in the card's color; off, the
+    /// filled in the accent color with a white ✓; off, the
     /// card's color with a gray border. Pressed, a light shade over it.
     override func draw(_ dirtyRect: NSRect) {
         let frame = CGRect(x: 0, y: (bounds.height - Self.box) / 2, width: Self.box, height: Self.box)
@@ -644,7 +641,7 @@ final class LabelCheckbox: NSView {
             check.lineWidth = 1.8
             check.lineCapStyle = .round
             check.lineJoinStyle = .round
-            Palette.surface.nsColor.setStroke()
+            Palette.onGlyph.nsColor.setStroke()
             check.stroke()
         } else {
             Palette.surface.nsColor.setFill()
@@ -816,16 +813,18 @@ final class ModeSwitchView: NSView {
             path.addLine(to: CGPoint(x: box.minX, y: box.minY))
         }
         path.closeSubpath()
-        // On: the gray ground and the label color; off, the tertiary label
-        // color (DESIGN.md, "Colors", "On and selected buttons"); the
-        // border stays the separator.
-        let ink = on ? Palette.text.nsColor : Palette.tertiary.nsColor
+        // On: the on ground and glyph (`Palette.onFill(key:)`,
+        // `onGlyph(key:)`); off, the secondary label color (DESIGN.md,
+        // "Colors", "On and selected buttons"); the border stays the
+        // separator.
+        let key = window?.isKeyWindow ?? true
+        let ink = on ? Palette.onGlyph(key: key).nsColor : Palette.secondary.nsColor
         context.addPath(path)
         context.setFillColor(Palette.surface.nsColor.cgColor)
         context.fillPath()
         if on {
             context.addPath(path)
-            context.setFillColor(Palette.onFill.nsColor.cgColor)
+            context.setFillColor(Palette.onFill(key: key).nsColor.cgColor)
             context.fillPath()
         }
         let stroke = Palette.border.nsColor

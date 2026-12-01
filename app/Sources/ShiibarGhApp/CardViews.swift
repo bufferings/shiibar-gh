@@ -122,9 +122,6 @@ enum ListEntry: Equatable {
     case dismissed(Card, search: [String])
     /// The space under the last line.
     case end
-    /// The space over the first line: the ring of a selected first card
-    /// (`CardRing`) shows inside the list.
-    case top
 
     var id: String {
         switch self {
@@ -135,7 +132,6 @@ enum ListEntry: Equatable {
         case .empty(let key): return "empty:" + key
         case .fold(let fold): return "more:" + fold.key
         case .end: return "end"
-        case .top: return "top"
         }
     }
 
@@ -250,10 +246,10 @@ struct CardDragPreview: View {
                 if count > 1 {
                     Text("\(count)")
                         .font(.system(size: 11 * k, weight: .bold))
-                        .foregroundColor(Palette.surface.color)
+                        .foregroundColor(Palette.onGlyph.color)
                         .padding(.horizontal, 6 * k)
                         .frame(height: 16 * k)
-                        .background(Capsule().fill(Palette.text.color))
+                        .background(Capsule().fill(Palette.control.color))
                 }
             }
             Text(card.title)

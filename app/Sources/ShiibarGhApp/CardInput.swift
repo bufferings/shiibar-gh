@@ -151,9 +151,9 @@ class PressView: NSView {
         case .card(let card, let section, let canDrag):
             guard let (item, footer) = item(at: local) else { return }
             if footer {
-                // "+ N more" and `Older activity on GitHub` are controls.
+                // "+ N more", `Show less` and `Older activity on GitHub`
+                // are controls: a click acts and keeps the selection.
                 if list.click(.control(card.id + "|" + item.id), count: count) {
-                    list.select(item)
                     if let action = PopoverLogic.action(for: .open, selection: item, view: list.view) { list.perform(action) }
                 }
                 return
@@ -183,8 +183,9 @@ class PressView: NSView {
                 list.perform(.toggleSection(key))
             }
         case .fold(let key):
+            // "+ N more PRs" and `Show less`: a click acts and keeps the
+            // selection.
             if list.click(.control(key + "|fold"), count: count) {
-                list.select(.more(key))
                 list.perform(.toggleMore(key))
             }
         case .empty, .label:

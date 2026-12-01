@@ -174,6 +174,7 @@ public struct HoverButtonStyle: ButtonStyle {
     /// The hover fill's corner radius: the same at every text size.
     public static let radius: CGFloat = 6
     @State private var hovering = false
+    @Environment(\.controlActiveState) private var activeState
     /// On (the pin): the on ground whether the pointer is on it or not
     /// (DESIGN.md, "Colors", "On and selected buttons").
     public var on: Bool
@@ -194,7 +195,7 @@ public struct HoverButtonStyle: ButtonStyle {
     }
 
     private func ground(pressed: Bool) -> Color {
-        if on { return Palette.onFill.color }
+        if on { return Palette.onFill(key: activeState == .key).color }
         return active && (hovering || pressed) ? Palette.fill.color : .clear
     }
 }

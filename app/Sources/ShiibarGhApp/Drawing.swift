@@ -34,6 +34,17 @@ enum SystemColors {
         observers.append(NSApp.observe(\.effectiveAppearance) { _, _ in
             DispatchQueue.main.async { bump() }
         })
+        // The on buttons drawn by the app go gray in a window that is not
+        // key: its views draw again when it gains or loses the key.
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                MainActor.assumeIsolated {
+                    guard let window = note.object as? NSWindow,
+                          let view = window.contentView?.superview ?? window.contentView else { return }
+                    redraw(view)
+                }
+            })
+        }
     }
 
     /// A change: the next drawing resolves the colors again.

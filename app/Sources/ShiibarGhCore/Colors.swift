@@ -123,11 +123,22 @@ extension Palette {
     /// "Colors", "On and selected buttons": the selected display mode, the
     /// open Dismissed button, the pin on, the Filter row's toggles on, the
     /// chosen part of the Muted segment, the Group button while its menu is
-    /// open), whose glyph is then the label color: system gray at 0.32,
-    /// twice the hover's, so on stays apart from a hovered button that is
-    /// off.
-    public static let onFill = Tone(NSColor(name: nil) { _ in NSColor.systemGray.withAlphaComponent(onFillAlpha) })
-    public static let onFillAlpha: CGFloat = 0.32
+    /// open): the user's accent color, under a white glyph (`onGlyph`). A
+    /// button that is off has no ground and its glyph in the secondary
+    /// label color.
+    public static let onFill = Tone(NSColor(name: nil) { _ in .controlAccentColor }, swiftUI: .accentColor)
+    /// The glyph of an app-drawn button that is on or selected, on `onFill`.
+    public static let onGlyph = Tone(.white)
+    /// The on ground and glyph by whether the window is key: in a window
+    /// that is not key, system gray at 0.32 under a label-colored glyph,
+    /// as macOS draws its own controls there without the accent color.
+    public static func onFill(key: Bool) -> Tone { key ? onFill : onFillInactive }
+    public static func onGlyph(key: Bool) -> Tone { key ? onGlyph : text }
+    static let onFillInactive = Tone(NSColor(name: nil) { _ in NSColor.systemGray.withAlphaComponent(0.32) })
+    /// The selected tab's underline: the accent color, system gray in a
+    /// window that is not key.
+    public static func tabLine(key: Bool) -> Tone { key ? accent : tabLineInactive }
+    static let tabLineInactive = Tone(.systemGray)
     /// The hover over a Filter row control (Main.html `.fx .fi.hov`): a
     /// light shade over its look, black at 0.05 on light, white at 0.06 on
     /// dark.
@@ -147,10 +158,11 @@ extension Palette {
 
     // MARK: Settings
 
-    /// Settings only (DESIGN.md, "Colors": Settings follows macOS): the
-    /// selected tab, the default buttons of Settings and its sheets, ✓ of
-    /// the Events table and the Global shortcut field while recording, in
-    /// the user's accent color.
+    /// The user's accent color: in Settings (DESIGN.md, "Colors": Settings
+    /// follows macOS) the selected tab, the default buttons of Settings and
+    /// its sheets, ✓ of the Events table and the Global shortcut field while
+    /// recording; on the list surfaces the selected tab's underline
+    /// (`tabLine`).
     public static let accent = Tone(NSColor(name: nil) { _ in .controlAccentColor }, swiftUI: .accentColor)
     /// Settings only: the selected tab and the selected row of its lists,
     /// a pale accent tint.
@@ -160,45 +172,30 @@ extension Palette {
 
     // MARK: Selection and controls
 
-    /// A control's mark that is on or chosen, drawn by the app on the list
-    /// surfaces and on the list's confirmation sheets (the default button's fill, the checked `Don't ask again`,
-    /// the tint of standard controls): the label color (DESIGN.md,
-    /// "Colors"). Settings uses `accent` instead.
-    public static let control = Tone(.labelColor)
+    /// The marks drawn by the app on the list surfaces and on the list's
+    /// confirmation sheets (the text buttons, the tabs' unread counts, the
+    /// drag marks: the insertion line, a drop target's frame and the count
+    /// of dragged cards; the checked `Don't ask again`, the tint of
+    /// standard controls): the user's accent color (DESIGN.md, "Colors"),
+    /// whether the window is key or not.
+    public static let control = Tone(NSColor(name: nil) { _ in .controlAccentColor }, swiftUI: .accentColor)
 
-    /// The label color of the appearance at `alpha`. `labelColor` is black
-    /// at 0.85 on light and white at 0.85 on dark; `withAlphaComponent` on
-    /// the catalog color itself would fix the appearance it was made in,
-    /// so the color is resolved for each appearance first.
-    static func labelTint(_ alpha: CGFloat) -> NSColor {
-        NSColor(name: nil) { appearance in
-            var color = NSColor.black
-            appearance.performAsCurrentDrawingAppearance {
-                color = NSColor.labelColor.usingColorSpace(.sRGB) ?? .black
-            }
-            return color.withAlphaComponent(alpha)
-        }
+    /// The selection on the list surfaces (DESIGN.md, "Colors",
+    /// "Selection"): a veil over a selected card's heading (the whole card
+    /// in the Dismissed list, every card of several selected), a row or
+    /// item in a card, a heading, `+ N more PRs` and a drop target. The
+    /// accent color at 0.16 while the list takes the keys; the system's
+    /// unemphasized selection color while it does not (its window is not
+    /// key, or the search field has the keyboard). No ring round a card
+    /// and no line beside a heading.
+    public static func cardSelection(active: Bool) -> Tone { active ? selectionActive : selectionInactive }
+    public static func rowSelection(active: Bool) -> Tone { active ? selectionActive : selectionInactive }
+    static let selectionActive = Tone(accentTint(0.16))
+    static let selectionInactive = Tone(.unemphasizedSelectedContentBackgroundColor)
+
+    static func accentTint(_ alpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { _ in NSColor.controlAccentColor.withAlphaComponent(alpha) }
     }
-
-    /// The ring round a selected card and the left line of a selected
-    /// heading or `+ N more PRs` (DESIGN.md, "Colors", "Selection"): the
-    /// label color, whether the list has the keys or not.
-    public static let selectionLine = Tone(.labelColor)
-    /// The veil over a selected card's heading (whole card in the Dismissed
-    /// list): the label color at 0.06.
-    public static let cardSelection = Tone(labelTint(cardSelectionAlpha))
-    public static let cardSelectionAlpha: CGFloat = 0.06
-    /// The veil over a selected row, heading or `+ N more PRs`, and over a
-    /// drop target: the label color at 0.10.
-    public static let rowSelection = Tone(labelTint(rowSelectionAlpha))
-    public static let rowSelectionAlpha: CGFloat = 0.10
-    /// The ring round a selected card, outside it as a focus ring: a gap
-    /// of the list's ground, then the ring, in points. The card keeps its
-    /// own border and state stripe.
-    public static let cardRingGap: CGFloat = 1.5
-    public static let cardRingWidth: CGFloat = 1.5
-    /// The left line of a selected heading or `+ N more PRs`, in points.
-    public static let rowLineWidth: CGFloat = 2.5
 
     /// A destructive default button (`Remove` of the Remove confirmation;
     /// DESIGN.md, "Dismissed list", "Remove from Dismissed"): systemRedColor.
