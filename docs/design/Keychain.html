@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>shiibar-gh — Keychain unavailable</title>
 <style>
-/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent); --unread is the fixed unread blue (systemBlue). Only Settings uses --accent for controls. Literal hex values are fixed colors. */
+/* Roles: var(--…) follows the macOS system colors and the accent color (values: light appearance, blue accent); --unread is the fixed unread blue (systemBlue). --accent is the user's accent color, used on the list surfaces, their confirmation sheets and Settings. Literal hex values are fixed colors. */
 :root{--ground:#F5F5F5;--card:#FFFFFF;--window:#FFFFFF;--separator:rgba(0,0,0,.1);--label:rgba(0,0,0,.85);--secondary:rgba(0,0,0,.5);--tertiary:rgba(0,0,0,.26);--quaternary:rgba(0,0,0,.1);--placeholder:rgba(0,0,0,.5);--accent:#007AFF;--accent-line:rgba(0,122,255,.5);--selection:rgba(0,122,255,.16);--band:rgba(142,142,147,.12);--fill:rgba(142,142,147,.16);--warning-band:rgba(255,204,0,.18)}
 body{margin:0}
 a{color:var(--accent);text-decoration:none}a:hover{color:var(--accent)}
@@ -249,10 +249,19 @@ body{margin:0;padding:24px;background:#e9e9ee}
 .win2 .tbar{position:relative;height:28px;padding:0 12px;gap:0;background:var(--band);border-bottom:1px solid var(--separator)}
 .win2 .tbar .ttl{position:absolute;left:76px;right:76px;top:0;bottom:0;display:flex;align-items:center;justify-content:center;gap:7px;font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden}
 .win2 .tbar .ttl>span:last-child{overflow:hidden;text-overflow:ellipsis}
-/* M14 (0.11): Mark all as read left of Refresh; on and selected states without the accent color (labelColor glyph on --fill) */
+/* M14 (0.11): Mark all as read left of Refresh */
 .iconbtn.dis{opacity:.4}
-.dmode .dseg.on{background:linear-gradient(var(--fill),var(--fill)) var(--card);border-color:var(--separator);color:var(--label)}
-.dbtn.open{background:var(--fill);color:var(--label)}
+/* The list surfaces in the user's accent color (DESIGN.md, Colors): on and selected states have the accent color as the ground
+   (--on) and a white glyph (--on-ink), off glyphs are secondary; the selected tab's underline, the tabs' unread counts and the
+   text buttons (accent text, no underline) */
+:root{--on:var(--accent);--on-ink:#FFFFFF}
+.dmode .dseg{color:var(--secondary)}
+.dmode .dseg.on{background:var(--on);border-color:var(--separator);color:var(--on-ink)}
+.dbtn{color:var(--secondary)}
+.dbtn.open{background:var(--on);color:var(--on-ink)}
+.ptab.on{border-bottom-color:var(--accent)}
+.ptab .uc{color:var(--accent)}
+.mre{color:var(--accent);text-decoration:none}
 /* M14 (0.11): the Settings window, its sheets and the popover's sheets are drawn on the ground the real window shows,
    #EFEFEF in light (windowBackgroundColor as drawn; measured on macOS 27.2); group boxes stay --card. Dark is not verified. */
 :root{--window-ground:#EFEFEF}

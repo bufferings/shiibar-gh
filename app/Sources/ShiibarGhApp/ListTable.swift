@@ -591,6 +591,17 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         // The system colors (the selection keeps the label color whether
         // the list has the keys or not).
         SystemColors.changed.sink { [weak self] in MainActor.assumeIsolated { self?.lookMayChange() } }.store(in: &cancellables)
+        // The selection's colors follow whether the list's window is key.
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            NotificationCenter.default.publisher(for: name)
+                .sink { [weak self] note in
+                    MainActor.assumeIsolated {
+                        guard let self, (note.object as? NSWindow) === self.table.window else { return }
+                        self.lookMayChange()
+                    }
+                }
+                .store(in: &cancellables)
+        }
         content.onDropLine = { [weak self] in self?.placeDropLine() }
         content.table = self
         context.drag.scrollView = scrollView
@@ -678,7 +689,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     /// Works out the look again; a change draws every line again.
     private func refreshLook() {
-        let next = ListLook(colors: SystemColors.epoch)
+        let next = ListLook(colors: SystemColors.epoch, active: table.window?.isKeyWindow ?? true)
         guard next != look else { return }
         look = next
         redrawAll = true

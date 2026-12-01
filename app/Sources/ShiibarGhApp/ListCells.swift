@@ -1670,6 +1670,9 @@ struct LineEnvironment {
 struct ListLook: Equatable {
     /// `SystemColors.epoch` when the line was configured.
     var colors = 0
+    /// Whether the list's window is key: the selection is drawn in the
+    /// accent color then, in gray otherwise.
+    var active = true
 }
 
 /// The base of the line views: a press view (CardInput.swift) bound to one
@@ -1694,10 +1697,11 @@ class LineView: PressView {
     func drawRowSelection(in rect: CGRect, radius: CGFloat = 0, line: Bool = true) {
         NSGraphicsContext.saveGraphicsState()
         if radius > 0 { NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip() }
-        Palette.rowSelection.nsColor.setFill()
+        let active = env?.look.active ?? true
+        Palette.rowSelection(active: active).nsColor.setFill()
         rect.fill(using: .sourceOver)
         if line {
-            Palette.selectionLine.nsColor.setFill()
+            Palette.selectionLine(active: active).nsColor.setFill()
             CGRect(x: rect.minX, y: rect.minY, width: Palette.rowLineWidth, height: rect.height).fill(using: .sourceOver)
         }
         NSGraphicsContext.restoreGraphicsState()
@@ -1810,6 +1814,7 @@ class LineView: PressView {
             layer.masksToBounds = true
             // A dragged card is drawn faint; its ring goes with it.
             (superview as? LineCell)?.showsRing = cardOutlined && !snapshot.dragged
+            (superview as? LineCell)?.ringView?.active = env?.look.active ?? true
         }
         let key = currentDrawKey()
         if key.content != nil, key == drawnKey, layer?.contents != nil { return }
@@ -2160,7 +2165,7 @@ final class HeadingLineView: LineView {
             bounds.fill()
             if selected && !state.over { drawRowSelection(in: bounds) }
             if state.over {
-                Palette.rowSelection.nsColor.setFill()
+                Palette.rowSelection(active: env?.look.active ?? true).nsColor.setFill()
                 bounds.fill(using: .sourceOver)
             }
             Palette.border.nsColor.setFill()
@@ -2171,7 +2176,7 @@ final class HeadingLineView: LineView {
             Ink.draw(heading.detail, Ink.font(11 * k), Palette.secondary.nsColor, in: parts.detail)
         } else {
             if state.over {
-                Shapes.rounded(bounds, radius: 6, fill: Palette.rowSelection.nsColor)
+                Shapes.rounded(bounds, radius: 6, fill: Palette.rowSelection(active: env?.look.active ?? true).nsColor)
             } else if selected {
                 drawRowSelection(in: bounds, radius: 6)
             }
@@ -2246,7 +2251,7 @@ final class EmptyLineView: LineView {
         let k = env?.k ?? 1
         let over = snapshot.over
         let box = bounds
-        if over { Shapes.rounded(box, radius: 10, fill: Palette.rowSelection.nsColor) }
+        if over { Shapes.rounded(box, radius: 10, fill: Palette.rowSelection(active: env?.look.active ?? true).nsColor) }
         Shapes.rounded(
             box, radius: 10, stroke: over ? Palette.text.nsColor : Palette.border.nsColor, lineWidth: over ? 2 : 1, inset: true, dash: [4, 3]
         )
@@ -2628,7 +2633,7 @@ final class CardLineView: LineView {
         // The selected heading, or one of several selected cards: the veil
         // over the heading; the ring is the cell's (`cardOutlined`).
         if state.selected == .header(card: card.id) || state.marked {
-            Palette.cardSelection.nsColor.setFill()
+            Palette.cardSelection(active: env.look.active).nsColor.setFill()
             geometry.header.intersection(dirty).fill(using: .sourceOver)
         }
         if geometry.header.intersects(dirty) {
@@ -2904,7 +2909,7 @@ final class DismissedLineView: LineView {
         // the whole card (it is all heading); the ring is the cell's
         // (`cardOutlined`).
         if snapshot.selected != nil || snapshot.marked {
-            Palette.cardSelection.nsColor.setFill()
+            Palette.cardSelection(active: env.look.active).nsColor.setFill()
             bounds.fill(using: .sourceOver)
         }
         if let rect = geometry.stateLabel, let style = StateStyle.of(card.stateLabel) {
@@ -3092,11 +3097,12 @@ final class TextLinkButton: NSView {
 /// list's top line (`ListEntry.top`) over the first card.
 enum CardRing {
     static let cardRadius: CGFloat = 10
-    static var room: CGFloat { Palette.cardRingGap + Palette.cardRingWidth }
+    static var room: CGFloat { Palette.cardRingRoom }
+    static var outset: CGFloat { Palette.cardRingOutset }
 
     /// The ring's frame round a card's frame.
     static func frame(around card: CGRect) -> CGRect {
-        card.insetBy(dx: -room, dy: -room)
+        card.insetBy(dx: -outset, dy: -outset)
     }
 }
 
@@ -3113,13 +3119,18 @@ final class CardRingView: NSView {
     override var wantsUpdateLayer: Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// Whether the list's window is key (`ListLook.active`).
+    var active = true {
+        didSet { if active != oldValue { needsDisplay = true } }
+    }
+
     override func updateLayer() {
         guard let layer else { return }
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            layer.borderColor = Palette.selectionLine.nsColor.cgColor
+            layer.borderColor = Palette.selectionLine(active: active).nsColor.cgColor
         }
         layer.borderWidth = Palette.cardRingWidth
-        layer.cornerRadius = CardRing.cardRadius + CardRing.room
+        layer.cornerRadius = CardRing.cardRadius + CardRing.outset
         layer.backgroundColor = nil
     }
 
@@ -3177,8 +3188,8 @@ final class LineCell: NSView {
         // The ring follows the card's height.
         if let ringLayer = ring?.layer, showsRing {
             let grow = CABasicAnimation(keyPath: "bounds.size.height")
-            grow.fromValue = old + 2 * CardRing.room
-            grow.toValue = frame.height + 2 * CardRing.room
+            grow.fromValue = old + 2 * CardRing.outset
+            grow.toValue = frame.height + 2 * CardRing.outset
             grow.duration = duration
             grow.timingFunction = timing
             ringLayer.add(grow, forKey: "height")

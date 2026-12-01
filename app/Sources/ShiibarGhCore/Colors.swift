@@ -126,7 +126,9 @@ extension Palette {
     /// open), whose glyph is then the label color: system gray at 0.32,
     /// twice the hover's, so on stays apart from a hovered button that is
     /// off.
-    public static let onFill = Tone(NSColor(name: nil) { _ in NSColor.systemGray.withAlphaComponent(onFillAlpha) })
+    public static let onFill = Tone(NSColor(name: nil) { _ in .controlAccentColor }, swiftUI: .accentColor)
+    /// The glyph of an app-drawn button that is on or selected, on `onFill`.
+    public static let onGlyph = Tone(.white)
     public static let onFillAlpha: CGFloat = 0.32
     /// The hover over a Filter row control (Main.html `.fx .fi.hov`): a
     /// light shade over its look, black at 0.05 on light, white at 0.06 on
@@ -164,7 +166,7 @@ extension Palette {
     /// surfaces and on the list's confirmation sheets (the default button's fill, the checked `Don't ask again`,
     /// the tint of standard controls): the label color (DESIGN.md,
     /// "Colors"). Settings uses `accent` instead.
-    public static let control = Tone(.labelColor)
+    public static let control = Tone(NSColor(name: nil) { _ in .controlAccentColor }, swiftUI: .accentColor)
 
     /// The label color of the appearance at `alpha`. `labelColor` is black
     /// at 0.85 on light and white at 0.85 on dark; `withAlphaComponent` on
@@ -181,22 +183,35 @@ extension Palette {
     }
 
     /// The ring round a selected card and the left line of a selected
-    /// heading or `+ N more PRs` (DESIGN.md, "Colors", "Selection"): the
-    /// label color, whether the list has the keys or not.
-    public static let selectionLine = Tone(.labelColor)
+    /// heading or `+ N more PRs`: the accent color while the list's window
+    /// is key, system gray otherwise.
+    public static func selectionLine(active: Bool) -> Tone { active ? selectionLineActive : selectionLineInactive }
+    static let selectionLineActive = Tone(NSColor(name: nil) { _ in .controlAccentColor })
+    static let selectionLineInactive = Tone(.systemGray)
     /// The veil over a selected card's heading (whole card in the Dismissed
-    /// list): the label color at 0.06.
-    public static let cardSelection = Tone(labelTint(cardSelectionAlpha))
-    public static let cardSelectionAlpha: CGFloat = 0.06
+    /// list): the accent color at 0.08 while key, the label color at 0.06
+    /// otherwise.
+    public static func cardSelection(active: Bool) -> Tone { active ? cardSelectionActive : cardSelectionInactive }
+    static let cardSelectionActive = Tone(accentTint(0.08))
+    static let cardSelectionInactive = Tone(labelTint(0.06))
     /// The veil over a selected row, heading or `+ N more PRs`, and over a
-    /// drop target: the label color at 0.10.
-    public static let rowSelection = Tone(labelTint(rowSelectionAlpha))
-    public static let rowSelectionAlpha: CGFloat = 0.10
-    /// The ring round a selected card, outside it as a focus ring: a gap
-    /// of the list's ground, then the ring, in points. The card keeps its
-    /// own border and state stripe.
-    public static let cardRingGap: CGFloat = 1.5
-    public static let cardRingWidth: CGFloat = 1.5
+    /// drop target: the accent color at 0.14 while key, the label color at
+    /// 0.10 otherwise.
+    public static func rowSelection(active: Bool) -> Tone { active ? rowSelectionActive : rowSelectionInactive }
+    static let rowSelectionActive = Tone(accentTint(0.14))
+    static let rowSelectionInactive = Tone(labelTint(0.10))
+
+    static func accentTint(_ alpha: CGFloat) -> NSColor {
+        NSColor(name: nil) { _ in NSColor.controlAccentColor.withAlphaComponent(alpha) }
+    }
+
+    /// The ring round a selected card: right outside the card's 1-point
+    /// border, which stays and keeps the ring apart from the state stripe.
+    /// Whole points, so it is drawn sharp at backing scale 1 as well.
+    /// `cardRingRoom` is the room kept round a card for it in the layout.
+    public static let cardRingOutset: CGFloat = 2
+    public static let cardRingWidth: CGFloat = 2
+    public static let cardRingRoom: CGFloat = 3
     /// The left line of a selected heading or `+ N more PRs`, in points.
     public static let rowLineWidth: CGFloat = 2.5
 

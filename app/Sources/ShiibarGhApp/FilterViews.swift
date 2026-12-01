@@ -389,11 +389,8 @@ final class FilterRowView: NSView {
     /// the label color; an off toggle or part, the tertiary label color; ↺
     /// and the Group button are buttons, in the secondary label color.
     static func ink(_ control: FilterControl, on: Bool) -> NSColor {
-        if on { return Palette.text.nsColor }
-        switch control {
-        case .reset, .group: return Palette.secondary.nsColor
-        case .status, .muted, .unreadOnly: return Palette.tertiary.nsColor
-        }
+        if on { return Palette.onGlyph.nsColor }
+        return Palette.secondary.nsColor
     }
 
     static func icon(_ control: FilterControl) -> BoardIcon {
@@ -644,7 +641,7 @@ final class LabelCheckbox: NSView {
             check.lineWidth = 1.8
             check.lineCapStyle = .round
             check.lineJoinStyle = .round
-            Palette.surface.nsColor.setStroke()
+            Palette.onGlyph.nsColor.setStroke()
             check.stroke()
         } else {
             Palette.surface.nsColor.setFill()
@@ -819,7 +816,7 @@ final class ModeSwitchView: NSView {
         // On: the gray ground and the label color; off, the tertiary label
         // color (DESIGN.md, "Colors", "On and selected buttons"); the
         // border stays the separator.
-        let ink = on ? Palette.text.nsColor : Palette.tertiary.nsColor
+        let ink = on ? Palette.onGlyph.nsColor : Palette.secondary.nsColor
         context.addPath(path)
         context.setFillColor(Palette.surface.nsColor.cgColor)
         context.fillPath()

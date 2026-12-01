@@ -812,9 +812,9 @@ struct PinButton: View {
         Button(action: toggle) {
             Group {
                 if on {
-                    IconShape(icon: BoardIcons.pin).fill(Palette.text.color)
+                    IconShape(icon: BoardIcons.pin).fill(Palette.onGlyph.color)
                 } else {
-                    IconView(icon: BoardIcons.pin, size: 14 * scale, color: Palette.tertiary.color)
+                    IconView(icon: BoardIcons.pin, size: 14 * scale, color: Palette.secondary.color)
                 }
             }
             .frame(width: 14 * scale, height: 14 * scale)
@@ -979,7 +979,7 @@ struct TabRow: View {
         let count = state.value.dismissedCount
         // Open: the gray ground and the label color; closed, the tertiary
         // label color (DESIGN.md, "Colors", "On and selected buttons").
-        let color = open ? Palette.text.color : Palette.tertiary.color
+        let color = open ? Palette.onGlyph.color : Palette.secondary.color
         return Button { open ? list.closeDismissedList() : list.openDismissedList() } label: {
             // The board's `.dbtn` (22 points high, 6 of room at the sides,
             // 4 between the icon and the count), scaled with the text.
