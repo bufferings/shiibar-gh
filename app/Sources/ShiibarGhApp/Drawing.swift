@@ -39,12 +39,43 @@ enum SystemColors {
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
                 MainActor.assumeIsolated {
-                    guard let window = note.object as? NSWindow,
-                          let view = window.contentView?.superview ?? window.contentView else { return }
-                    redraw(view)
+                    guard let window = note.object as? NSWindow else { return }
+                    keyMayChange(window)
                 }
             })
         }
+        // `isKeyWindow` is false while the app is not active. AppKit can post
+        // `didBecomeKeyNotification` for the popover before the activation
+        // completes, and then posts no key notification when it does: the
+        // activation is a key change for every window.
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    for window in NSApp.windows { keyMayChange(window) }
+                }
+            })
+        }
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main
+        ) { note in
+            MainActor.assumeIsolated {
+                guard let window = note.object as? NSWindow else { return }
+                drawnKey[ObjectIdentifier(window)] = nil
+            }
+        })
+    }
+
+    /// Whether each window was last drawn again as key.
+    private static var drawnKey: [ObjectIdentifier: Bool] = [:]
+
+    /// Draws the window's views again when its key state differs from the
+    /// one they were last drawn again for.
+    private static func keyMayChange(_ window: NSWindow) {
+        let key = window.isKeyWindow
+        let id = ObjectIdentifier(window)
+        guard drawnKey[id] != key else { return }
+        drawnKey[id] = key
+        if let view = window.contentView?.superview ?? window.contentView { redraw(view) }
     }
 
     /// A change: the next drawing resolves the colors again.
