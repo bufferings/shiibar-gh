@@ -657,6 +657,13 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
                 }
                 .store(in: &cancellables)
         }
+        // The window's key state also changes with the app's activation
+        // (Drawing.swift, `SystemColors.watch`).
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.publisher(for: name)
+                .sink { [weak self] _ in MainActor.assumeIsolated { self?.lookMayChange() } }
+                .store(in: &cancellables)
+        }
         content.onDropLine = { [weak self] in self?.placeDropLine() }
         content.table = self
         context.drag.scrollView = scrollView

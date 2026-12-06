@@ -1003,9 +1003,15 @@ final class WindowTitle {
             title.mark.widthAnchor.constraint(equalToConstant: AccountMarkView.size),
             title.mark.heightAnchor.constraint(equalToConstant: AccountMarkView.size),
         ])
-        // The title dims while the window is not key, as AppKit's own.
-        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
-            title.watch.append(NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak title, weak window] _ in
+        // The title dims while the window is not key, as AppKit's own. The
+        // key state also changes with the app's activation (Drawing.swift,
+        // `SystemColors.watch`).
+        let changes: [(Notification.Name, AnyObject?)] = [
+            (NSWindow.didBecomeKeyNotification, window), (NSWindow.didResignKeyNotification, window),
+            (NSApplication.didBecomeActiveNotification, nil), (NSApplication.didResignActiveNotification, nil),
+        ]
+        for (name, object) in changes {
+            title.watch.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak title, weak window] _ in
                 MainActor.assumeIsolated { title?.dim(window?.isKeyWindow != true) }
             })
         }
