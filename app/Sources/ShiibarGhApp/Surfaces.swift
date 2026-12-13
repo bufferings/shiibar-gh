@@ -66,6 +66,8 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// stop being active (`IconPressClose`).
     private var iconPressClose = IconPressClose()
     private var closeAwaitTimer: Timer?
+    /// Each window's tab row width without wrapping, as last laid out.
+    private var tabRowWidths: [String: CGFloat] = [:]
     /// When each window last became key, and when the app last became
     /// active (system uptime): a state gained by the press itself does not
     /// count as held before it (`StateAtPress`).
@@ -690,12 +692,26 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         title.show(login: app.account(account)?.login ?? "", color: app.account(account)?.accountColor ?? .none)
         titles[account] = title
         panel.appearance = surfaceAppearance
+        // Never narrower than the tab row without wrapping: its counts set
+        // it, so it is reported as laid out (DESIGN.md, "Minimum width").
+        // Set before the content, so the first report is not lost; the
+        // window changes after the layout pass, as for the height.
+        model.list(.window).onTabRowWidth = { [weak self, weak panel] width in
+            guard let self, abs((self.tabRowWidths[account] ?? 0) - width) > 0.5 else { return }
+            self.tabRowWidths[account] = width
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let panel else { return }
+                    self.window(panel, needs: panel.contentMinSize.height)
+                }
+            }
+        }
         panel.contentViewController = SurfaceViewController(root)
         panel.setContentSize(NSSize(width: popoverWidth, height: Self.popoverHeight))
         // The smallest window (the surface's SwiftUI content no longer sets
         // it, SurfaceRoot): the Filter row's width for the text size
         // (DESIGN.md, "Open in window", "Minimum width").
-        panel.contentMinSize = NSSize(width: minimumWindowWidth, height: SurfaceHeight.floor)
+        panel.contentMinSize = NSSize(width: max(minimumWindowWidth, (tabRowWidths[account] ?? 0).rounded(.up)), height: SurfaceHeight.floor)
         panel.identifier = NSUserInterfaceItemIdentifier(account)
         panel.delegate = self
         if let saved = app.store.windowFrame(account: account) {
@@ -770,7 +786,8 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// height raised to it (the top and left edges stay; the height within
     /// the screen's room).
     private func window(_ panel: NSWindow, needs minimum: CGFloat) {
-        let width = minimumWindowWidth
+        let tabRow = panel.identifier.flatMap { tabRowWidths[$0.rawValue] } ?? 0
+        let width = max(minimumWindowWidth, tabRow.rounded(.up))
         panel.contentMinSize = NSSize(width: width, height: minimum)
         let content = panel.contentRect(forFrameRect: panel.frame).size
         var frame = panel.frame
@@ -854,6 +871,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             titles[account] = nil
             pinWatch[account] = nil
             becameKeyAt[account] = nil
+            tabRowWidths[account] = nil
             onWindowClosed?(account)
         }
     }

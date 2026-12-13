@@ -66,6 +66,9 @@ public final class SurfaceListModel: ObservableObject {
     @Published public private(set) var showingDismissed = false
     /// Whether the search field has the keyboard.
     @Published public var searchFocused = false
+    /// The tab row's width without wrapping, as laid out (the app's tab
+    /// row): a window is never narrower (DESIGN.md, "Minimum width").
+    public var onTabRowWidth: ((Double) -> Void)?
     @Quiet public private(set) var selection: SelectionItem? = nil { didSet { refreshChrome(); selectionMoved() } }
     /// Cards whose rows show past the newest three: the account's, kept
     /// (DESIGN.md, "Rows in a card"), mirrored here for the list.
