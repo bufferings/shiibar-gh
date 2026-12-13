@@ -88,14 +88,15 @@ public final class SurfaceDirector {
 
     /// The account's menu bar icon or its global shortcut (the table of
     /// "Surface form"). Everything is read first, before anything moves.
-    public func toggle(account: String, pressedAt: TimeInterval?) {
+    public func toggle(account: String, pressedAt: TimeInterval?, popoverClosedByPress: Bool = false) {
         guard let host else { return }
         let facts = host.windowFacts(account)
         let list = app.viewModel(account).list(.window)
         let sheet = facts != nil && (list.confirming || facts?.attachedSheet == true)
         let action = SurfaceToggle.decide(
             form: app.store.surfaceForm(account: account), popoverShownForAccount: host.popoverShown && host.popoverAccount == account,
-            windowOpen: facts != nil, windowFront: facts?.front(pressedAt: pressedAt) ?? false, sheetShown: sheet, blocked: host.blocked
+            windowOpen: facts != nil, windowFront: facts?.front(pressedAt: pressedAt) ?? false, sheetShown: sheet, blocked: host.blocked,
+            popoverClosedByPress: popoverClosedByPress
         )
         perform(action, account: account)
     }

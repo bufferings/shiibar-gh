@@ -482,15 +482,15 @@ public enum PopoverLogic {
             entries += readEntries([card], selected: false, canMarkAllRead: canMarkAllRead)
             return entries
         case .row(let id, _):
-            guard let (row, _) = view.row(id) else { return [] }
+            guard let (row, card) = view.row(id) else { return [] }
             var entries = head(row.url, read: row.id)
             if let actor = row.actor, !actor.isEmpty, actor.lowercased() != login.lowercased() {
                 let muted = (mutes ?? Mutes.inferred(from: view.cards)).contains(.user, actor)
                 entries += [nil, MenuEntry((muted ? "Unmute @" : "Mute @") + actor, muted ? .unmute(.user, actor) : .mute(.user, actor))]
             }
-            // No pull request item here: the right click has read the row,
-            // and an item reading its card could be taken for reading the row.
-            if canMarkAllRead { entries += [nil, MenuEntry(tabReadTitle, .markAllRead)] }
+            // The right click has read the row already: the pull request
+            // item shows while another row of its card is unread.
+            entries += readEntries([card], selected: false, canMarkAllRead: canMarkAllRead)
             return entries
         case .section, .moreRows, .olderActivity, .lessRows, .more:
             return []
@@ -813,7 +813,59 @@ public struct ActivationSwitch: Equatable {
     }
 }
 
+/// A menu bar icon of the app: an account's, or the one shown with no
+/// account.
+public enum StatusIcon: Equatable, Sendable {
+    case account(String)
+    case noAccounts
+}
+
+/// DESIGN.md, "Surface form": with the popover shown, macOS can make the
+/// app stop being active when a press on a menu bar icon begins, before
+/// the press reaches the app. The popover closes then; that close is the
+/// press's. The icon's action that follows reads the state before the
+/// press: on the icon of the popover that closed it does nothing more (the
+/// popover is not opened again); on another icon it acts as the table
+/// says. No action comes when the press does not reach the app or is
+/// released off the icon: the mark ends once the buttons are up.
+public struct IconPressClose: Equatable {
+    /// Whose popover closed, and the icon under the press.
+    public private(set) var closed: StatusIcon?
+    public private(set) var pressed: StatusIcon?
+
+    public init() {}
+
+    /// A close is waiting for the action of the pressed icon.
+    public var pending: Bool { pressed != nil }
+
+    /// The popover of `popover` closed because the app stopped being
+    /// active; `pressedIcon` is the icon under a mouse button held down
+    /// then, nil when no button was down or it was off the icons.
+    public mutating func closed(popover: StatusIcon, pressedIcon: StatusIcon?) {
+        closed = pressedIcon == nil ? nil : popover
+        pressed = pressedIcon
+    }
+
+    /// The action of `icon`: true when the press closed that icon's own
+    /// popover, so the action does nothing more. The mark ends.
+    public mutating func action(on icon: StatusIcon) -> Bool {
+        defer { closed = nil; pressed = nil }
+        return pressed == icon && closed == icon
+    }
+
+    /// No action came: the mark ends.
+    public mutating func expire() {
+        closed = nil
+        pressed = nil
+    }
+}
+
 extension SurfaceRules {
+
+    /// The icon under `point` (screen coordinates), nil when none.
+    public static func icon(at point: CGPoint, frames: [(icon: StatusIcon, frame: CGRect)]) -> StatusIcon? {
+        frames.first { $0.frame.contains(point) }?.icon
+    }
 
     /// The app's icon shows when there is no account (DESIGN.md,
     /// "Screens").

@@ -215,6 +215,30 @@ final class MultiRulesTests: XCTestCase {
 }
 
 final class SelectionKeyTests: XCTestCase {
+    /// While an input method composes text in the search field, it takes
+    /// every key but ⌘Q (Esc cancels, the arrows choose, ⏎ commits), the
+    /// confirmation sheet's ⏎ and Esc too.
+    func testTheInputMethodTakesTheKeysWhileComposing() {
+        let keys = [
+            KeyPress(keyCode: KeyPress.escape), KeyPress(keyCode: KeyPress.downArrow), KeyPress(keyCode: KeyPress.upArrow),
+            KeyPress(keyCode: KeyPress.returnKey), KeyPress(keyCode: KeyPress.enter), KeyPress(keyCode: KeyPress.delete),
+            KeyPress(characters: "f", modifiers: [.command]), KeyPress(characters: "r", modifiers: [.command]),
+            KeyPress(characters: "1", modifiers: [.command]), KeyPress(characters: "=", modifiers: [.command]),
+            KeyPress(characters: "a", modifiers: [.command]), KeyPress(characters: "c", modifiers: [.command]),
+            KeyPress(characters: "R", modifiers: [.shift]), KeyPress(characters: "d"),
+        ]
+        for key in keys {
+            for hasText in [false, true] {
+                XCTAssertEqual(KeyRules.decide(key, inSearch: true, hasSearchText: hasText, composing: true), .pass, "\(key)")
+                XCTAssertEqual(KeyRules.decide(key, inSearch: true, hasSearchText: hasText, confirming: true, composing: true), .pass,
+                               "\(key) with a sheet")
+            }
+        }
+        XCTAssertEqual(KeyRules.decide(KeyPress(characters: "q", modifiers: [.command]), inSearch: true, hasSearchText: false, composing: true), .quit)
+        XCTAssertEqual(KeyRules.decide(KeyPress(keyCode: KeyPress.escape), inSearch: true, hasSearchText: false), .leaveSearch,
+                       "committed: the field's own rule")
+    }
+
     func testSelectionKeysAndEsc() {
         let esc = KeyPress(keyCode: KeyPress.escape)
         let space = KeyPress(keyCode: 49, characters: " ")

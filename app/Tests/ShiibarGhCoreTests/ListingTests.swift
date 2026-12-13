@@ -676,12 +676,13 @@ final class MenuTests: XCTestCase {
     func testARowMenu() {
         let review = view(.review)
         let menu = PopoverLogic.menu(for: .row(id: "A", card: "T1"), view: review, login: "example-work")
-        XCTAssertEqual(titles(menu), ["Open on GitHub", "Copy link", "-", "Mute @al", "-", "Mark tab as read"])
+        XCTAssertEqual(titles(menu), ["Open on GitHub", "Copy link", "-", "Mute @al", "-", "Mark this pull request as read", "Mark tab as read"])
+        XCTAssertEqual(menu[5]?.action, .markRead(cards: ["T1"]), "the row's pull request")
         XCTAssertEqual(menu[0]?.action, .open("https://github.com/c/A", read: "A"))
         XCTAssertEqual(titles(PopoverLogic.menu(for: .row(id: "A", card: "T1"), view: review, login: "AL")),
-                       ["Open on GitHub", "Copy link", "-", "Mark tab as read"], "your own row")
+                       ["Open on GitHub", "Copy link", "-", "Mark this pull request as read", "Mark tab as read"], "your own row")
         XCTAssertEqual(titles(PopoverLogic.menu(for: .row(id: "r1", card: "R1"), view: review, login: "x")),
-                       ["Open on GitHub", "Copy link", "-", "Mark tab as read"], "no actor")
+                       ["Open on GitHub", "Copy link", "-", "Mark tab as read"], "no actor, and no unread row on the card")
         XCTAssertEqual(PopoverLogic.menu(for: .row(id: "A", card: "T1"), view: review, login: "x", mutes: Mutes(users: ["Al"]))[3]?.action,
                        .unmute(.user, "al"))
         XCTAssertEqual(PopoverLogic.menu(for: .section("review|inbox"), view: review, login: "x"), [])

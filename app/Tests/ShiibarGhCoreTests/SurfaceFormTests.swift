@@ -29,6 +29,63 @@ final class SurfaceToggleTests: XCTestCase {
         XCTAssertEqual(decide(.window, open: true, sheet: true), .raiseWindow, "with a sheet, not in front: brought to the front")
     }
 
+    /// A press on the icon that already closed the account's popover (the
+    /// app resigned before the press arrived): nothing more, not opened
+    /// again. A dialog or a menu still wins.
+    func testAPressThatClosedThePopoverDoesNothingMore() {
+        XCTAssertEqual(SurfaceToggle.decide(form: .popover, popoverShownForAccount: false, windowOpen: false, windowFront: false, sheetShown: false,
+                                            popoverClosedByPress: true), .nothing)
+        XCTAssertEqual(SurfaceToggle.decide(form: .popover, popoverShownForAccount: false, windowOpen: false, windowFront: false, sheetShown: false,
+                                            blocked: true, popoverClosedByPress: true), .nothing)
+        XCTAssertEqual(SurfaceToggle.decide(form: .popover, popoverShownForAccount: false, windowOpen: false, windowFront: false, sheetShown: false),
+                       .openPopover, "no such press: opened")
+        XCTAssertEqual(SurfaceToggle.decide(form: .popover, popoverShownForAccount: true, windowOpen: false, windowFront: false, sheetShown: false,
+                                            popoverClosedByPress: true), .closePopover, "still shown: closed")
+    }
+
+    /// The close a press on an icon caused: the action of that icon on its
+    /// own popover does nothing more, once; another icon's action acts as
+    /// the table says; with no button down or off the icons nothing is
+    /// marked; the mark ends when no action comes.
+    func testTheCloseByAPressOnAnIcon() {
+        var c = IconPressClose()
+        XCTAssertFalse(c.pending)
+        XCTAssertFalse(c.action(on: .account("1001")), "no press")
+
+        c.closed(popover: .account("1001"), pressedIcon: .account("1001"))
+        XCTAssertTrue(c.pending, "the close waits for the icon's action")
+        XCTAssertTrue(c.action(on: .account("1001")))
+        XCTAssertFalse(c.pending)
+        XCTAssertFalse(c.action(on: .account("1001")), "once only: the next click opens")
+
+        c.closed(popover: .account("1001"), pressedIcon: .account("1002"))
+        XCTAssertTrue(c.pending, "another icon: its action decides, after the close")
+        XCTAssertFalse(c.action(on: .account("1002")))
+
+        c.closed(popover: .noAccounts, pressedIcon: .noAccounts)
+        XCTAssertTrue(c.action(on: .noAccounts), "the icon with no account")
+
+        c.closed(popover: .account("1001"), pressedIcon: nil)
+        XCTAssertFalse(c.pending, "no button down or off the icons: a resign as any other")
+        XCTAssertFalse(c.action(on: .account("1001")))
+
+        c.closed(popover: .account("1001"), pressedIcon: .account("1001"))
+        c.expire()
+        XCTAssertFalse(c.pending, "no action came")
+        XCTAssertFalse(c.action(on: .account("1001")))
+    }
+
+    func testTheIconUnderThePointer() {
+        let frames: [(icon: StatusIcon, frame: CGRect)] = [
+            (.account("1001"), CGRect(x: 1220, y: 1028, width: 40, height: 24)),
+            (.noAccounts, CGRect(x: 1180, y: 1028, width: 40, height: 24)),
+        ]
+        XCTAssertEqual(SurfaceRules.icon(at: CGPoint(x: 1240, y: 1036), frames: frames), .account("1001"))
+        XCTAssertEqual(SurfaceRules.icon(at: CGPoint(x: 1200, y: 1036), frames: frames), .noAccounts)
+        XCTAssertNil(SurfaceRules.icon(at: CGPoint(x: 1240, y: 600), frames: frames), "another app's window")
+        XCTAssertEqual(SurfaceRules.icon(at: CGPoint(x: 1220, y: 1028), frames: frames), .account("1001"), "the edge")
+    }
+
     /// A modal dialog or an open menu: nothing, whatever the state.
     func testNothingWhileADialogOrAMenuIsOpen() {
         for form in [SurfaceForm.popover, .window] {

@@ -62,14 +62,17 @@ public enum KeyRules {
     /// search field goes to. `hasSelection`: something is selected, which Esc clears in a
     /// tab. `confirming`: a confirmation
     /// sheet (× or Remove) shows, which takes ⏎ and Esc; the list takes no
-    /// other key.
+    /// other key. `composing`: the search field holds text not yet
+    /// committed by an input method, which takes every key but ⌘Q (Esc
+    /// cancels, the arrows choose, ⏎ commits), before the sheet too.
     public static func decide(
         _ press: KeyPress, inSearch: Bool, hasSearchText: Bool, inDismissed: Bool = false, hasSelection: Bool = false,
-        confirming: Bool = false, hasItems: Bool = true
+        confirming: Bool = false, hasItems: Bool = true, composing: Bool = false
     ) -> KeyInput {
         let mods = press.modifiers
         let chars = press.characters
         if mods == [.command] && chars == "q" { return .quit }
+        if composing { return .pass }
         if confirming {
             guard mods.isEmpty else { return .ignore }
             switch press.keyCode {

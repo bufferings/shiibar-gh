@@ -586,12 +586,23 @@ final class AppModelTests: XCTestCase {
         view.openTab(.review)
         let menu = view.rightClick(.row(id: "A", card: "T1"))
         XCTAssertEqual(view.selection, .row(id: "A", card: "T1"))
-        XCTAssertEqual(menu.compactMap { $0?.title }, ["Open on GitHub", "Copy link", "Mute @al", "Mark tab as read"])
+        XCTAssertEqual(menu.compactMap { $0?.title }, ["Open on GitHub", "Copy link", "Mute @al", "Mark this pull request as read", "Mark tab as read"],
+                       "the folded row D of the card is still unread")
         view.perform(.copyLink("https://github.com/c/A"))
         await settle()
         XCTAssertEqual(calls("read"), ["read A"])
         XCTAssertEqual(calls("mutes_get"), ["mutes_get example-work"], "a row's menu reads the mutes once")
         XCTAssertEqual(copier.copied, ["https://github.com/c/A"])
+    }
+
+    /// The right-click reads the row before the menu is made: on a card
+    /// whose only unread row it was, the pull request item does not show.
+    func testARowMenuLeavesOutThePullRequestItemWhenTheRowWasTheLastUnread() async {
+        let view = await loaded()
+        view.openTab(.mine)
+        let menu = view.rightClick(.row(id: "m1", card: "M1"))
+        XCTAssertEqual(menu.compactMap { $0?.title }, ["Open on GitHub", "Copy link"],
+                       "m1 was the card's and the tab's only unread row")
     }
 
     func testMarkAllAsReadSendsTheRowsOfTheTab() async {

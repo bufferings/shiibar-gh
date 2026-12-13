@@ -40,6 +40,8 @@ public enum SurfaceToggle: Equatable, Sendable {
     ///   - sheetShown: the window shows a sheet (a Dismiss or Remove
     ///     confirmation).
     ///   - blocked: an app-modal dialog or a menu is open: nothing happens.
+    ///   - popoverClosedByPress: the press on this icon already closed this
+    ///     account's popover (`IconPressClose`): nothing more happens.
     ///
     /// The popover and the window of one account never show together, so
     /// the popover shown for the account closes and the open window follows
@@ -47,10 +49,11 @@ public enum SurfaceToggle: Equatable, Sendable {
     /// decides what opens.
     public static func decide(
         form: SurfaceForm, popoverShownForAccount: Bool, windowOpen: Bool, windowFront: Bool, sheetShown: Bool,
-        blocked: Bool = false
+        blocked: Bool = false, popoverClosedByPress: Bool = false
     ) -> SurfaceToggle {
         if blocked { return .nothing }
         if popoverShownForAccount { return .closePopover }
+        if popoverClosedByPress { return .nothing }
         if windowOpen {
             guard windowFront else { return .raiseWindow }
             // A sheet asks for an answer: the window is not closed under it.

@@ -496,6 +496,36 @@ final class HeaderAndWindowTests: XCTestCase {
         XCTAssertEqual(SurfaceController.decide(r, model: nil, typing: false), .refresh, "no account: the handler does nothing with it")
     }
 
+    /// Text an input method has not committed: the search field's keys go
+    /// to the input method (DESIGN.md, "Search field").
+    func testTheInputMethodTakesTheKeysWhileComposing() {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
+        let app = AppModel(
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
+        )
+        let data = app.viewModel("1001")
+        let list = data.list(.popover)
+        Self.kept += [app, data, list]
+        list.searchFocused = true
+        let esc = ShiibarGhCore.KeyPress(keyCode: ShiibarGhCore.KeyPress.escape)
+        let down = ShiibarGhCore.KeyPress(keyCode: ShiibarGhCore.KeyPress.downArrow)
+        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: true, composing: true), .pass)
+        XCTAssertEqual(SurfaceController.decide(down, model: list, typing: true, composing: true), .pass)
+        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: true), .leaveSearch, "committed and empty: leaves")
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: [.titled], backing: .buffered, defer: true)
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        window.contentView = text
+        XCTAssertFalse(SurfaceController.isComposing(text))
+        text.setMarkedText("\u{3042}", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(SurfaceController.isComposing(text))
+        text.unmarkText()
+        XCTAssertFalse(SurfaceController.isComposing(text), "committed")
+        XCTAssertFalse(SurfaceController.isComposing(nil))
+        XCTAssertFalse(SurfaceController.isComposing(NSView()))
+    }
+
     /// With no list shown (an account with no owner), Esc closes the
     /// popover whatever the list model kept: a search focus and text, the
     /// Dismissed list (DESIGN.md, "Keyboard").

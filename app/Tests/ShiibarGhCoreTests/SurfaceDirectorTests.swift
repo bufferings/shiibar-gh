@@ -98,6 +98,15 @@ final class SurfaceDirectorTests: XCTestCase {
         XCTAssertEqual(host.moves, ["present popover \(a)"])
     }
 
+    /// The press on the icon already closed the account's popover: the
+    /// action opens nothing. The shortcut never carries such a press.
+    func testAPressThatClosedThePopoverOpensNothing() {
+        director.toggle(account: a, pressedAt: nil, popoverClosedByPress: true)
+        XCTAssertEqual(host.moves, [])
+        director.toggle(account: a, pressedAt: nil)
+        XCTAssertEqual(host.moves, ["present popover \(a)"], "the next press opens")
+    }
+
     func testTheWindowForm() {
         model.store.setSurfaceForm(.window, account: a)
         director.toggle(account: a, pressedAt: nil)
