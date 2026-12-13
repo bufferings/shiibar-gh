@@ -62,7 +62,12 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// The popover closed on the press of a menu bar icon and its close is
     /// reported after that icon's action (`SurfaceRules.popoverCloseWaitsForIcon`).
     private var closeAwaitsIcon = false
+    /// The popover closed because a press on a menu bar icon made the app
+    /// stop being active (`IconPressClose`).
+    private var iconPressClose = IconPressClose()
     private var closeAwaitTimer: Timer?
+    /// Each window's tab row width without wrapping, as last laid out.
+    private var tabRowWidths: [String: CGFloat] = [:]
     /// When each window last became key, and when the app last became
     /// active (system uptime): a state gained by the press itself does not
     /// count as held before it (`StateAtPress`).
@@ -135,7 +140,9 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
                 MainActor.assumeIsolated {
                     // Deferred during the switch to a regular app (`ActivationSwitch`).
                     guard let self, self.activationSwitch.resigned() else { return }
-                    self.appResignedActive()
+                    // The buttons and the pointer are read now, when the
+                    // press that made the app resign is still held.
+                    self.appResignedActive(pressedIcon: NSEvent.pressedMouseButtons != 0 ? self.icon(at: NSEvent.mouseLocation) : nil)
                     self.focusMoved(to: .inactive)
                 }
             }
@@ -189,6 +196,15 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         update()
     }
 
+    /// The app's menu bar icon under `point` (screen coordinates).
+    private func icon(at point: NSPoint) -> StatusIcon? {
+        var frames: [(icon: StatusIcon, frame: CGRect)] = items.compactMap { id, item in
+            item.button?.window.map { (StatusIcon.account(id), $0.frame) }
+        }
+        if let window = fallback?.button?.window { frames.append((.noAccounts, window.frame)) }
+        return SurfaceRules.icon(at: point, frames: frames)
+    }
+
     private func isStatusItemWindow(_ window: NSWindow) -> Bool {
         items.values.contains { $0.button?.window === window } || fallback?.button?.window === window
     }
@@ -196,8 +212,11 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// The app lost the focus: the popover closes, as it would by itself
     /// before a menu was opened in it. The measurement mode's popover
     /// (`.applicationDefined`) stays; a window is not a popover and stays.
-    func appResignedActive() {
+    /// `pressedIcon`: the icon under a mouse button held down when the app
+    /// resigned (`IconPressClose`).
+    func appResignedActive(pressedIcon: StatusIcon? = nil) {
         guard SurfaceRules.closesPopoverOnResign(shown: popover.isShown, measuring: popover.behavior == .applicationDefined) else { return }
+        iconPressClose.closed(popover: popoverAccount.map(StatusIcon.account) ?? .noAccounts, pressedIcon: pressedIcon)
         closePopoverInCode()
     }
 
@@ -339,14 +358,17 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         guard let id = sender.identifier?.rawValue else { return }
         let pressedAt = iconPressedAt ?? NSApp.currentEvent?.timestamp
         iconPressedAt = nil
-        toggle(account: id, pressedAt: pressedAt)
+        let closedByPress = iconPressClose.action(on: .account(id))
+        director.toggle(account: id, pressedAt: pressedAt, popoverClosedByPress: closedByPress)
         reportAwaitedClose()
     }
 
     @objc private func clickedFallback(_ sender: NSStatusBarButton) {
         iconPressedAt = nil
         defer { reportAwaitedClose() }
-        guard !blocked else { return }
+        // The press already closed the popover of this icon.
+        let closedByPress = iconPressClose.action(on: .noAccounts)
+        guard !blocked, !closedByPress else { return }
         if popover.isShown {
             if popoverAccount == nil {
                 closePopoverInCode()
@@ -546,7 +568,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             popoverAccount = nil
             popover.contentViewController = nil
             let replaced = replacingPopover || popover.isShown
-            if SurfaceRules.popoverCloseWaitsForIcon(replaced: replaced, pressOnIcon: isPressOnIcon(NSApp.currentEvent)) {
+            if SurfaceRules.popoverCloseWaitsForIcon(replaced: replaced, pressOnIcon: isPressOnIcon(NSApp.currentEvent) || iconPressClose.pending) {
                 awaitIconAction()
             } else {
                 onPopoverClosed?(replaced)
@@ -577,6 +599,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     }
 
     private func reportAwaitedClose() {
+        iconPressClose.expire()
         guard closeAwaitsIcon else { return }
         closeAwaitsIcon = false
         closeAwaitTimer?.invalidate()
@@ -669,12 +692,26 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         title.show(login: app.account(account)?.login ?? "", color: app.account(account)?.accountColor ?? .none)
         titles[account] = title
         panel.appearance = surfaceAppearance
+        // Never narrower than the tab row without wrapping: its counts set
+        // it, so it is reported as laid out (DESIGN.md, "Minimum width").
+        // Set before the content, so the first report is not lost; the
+        // window changes after the layout pass, as for the height.
+        model.list(.window).onTabRowWidth = { [weak self, weak panel] width in
+            guard let self, abs((self.tabRowWidths[account] ?? 0) - width) > 0.5 else { return }
+            self.tabRowWidths[account] = width
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let panel else { return }
+                    self.window(panel, needs: panel.contentMinSize.height)
+                }
+            }
+        }
         panel.contentViewController = SurfaceViewController(root)
         panel.setContentSize(NSSize(width: popoverWidth, height: Self.popoverHeight))
         // The smallest window (the surface's SwiftUI content no longer sets
         // it, SurfaceRoot): the Filter row's width for the text size
         // (DESIGN.md, "Open in window", "Minimum width").
-        panel.contentMinSize = NSSize(width: minimumWindowWidth, height: SurfaceHeight.floor)
+        panel.contentMinSize = NSSize(width: max(minimumWindowWidth, (tabRowWidths[account] ?? 0).rounded(.up)), height: SurfaceHeight.floor)
         panel.identifier = NSUserInterfaceItemIdentifier(account)
         panel.delegate = self
         if let saved = app.store.windowFrame(account: account) {
@@ -749,7 +786,8 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// height raised to it (the top and left edges stay; the height within
     /// the screen's room).
     private func window(_ panel: NSWindow, needs minimum: CGFloat) {
-        let width = minimumWindowWidth
+        let tabRow = panel.identifier.flatMap { tabRowWidths[$0.rawValue] } ?? 0
+        let width = max(minimumWindowWidth, tabRow.rounded(.up))
         panel.contentMinSize = NSSize(width: width, height: minimum)
         let content = panel.contentRect(forFrameRect: panel.frame).size
         var frame = panel.frame
@@ -833,6 +871,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
             titles[account] = nil
             pinWatch[account] = nil
             becameKeyAt[account] = nil
+            tabRowWidths[account] = nil
             onWindowClosed?(account)
         }
     }
@@ -842,6 +881,12 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// Whether keys go to a text field: the search field's editor.
     static func isTyping(_ responder: NSResponder?) -> Bool {
         responder is NSText
+    }
+
+    /// Whether the text field holds text an input method has not committed
+    /// yet (marked text): the input method takes the keys then.
+    static func isComposing(_ responder: NSResponder?) -> Bool {
+        (responder as? NSTextInputClient)?.hasMarkedText() ?? false
     }
 
     /// The keys while the popover or a window has the focus: what each does
@@ -868,7 +913,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         if flags.contains(.control) { modifiers.insert(.control) }
         let press = KeyPress(keyCode: event.keyCode, characters: event.charactersIgnoringModifiers ?? "", modifiers: modifiers)
         let model = account.map { app.viewModel($0).list(surface) }
-        let decided = Self.decide(press, model: model, typing: Self.isTyping(key?.firstResponder))
+        let decided = Self.decide(press, model: model, typing: Self.isTyping(key?.firstResponder), composing: Self.isComposing(key?.firstResponder))
         switch decided {
         case .quit:
             onQuit?()
@@ -887,22 +932,30 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         case .key(let key):
             guard let model else { return false }
             model.press(key)
-        case .leaveSearch(let clearing):
+        case .leaveSearch:
             guard let model else { return false }
-            model.leaveSearch(clearing: clearing)
+            model.leaveSearch()
             key?.makeFirstResponder(nil)
+        case .clearSearch:
+            guard let model else { return false }
+            model.clearSearch()
         }
         return true
     }
 
     /// What a key does on a surface showing `model` (nil: the popover
     /// without an account): `KeyRules.decide` with the surface's state.
-    static func decide(_ press: ShiibarGhCore.KeyPress, model: SurfaceListModel?, typing: Bool) -> KeyInput {
-        let inSearch = (model?.searchFocused ?? false) || typing
+    static func decide(_ press: ShiibarGhCore.KeyPress, model: SurfaceListModel?, typing: Bool, composing: Bool = false) -> KeyInput {
+        // With no list and no search field shown (no owner, an unreadable
+        // database), a selection, the Dismissed list or a search focus kept
+        // from before is not on screen: Esc closes the popover as with no
+        // account, and never clears the hidden search text.
+        let list = model.flatMap { $0.showsList ? $0 : nil }
+        let inSearch = (list?.searchFocused ?? false) || typing
         return KeyRules.decide(
-            press, inSearch: inSearch, hasSearchText: !(model?.search.isEmpty ?? true), inDismissed: model?.showingDismissed ?? false,
-            hasSelection: model.map { $0.selection != nil || !$0.selectedCards.isEmpty } ?? false,
-            confirming: model?.confirming ?? false
+            press, inSearch: inSearch, hasSearchText: !(list?.search.isEmpty ?? true), inDismissed: list?.showingDismissed ?? false,
+            hasSelection: list.map { $0.selection != nil || !$0.selectedCards.isEmpty } ?? false,
+            confirming: model?.confirming ?? false, hasItems: !(list?.items.isEmpty ?? true), composing: composing
         )
     }
 

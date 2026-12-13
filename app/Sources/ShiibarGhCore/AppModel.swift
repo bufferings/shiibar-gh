@@ -368,7 +368,6 @@ public final class AppModel: ObservableObject {
         if surfaces.isOpen(surface, account: account) { return }
         let first = surfaces.opened(surface, account: account)
         let model = viewModel(account)
-        model.list(surface).opened()
         // A row's menu reads Mute or Unmute @actor from them.
         model.loadMutes()
         // The dot goes at once; what is seen follows the lists read while

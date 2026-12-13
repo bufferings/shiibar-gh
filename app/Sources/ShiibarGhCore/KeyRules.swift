@@ -36,9 +36,11 @@ public struct KeyPress: Equatable {
 
 public enum KeyInput: Equatable {
     case key(Key)
-    /// Esc or ↓ in the search field: back to the list, Esc clearing the
-    /// text if there is any.
-    case leaveSearch(clearing: Bool)
+    /// ↓, or Esc in an empty field, in the search field: back to the list.
+    case leaveSearch
+    /// Esc in the search field with text: the text goes, the field keeps
+    /// the keyboard.
+    case clearSearch
     case textSize(TextSize.Change)
     /// ⌘R: Refresh, as the header's button (DESIGN.md, "Keyboard"); in the
     /// search field and the Dismissed list too.
@@ -56,17 +58,21 @@ public enum KeyInput: Equatable {
 
 public enum KeyRules {
     /// `inDismissed`: the Dismissed list shows, where Esc goes back to the
-    /// tab. `hasSelection`: something is selected, which Esc clears in a
+    /// tab. `hasItems`: the list has an item to select, which ↓ in the
+    /// search field goes to. `hasSelection`: something is selected, which Esc clears in a
     /// tab. `confirming`: a confirmation
     /// sheet (× or Remove) shows, which takes ⏎ and Esc; the list takes no
-    /// other key.
+    /// other key. `composing`: the search field holds text not yet
+    /// committed by an input method, which takes every key but ⌘Q (Esc
+    /// cancels, the arrows choose, ⏎ commits), before the sheet too.
     public static func decide(
         _ press: KeyPress, inSearch: Bool, hasSearchText: Bool, inDismissed: Bool = false, hasSelection: Bool = false,
-        confirming: Bool = false
+        confirming: Bool = false, hasItems: Bool = true, composing: Bool = false
     ) -> KeyInput {
         let mods = press.modifiers
         let chars = press.characters
         if mods == [.command] && chars == "q" { return .quit }
+        if composing { return .pass }
         if confirming {
             guard mods.isEmpty else { return .ignore }
             switch press.keyCode {
@@ -100,11 +106,15 @@ public enum KeyRules {
             }
         }
         if inSearch {
-            // Only Esc and ↓ leave; ⇧R, I, D, W and ⌫ are text.
+            // Esc clears the text; with no text it leaves, an empty list
+            // too (Esc closes the popover or goes back there, ⇧R reads the
+            // hidden cards). ↓ leaves with or without text while the list
+            // has an item to go to. ⇧R, I, D, W and ⌫ are text.
             guard mods.isEmpty else { return .pass }
             switch press.keyCode {
-            case KeyPress.escape: return .leaveSearch(clearing: hasSearchText)
-            case KeyPress.downArrow: return .leaveSearch(clearing: false)
+            case KeyPress.escape:
+                return hasSearchText ? .clearSearch : .leaveSearch
+            case KeyPress.downArrow: return hasItems ? .leaveSearch : .pass
             default: return .pass
             }
         }

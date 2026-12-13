@@ -137,6 +137,10 @@ public enum PopoverAction: Equatable {
     /// The placement tag: open that tab with the card selected.
     case showInTab(card: String)
     case markAllRead
+    /// `Mark this pull request as read` and `Mark selected pull requests as
+    /// read`: every unread row of these cards, gray ones included (DESIGN.md,
+    /// "How unread clears").
+    case markRead(cards: [String])
     /// An item of the multi-card menu, on every selected card.
     case multi(MultiOperation)
     /// The links of the selected cards, one a line (the multi-card menu's
@@ -359,13 +363,25 @@ public enum PopoverLogic {
     public static func multipleHints(tab: ListTab, canReorder: Bool, canToggle: Bool = false) -> [KeyHint] {
         var hints = [moveHint]
         if canToggle { hints.append(KeyHint("\u{2190}\u{2192}", "Hide/Show activity")) }
-        if canReorder { hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")) }
-        if tab != .all { hints.append(KeyHint("I D W", "Move to")) }
-        hints += [KeyHint("\u{232B}", "Dismiss"), KeyHint("esc", "Clear"), markAllHint, searchHint]
+        if canReorder { hints.append(reorderHint) }
+        if tab != .all { hints.append(moveToHint) }
+        hints += [dismissHint, KeyHint("esc", "Clear"), markAllHint, searchHint]
         return hints
     }
 
-    static let markAllHint = KeyHint("\u{21E7}R", "Mark all read")
+    /// The hint line while the search field has the keyboard: Esc clears
+    /// the text, and with no text goes back to the list; ↓ goes back while
+    /// the list has an item.
+    public static func searchHints(hasText: Bool, hasItems: Bool) -> [KeyHint] {
+        switch (hasText, hasItems) {
+        case (true, true): return [KeyHint("\u{2193}", "List"), KeyHint("esc", "Clear")]
+        case (false, true): return [KeyHint("\u{2193} esc", "List")]
+        case (true, false): return [KeyHint("esc", "Clear")]
+        case (false, false): return [KeyHint("esc", "List")]
+        }
+    }
+
+    static let markAllHint = KeyHint("\u{21E7}R", "Mark tab read")
     static let searchHint = KeyHint("\u{2318}F", "Search")
     static let moveHint = KeyHint("\u{2191}\u{2193}", "Move")
     static let openHint = KeyHint("\u{23CE}", "Open")
@@ -374,6 +390,31 @@ public enum PopoverLogic {
     static let removeHint = KeyHint("\u{2318}\u{232B}", "Remove")
     static let hideHint = KeyHint("\u{2190}", "Hide activity")
     static let showHint = KeyHint("\u{2192}", "Show activity")
+    static let reorderHint = KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")
+    static let moveToHint = KeyHint("I D W", "Move to")
+    static let dismissHint = KeyHint("\u{232B}", "Dismiss")
+
+    /// DESIGN.md, "Keyboard": the hint line keeps the height of the hint
+    /// list that wraps to the most lines at the width and text size, so it
+    /// does not change with the selection. These are the longest list of
+    /// each kind; every list the builders make keeps the order of one of
+    /// them with some hints left out. The line wraps greedily with lines of
+    /// one height, so leaving hints out never takes more lines.
+    public static let reservedHintSets: [[KeyHint]] = {
+        func header(_ toggle: KeyHint) -> [KeyHint] {
+            [moveHint, openHint, toggle, reorderHint, moveToHint, dismissHint, markAllHint, searchHint]
+        }
+        return [
+            header(hideHint), header(showHint),
+            multipleHints(tab: .review, canReorder: true, canToggle: true),
+            [moveHint, openHint, restoreHint, removeHint, backHint, searchHint],
+            [moveHint, KeyHint("\u{23CE}", "Expand"), hideHint, markAllHint, searchHint],
+            [moveHint, KeyHint("\u{23CE}", "Show less"), hideHint, markAllHint, searchHint],
+            [moveHint, KeyHint("\u{23CE}", "Collapse"), markAllHint, searchHint],
+            searchHints(hasText: true, hasItems: true), searchHints(hasText: false, hasItems: true),
+            searchHints(hasText: false, hasItems: false),
+        ]
+    }()
 
     /// The hint line while several cards of the Dismissed list are selected.
     public static let multipleDismissedHints = [moveHint, restoreHint, removeHint, backHint, searchHint]
@@ -383,10 +424,13 @@ public enum PopoverLogic {
     /// the tabs; the Dismissed list has no ⇧R.
     public static func hints(selection: SelectionItem?, view: ListView) -> [KeyHint] {
         if view.isDismissed {
-            guard case .header(let id)? = selection, view.card(id) != nil else { return [backHint, searchHint] }
+            guard case .header(let id)? = selection, view.card(id) != nil else {
+                return (items(view).isEmpty ? [] : [moveHint]) + [backHint, searchHint]
+            }
             return [moveHint, openHint, restoreHint, removeHint, backHint, searchHint]
         }
-        var hints = [moveHint]
+        // ↑↓ while the list has an item to move to.
+        var hints = items(view).isEmpty ? [] : [moveHint]
         switch selection {
         case nil:
             break
@@ -409,10 +453,14 @@ public enum PopoverLogic {
             // ← on an open card, → on a closed one, neither without rows.
             if let (card, _) = view.card(id), !card.rows.isEmpty { hints.append(view.isOpen(card) ? hideHint : showHint) }
             if let (card, _) = view.card(id), view.tab != .all, let placement = card.placement {
-                if !placement.isDone { hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")) }
-                hints.append(KeyHint("I D W", "Move to"))
+                // ⌥↑↓ only when it moves the card one way or the other.
+                if !placement.isDone, let refs = view.card(id)?.1?.matching,
+                   CardDrop.reorder(card, up: true, refs: refs) != nil || CardDrop.reorder(card, up: false, refs: refs) != nil {
+                    hints.append(reorderHint)
+                }
+                hints.append(moveToHint)
             }
-            hints.append(KeyHint("\u{232B}", "Dismiss"))
+            hints.append(dismissHint)
         }
         hints += [markAllHint, searchHint]
         return hints
@@ -435,8 +483,10 @@ public enum PopoverLogic {
     /// do not apply are left out. `login` is the account's, for "your own
     /// rows"; `mutes` tell Mute from Unmute for a repository or a user (nil
     /// before they are read: the cards tell what they can).
+    /// `canMarkAllRead`: the tab has a colored unread row, as the header's
+    /// Mark tab as read button.
     public static func menu(
-        for item: SelectionItem, view: ListView, login: String, mutes: Mutes? = nil
+        for item: SelectionItem, view: ListView, login: String, mutes: Mutes? = nil, canMarkAllRead: Bool = true
     ) -> [MenuEntry?] {
         func head(_ url: String, read: String?) -> [MenuEntry?] {
             [MenuEntry("Open on GitHub", .open(url, read: read)), MenuEntry("Copy link", .copyLink(url))]
@@ -453,21 +503,44 @@ public enum PopoverLogic {
             let placing = placementEntries(card)
             if !placing.isEmpty { entries += [nil] + placing }
             entries += [nil] + muteEntries(card, login: login, mutes: mutes ?? Mutes.inferred(from: view.cards))
-            entries += [nil, MenuEntry("Dismiss", .dismiss(card: card.id)), nil, MenuEntry("Mark all as read", .markAllRead)]
+            entries += [nil, MenuEntry("Dismiss", .dismiss(card: card.id))]
+            entries += readEntries([card], selected: false, canMarkAllRead: canMarkAllRead)
             return entries
         case .row(let id, _):
-            guard let (row, _) = view.row(id) else { return [] }
+            guard let (row, card) = view.row(id) else { return [] }
             var entries = head(row.url, read: row.id)
             if let actor = row.actor, !actor.isEmpty, actor.lowercased() != login.lowercased() {
                 let muted = (mutes ?? Mutes.inferred(from: view.cards)).contains(.user, actor)
                 entries += [nil, MenuEntry((muted ? "Unmute @" : "Mute @") + actor, muted ? .unmute(.user, actor) : .mute(.user, actor))]
             }
-            entries += [nil, MenuEntry("Mark all as read", .markAllRead)]
+            // The right click has read the row already: the pull request
+            // item shows while another row of its card is unread.
+            entries += readEntries([card], selected: false, canMarkAllRead: canMarkAllRead)
             return entries
         case .section, .moreRows, .olderActivity, .lessRows, .more:
             return []
         }
     }
+
+    /// The menus' last group: the pull request item while one of `cards`
+    /// has an unread row (`selected`: the multi-card menu's wording), `Mark
+    /// tab as read` while the tab has a colored one. The labels name what
+    /// they read. Items that would do nothing are left out, not dimmed, as
+    /// context menus do (DESIGN.md, "Keyboard", "Mouse").
+    public static func readEntries(_ cards: [Card], selected: Bool, canMarkAllRead: Bool) -> [MenuEntry?] {
+        var group: [MenuEntry] = []
+        let unread = cards.filter { $0.rows.contains(where: \.unread) }.map(\.id)
+        if !unread.isEmpty {
+            let title = selected ? "Mark selected pull requests as read" : "Mark this pull request as read"
+            group.append(MenuEntry(title, .markRead(cards: unread)))
+        }
+        if canMarkAllRead { group.append(MenuEntry(tabReadTitle, .markAllRead)) }
+        return group.isEmpty ? [] : [nil] + group
+    }
+
+    /// The tab-wide read's name in the menus (DESIGN.md, "Keyboard",
+    /// "Mouse").
+    public static let tabReadTitle = "Mark tab as read"
 
     /// Move to …, Remove from …, Add to … for the card's placement, Done
     /// included; your own PR is never removed from Mine nor added to Review.
@@ -765,7 +838,59 @@ public struct ActivationSwitch: Equatable {
     }
 }
 
+/// A menu bar icon of the app: an account's, or the one shown with no
+/// account.
+public enum StatusIcon: Equatable, Sendable {
+    case account(String)
+    case noAccounts
+}
+
+/// DESIGN.md, "Surface form": with the popover shown, macOS can make the
+/// app stop being active when a press on a menu bar icon begins, before
+/// the press reaches the app. The popover closes then; that close is the
+/// press's. The icon's action that follows reads the state before the
+/// press: on the icon of the popover that closed it does nothing more (the
+/// popover is not opened again); on another icon it acts as the table
+/// says. No action comes when the press does not reach the app or is
+/// released off the icon: the mark ends once the buttons are up.
+public struct IconPressClose: Equatable {
+    /// Whose popover closed, and the icon under the press.
+    public private(set) var closed: StatusIcon?
+    public private(set) var pressed: StatusIcon?
+
+    public init() {}
+
+    /// A close is waiting for the action of the pressed icon.
+    public var pending: Bool { pressed != nil }
+
+    /// The popover of `popover` closed because the app stopped being
+    /// active; `pressedIcon` is the icon under a mouse button held down
+    /// then, nil when no button was down or it was off the icons.
+    public mutating func closed(popover: StatusIcon, pressedIcon: StatusIcon?) {
+        closed = pressedIcon == nil ? nil : popover
+        pressed = pressedIcon
+    }
+
+    /// The action of `icon`: true when the press closed that icon's own
+    /// popover, so the action does nothing more. The mark ends.
+    public mutating func action(on icon: StatusIcon) -> Bool {
+        defer { closed = nil; pressed = nil }
+        return pressed == icon && closed == icon
+    }
+
+    /// No action came: the mark ends.
+    public mutating func expire() {
+        closed = nil
+        pressed = nil
+    }
+}
+
 extension SurfaceRules {
+
+    /// The icon under `point` (screen coordinates), nil when none.
+    public static func icon(at point: CGPoint, frames: [(icon: StatusIcon, frame: CGRect)]) -> StatusIcon? {
+        frames.first { $0.frame.contains(point) }?.icon
+    }
 
     /// The app's icon shows when there is no account (DESIGN.md,
     /// "Screens").

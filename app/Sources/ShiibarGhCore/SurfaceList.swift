@@ -66,6 +66,9 @@ public final class SurfaceListModel: ObservableObject {
     @Published public private(set) var showingDismissed = false
     /// Whether the search field has the keyboard.
     @Published public var searchFocused = false
+    /// The tab row's width without wrapping, as laid out (the app's tab
+    /// row): a window is never narrower (DESIGN.md, "Minimum width").
+    public var onTabRowWidth: ((Double) -> Void)?
     @Quiet public private(set) var selection: SelectionItem? = nil { didSet { refreshChrome(); selectionMoved() } }
     /// Cards whose rows show past the newest three: the account's, kept
     /// (DESIGN.md, "Rows in a card"), mirrored here for the list.
@@ -224,11 +227,16 @@ public final class SurfaceListModel: ObservableObject {
         showingDismissed ? .none : Listing.hiddenUnread(data.cards, tab: tab, filter: filter)
     }
 
-    /// Every status toggle of the Filter that shows is off: the list is
-    /// empty and its `Nothing matches` offers `Reset` (DESIGN.md, "Filter",
-    /// "First run, failure and empty"). An empty Dismissed list says `No
-    /// dismissed pull requests`, without `Reset`.
-    public var offersFilterReset: Bool { rowFilter.hidesEveryStatus && emptyText == EmptyState.nothingMatches }
+    /// `Nothing matches` offers `Reset`: setting the Filter that shows back
+    /// to its defaults would show a card the search text matches; Reset
+    /// keeps the text, so without such a card it would show nothing
+    /// (DESIGN.md, "Filter", "First run, failure and empty").
+    public var offersFilterReset: Bool {
+        guard emptyText == EmptyState.nothingMatches, !rowFilter.isDefault else { return false }
+        return showingDismissed
+            ? Listing.dismissedResetReveals(cards: data.cards, search: search)
+            : Listing.resetReveals(tab: tab, cards: data.cards, search: search, labels: app.showLabels)
+    }
 
     /// The Group button at the right end of the Filter row: All only, not
     /// while the Dismissed list shows (DESIGN.md, "All", "Group menu"). It
@@ -471,22 +479,32 @@ public final class SurfaceListModel: ObservableObject {
         PopoverLogic.items(view)
     }
 
+    /// The surface shows the list and the search field: not while the
+    /// account has no owner or the database cannot be read (DESIGN.md,
+    /// "Keyboard").
+    public var showsList: Bool {
+        SurfaceRules.content(account: data.account, dbUnreadable: app.dbUnreadable) == .list
+    }
+
     public var hints: [KeyHint] {
+        // A confirmation sheet takes only ⏎ and Esc, which its buttons show.
+        if confirming { return [] }
+        if searchFocused { return PopoverLogic.searchHints(hasText: !search.isEmpty, hasItems: !items.isEmpty) }
         guard multiple else { return PopoverLogic.hints(selection: selection, view: view) }
         if showingDismissed { return PopoverLogic.multipleDismissedHints }
         return PopoverLogic.multipleHints(
-            tab: tab, canReorder: reorderSection != nil, canToggle: selectedInOrder.contains { !$0.rows.isEmpty }
+            tab: tab, canReorder: canReorderSelected, canToggle: selectedInOrder.contains { !$0.rows.isEmpty }
         )
     }
 
-    /// The rows ⇧R and Mark all as read send.
+    /// The rows ⇧R and Mark tab as read send.
     public var rowsToRead: [String] {
         showingDismissed
             ? [] : Listing.rowsToRead(tab: tab, cards: data.cards)
     }
 
-    /// Mark all as read can be pressed: an unread row in the tab, and not
-    /// the Dismissed list (DESIGN.md, "Screens").
+    /// Mark tab as read can be pressed: a colored unread row in the tab, and
+    /// not the Dismissed list (DESIGN.md, "Screens").
     public var canMarkAllRead: Bool { !rowsToRead.isEmpty }
 
     /// Whether a card of the tabs shows its rows (the account's).
@@ -561,7 +579,6 @@ public final class SurfaceListModel: ObservableObject {
         guard !showingDismissed else { return }
         resetLinger()
         showingDismissed = true
-        searchFocused = false
         clearSelectedCards()
         selection = nil
     }
@@ -578,7 +595,6 @@ public final class SurfaceListModel: ObservableObject {
     public func closeDismissedList() {
         guard showingDismissed else { return }
         showingDismissed = false
-        searchFocused = false
         clearSelectedCards()
         selection = nil
         resetLinger()
@@ -707,12 +723,15 @@ public final class SurfaceListModel: ObservableObject {
             let moves = items.filter { $0.operation != .dismiss }.map { MenuEntry($0.title, .multi($0.operation)) }
             var entries: [MenuEntry?] = [MenuEntry("Copy link", .copyLinks)]
             if !moves.isEmpty { entries += [nil] + moves }
-            entries += [nil, MenuEntry("Dismiss", .multi(.dismiss)), nil, MenuEntry("Mark all as read", .markAllRead)]
+            entries += [nil, MenuEntry("Dismiss", .multi(.dismiss))]
+            entries += PopoverLogic.readEntries(cards, selected: true, canMarkAllRead: canMarkAllRead)
             return entries
         }
         select(item)
         if data.mutes == nil { data.loadMutes() }
-        return PopoverLogic.menu(for: item, view: view, login: data.account?.login ?? "", mutes: data.mutes)
+        return PopoverLogic.menu(
+            for: item, view: view, login: data.account?.login ?? "", mutes: data.mutes, canMarkAllRead: canMarkAllRead
+        )
     }
 
     /// The confirmation sheet's `Dismiss` (⏎) or `Cancel` (Esc): only the
@@ -845,6 +864,9 @@ public final class SurfaceListModel: ObservableObject {
     public func press(_ key: Key) {
         // A confirmation sheet shows: the list takes no input.
         guard !confirming else { return }
+        // No list and no search field show (no owner, an unreadable
+        // database): nothing for these keys to act on.
+        guard showsList else { return }
         switch key {
         case .up, .down:
             // With several cards: from the edge of the selection, to the
@@ -903,10 +925,9 @@ public final class SurfaceListModel: ObservableObject {
         }
     }
 
-    /// Esc or ↓ in the search field (DESIGN.md, "Search field"): Esc clears
-    /// the text, if any, and both go back to the list. The popover stays.
-    public func leaveSearch(clearing: Bool) {
-        if clearing { setSearch("") }
+    /// ↓, or Esc in an empty field, in the search field (DESIGN.md,
+    /// "Search field"): back to the list; the text stays. The popover stays.
+    public func leaveSearch() {
         searchFocused = false
     }
 
@@ -920,9 +941,9 @@ public final class SurfaceListModel: ObservableObject {
     /// "Screens", "Search field").
     public var showsSearchClear: Bool { !search.isEmpty }
 
-    /// The clear button pressed: the text of what shows (the tab's, or the
-    /// Dismissed list's) goes, and the search field keeps (or takes) the
-    /// keyboard. Esc in the field clears and goes back to the list instead.
+    /// The clear button pressed, or Esc in the field with text: the text of
+    /// what shows (the tab's, or the Dismissed list's) goes, and the search
+    /// field keeps (or takes) the keyboard.
     public func clearSearch() {
         setSearch("")
         searchFocused = true
@@ -1004,6 +1025,9 @@ public final class SurfaceListModel: ObservableObject {
             if let pr = data.cards.first(where: { $0.id == card })?.pr { reveal(pr: pr) }
         case .markAllRead:
             data.markRead(rowsToRead)
+        case .markRead(let ids):
+            let cards = Set(ids)
+            data.markRead(data.cards.filter { cards.contains($0.id) }.flatMap(\.rows).filter(\.unread).map(\.id))
         }
     }
 
@@ -1069,6 +1093,13 @@ public final class SurfaceListModel: ObservableObject {
         return sections.first { $0.key == key }
     }
 
+    /// ⌥↑ or ⌥↓ moves the selected cards one way or the other: the hint
+    /// shows only then (DESIGN.md, "Keyboard").
+    var canReorderSelected: Bool {
+        guard let section = reorderSection else { return false }
+        return [true, false].contains { !MultiRules.reorder(selectedInOrder, up: $0, in: section, all: data.cards).isEmpty }
+    }
+
     /// ⌥↑ or ⌥↓ with several cards selected: they move together, when
     /// those not in Done are all in one section.
     private func reorderSelected(up: Bool) {
@@ -1089,6 +1120,8 @@ public final class SurfaceListModel: ObservableObject {
     /// shown (dismissed, gone) only opens the tab (DESIGN.md, "macOS
     /// notifications").
     public func reveal(pr: String, waitForList: Bool = true) {
+        // The card is selected: the keys go to the list.
+        searchFocused = false
         confirmingDismiss = nil
         confirmingRemove = nil
         closeDismissedList()
@@ -1230,12 +1263,6 @@ public final class SurfaceListModel: ObservableObject {
 
     // MARK: Open and closed
 
-    /// The surface opened: the search field does not take the keyboard
-    /// (DESIGN.md, "Search field"); ⌘F moves there.
-    func opened() {
-        searchFocused = false
-    }
-
     /// Counts the times the surface closed (the popover, or the window):
     /// the list's scroll positions of each tab are kept while it stays the
     /// same (DESIGN.md, "Scroll position").
@@ -1264,6 +1291,9 @@ public final class SurfaceListModel: ObservableObject {
     private func end() {
         openings += 1
         showingDismissed = false
+        // The next opening starts out of the search field (DESIGN.md,
+        // "Search field"); a window that only lost the focus does not end,
+        // and keeps where its focus was (DESIGN.md, "Surface form").
         searchFocused = false
         confirmingDismiss = nil
         confirmingRemove = nil

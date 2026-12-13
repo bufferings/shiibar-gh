@@ -215,4 +215,34 @@ final class TabRowTests: XCTestCase {
         window.makeFirstResponder(view)
         XCTAssertFalse(window.firstResponder === view)
     }
+    /// DESIGN.md, "Minimum width": the row reports its width without
+    /// wrapping for the counts it shows (every name as if selected, so
+    /// choosing a tab does not change it), at least the row's own ideal
+    /// width; at a narrower width the names and counts still do not wrap.
+    func testTheRowReportsItsWidthWithoutWrapping() {
+        let counts: [(String, [ListTab: Int], Int)] = [
+            ("none", [:], 0), ("observed", [.all: 151, .review: 59, .mine: 44], 20),
+            ("four digits", [.all: 8888, .review: 8888, .mine: 8888], 8888),
+        ]
+        for k: CGFloat in [0.75, 1, 1.5] {
+            for (name, tabs, dismissed) in counts {
+                let state = Derived<TabRowState>([]) {
+                    TabRowState(tab: .review, showingDismissed: false, counts: tabs, compact: false, dismissedCount: dismissed)
+                }
+                let list = list()
+                var reported: CGFloat = 0
+                list.onTabRowWidth = { reported = CGFloat($0) }
+                let ideal = NSHostingView(rootView: TabRow(list: list, state: state).environment(\.textScale, k).fixedSize())
+                ideal.layoutSubtreeIfNeeded()
+                let one = ideal.fittingSize
+                // The window rounds the reported width up (Surfaces.swift).
+                XCTAssertGreaterThanOrEqual(reported.rounded(.up), one.width - 0.5, "\(name) at \(k)")
+                XCTAssertLessThanOrEqual(reported, one.width + 4 * k, "\(name) at \(k): only the bold names add")
+                XCTAssertLessThanOrEqual(reported, 460 * k, "\(name) at \(k): the popover is wider")
+                let narrow = NSHostingView(rootView: TabRow(list: list, state: state).environment(\.textScale, k).frame(width: 300 * k))
+                narrow.layoutSubtreeIfNeeded()
+                XCTAssertEqual(narrow.fittingSize.height, one.height, accuracy: 0.5, "\(name) at \(k): one line even when narrower")
+            }
+        }
+    }
 }

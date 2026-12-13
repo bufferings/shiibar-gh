@@ -432,10 +432,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(view.data.search(.dismissed), "")
         XCTAssertEqual(view.data.search(.tab(.review)), "keep", "the tab's text stays")
         XCTAssertTrue(view.searchFocused)
-        // Esc in the field clears and goes back to the list instead.
-        view.setSearch("x")
-        view.leaveSearch(clearing: true)
-        XCTAssertEqual(view.search, "")
+        view.leaveSearch()
         XCTAssertFalse(view.searchFocused)
     }
 
@@ -589,12 +586,23 @@ final class AppModelTests: XCTestCase {
         view.openTab(.review)
         let menu = view.rightClick(.row(id: "A", card: "T1"))
         XCTAssertEqual(view.selection, .row(id: "A", card: "T1"))
-        XCTAssertEqual(menu.compactMap { $0?.title }, ["Open on GitHub", "Copy link", "Mute @al", "Mark all as read"])
+        XCTAssertEqual(menu.compactMap { $0?.title }, ["Open on GitHub", "Copy link", "Mute @al", "Mark this pull request as read", "Mark tab as read"],
+                       "the folded row D of the card is still unread")
         view.perform(.copyLink("https://github.com/c/A"))
         await settle()
         XCTAssertEqual(calls("read"), ["read A"])
         XCTAssertEqual(calls("mutes_get"), ["mutes_get example-work"], "a row's menu reads the mutes once")
         XCTAssertEqual(copier.copied, ["https://github.com/c/A"])
+    }
+
+    /// The right-click reads the row before the menu is made: on a card
+    /// whose only unread row it was, the pull request item does not show.
+    func testARowMenuLeavesOutThePullRequestItemWhenTheRowWasTheLastUnread() async {
+        let view = await loaded()
+        view.openTab(.mine)
+        let menu = view.rightClick(.row(id: "m1", card: "M1"))
+        XCTAssertEqual(menu.compactMap { $0?.title }, ["Open on GitHub", "Copy link"],
+                       "m1 was the card's and the tab's only unread row")
     }
 
     func testMarkAllAsReadSendsTheRowsOfTheTab() async {
@@ -608,8 +616,8 @@ final class AppModelTests: XCTestCase {
         view.perform(.markAllRead)
         await settle()
         XCTAssertEqual(
-            calls("read"), ["read m1", "read A,D,t6,t7"],
-            "every unread row of the tab, muted cards the Filter hides and cards the search hides too"
+            calls("read"), ["read m1", "read A,D,t7"],
+            "every colored unread row of the tab, the mention on a muted card the Filter hides and cards the search hides too; not t6, gray"
         )
         XCTAssertFalse(api.calls.contains { $0.hasPrefix("read_all") })
     }
@@ -680,12 +688,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(view.search, "", "Mine has its own")
         view.openTab(.all)
         XCTAssertEqual(view.search, "retry")
-        view.leaveSearch(clearing: false)
+        view.leaveSearch()
         XCTAssertFalse(view.searchFocused)
         XCTAssertEqual(view.search, "retry", "↓ keeps the text")
         view.searchFocused = true
-        view.leaveSearch(clearing: true)
+        view.clearSearch()
         XCTAssertEqual(view.search, "", "Esc clears it")
+        XCTAssertTrue(view.searchFocused, "and stays in the field")
         view.setSearch("x")
         model.surfaceClosed(.popover, account: "1000001")
         XCTAssertEqual(view.search, "x", "closing the popover keeps it")
@@ -696,6 +705,164 @@ final class AppModelTests: XCTestCase {
         view.setSearch("")
         XCTAssertEqual(view.search, "", "the clear button empties it")
         XCTAssertEqual(UIStateStore(defaults: defaults).searches(account: "1000001"), [:], "nothing left saved")
+    }
+
+    /// DESIGN.md, "Surface form": a window that loses the focus and takes
+    /// it back keeps the search field's focus; closing it leaves the field.
+    func testAWindowTakingTheFocusBackKeepsTheSearchFieldsFocus() async {
+        let popover = await loaded()
+        let window = popover.data.list(.window)
+        model.surfaceDisplayed(.window, account: "1000001", true)
+        model.surfaceOpened(.window, account: "1000001")
+        window.searchFocused = true
+        model.surfaceClosed(.window, account: "1000001")
+        model.surfaceOpened(.window, account: "1000001")
+        XCTAssertTrue(window.searchFocused, "another app took the focus, then the window")
+        model.surfaceDisplayed(.window, account: "1000001", false)
+        XCTAssertFalse(window.searchFocused, "the window closed")
+    }
+
+    /// DESIGN.md, "Search field" and "Keyboard": with no item in the list, ↓
+    /// in the search field stays there, and no hint offers ↓ or ↑↓.
+    func testWithNoItemTheArrowsAreNotOffered() async {
+        let view = await loaded()
+        view.setSearch("zzz-no-such-text")
+        XCTAssertTrue(view.items.isEmpty)
+        view.searchFocused = true
+        XCTAssertEqual(view.hints, [KeyHint("esc", "Clear")])
+        let down = KeyPress(keyCode: KeyPress.downArrow)
+        XCTAssertEqual(KeyRules.decide(down, inSearch: true, hasSearchText: true, hasItems: false), .pass)
+        XCTAssertEqual(KeyRules.decide(down, inSearch: true, hasSearchText: true, hasItems: true), .leaveSearch)
+        view.leaveSearch()
+        XCTAssertFalse(view.hints.contains { $0.text == "Move" })
+        view.setSearch("")
+        XCTAssertTrue(view.hints.contains { $0.text == "Move" })
+    }
+
+    /// DESIGN.md, "Keyboard": with no item, the list side still offers ⇧R
+    /// and ⌘F, and the search field with no text offers Esc to go there
+    /// (the key itself: `SelectionKeyTests`).
+    func testAnEmptyListOffersMarkAllReadAndSearchAndTheFieldOffersEscList() async {
+        let view = await loaded()
+        view.setSearch("zzz-no-such-text")
+        XCTAssertEqual(view.hints, [KeyHint("\u{21E7}R", "Mark tab read"), KeyHint("\u{2318}F", "Search")])
+        view.searchFocused = true
+        view.setSearch("")
+        view.toggleStatus(.open)
+        view.toggleStatus(.draft)
+        view.toggleStatus(.merged)
+        view.toggleStatus(.closed)
+        XCTAssertTrue(view.items.isEmpty)
+        XCTAssertEqual(view.hints, [KeyHint("esc", "List")])
+    }
+
+    /// No hints while a confirmation sheet shows: only its ⏎ and Esc work.
+    func testNoHintsWhileASheetShows() async {
+        let view = await loaded()
+        view.openTab(.review)
+        view.select(.header(card: "T1"))
+        XCTAssertFalse(view.hints.isEmpty)
+        view.perform(.confirmDismiss(card: "N1"))
+        XCTAssertEqual(view.hints, [])
+        view.answerDismiss(false)
+        XCTAssertFalse(view.hints.isEmpty)
+    }
+
+    /// Opening and closing the Dismissed list keep the search field's
+    /// focus, as switching tabs does.
+    func testTheDismissedListKeepsTheSearchFieldsFocus() async {
+        let view = await loaded()
+        view.searchFocused = true
+        view.openTab(.review)
+        XCTAssertTrue(view.searchFocused)
+        view.openDismissedList()
+        XCTAssertTrue(view.searchFocused)
+        view.closeDismissedList()
+        XCTAssertTrue(view.searchFocused)
+        view.openDismissedList()
+        view.press(.tab(.mine))
+        XCTAssertTrue(view.searchFocused, "⌘3 from the Dismissed list")
+        XCTAssertFalse(view.showingDismissed)
+    }
+
+    /// With no owner the surface shows no list and no search field: ⌘F,
+    /// ⌘1–3 and ⌘A do nothing.
+    func testWithNoListTheListKeysDoNothing() async {
+        let view = model.viewModel("200001").list(.popover)
+        XCTAssertFalse(view.showsList)
+        view.press(.find)
+        XCTAssertFalse(view.searchFocused)
+        let tab = view.tab
+        view.press(.tab(tab == .mine ? .all : .mine))
+        XCTAssertEqual(view.tab, tab)
+        let shown = await loaded()
+        XCTAssertTrue(shown.showsList)
+    }
+
+    /// `⌥↑↓ Reorder` only while ⌥↑ or ⌥↓ moves the card, one card or
+    /// several: not for a card alone among the section's cards shown.
+    func testReorderIsOfferedOnlyWhenItMoves() async {
+        let view = await loaded()
+        view.openTab(.review)
+        guard let section = view.sections.first(where: { $0.accepts && !$0.isDone && $0.matching.count > 1 }),
+              let first = section.matching.first else { return XCTFail("a section with two cards") }
+        view.select(.header(card: first.id))
+        XCTAssertTrue(view.hints.contains { $0.text == "Reorder" })
+        view.setSearch(first.title)
+        XCTAssertEqual(view.sections.first(where: { $0.key == section.key })?.matching.map(\.id), [first.id])
+        XCTAssertFalse(view.hints.contains { $0.text == "Reorder" }, "alone after the search")
+        view.press(.reorder(up: false))
+        await settle()
+        XCTAssertEqual(calls("place"), [], "and the key does nothing")
+        view.setSearch("")
+        view.click(card: section.matching[1].id, extent: .toggle)
+        XCTAssertEqual(view.selectedCards.cards.count, 2)
+        XCTAssertEqual(view.hints.contains { $0.text == "Reorder" }, section.matching.count > 2,
+                       "two cards selected: they move past a third one only")
+        for card in section.matching.dropFirst(2) { view.click(card: card.id, extent: .toggle) }
+        XCTAssertEqual(Set(view.selectedCards.cards), Set(section.matching.map(\.id)))
+        XCTAssertFalse(view.hints.contains { $0.text == "Reorder" }, "every card of the section selected: nothing to pass")
+    }
+
+    /// Mark tab as read leaves gray rows: with only those left, it cannot be
+    /// pressed nor is it in the menus, and the pull request item still
+    /// reads them.
+    func testGrayRowsStayForTheTabAndGoWithTheirCard() async {
+        api.appliesReads = true
+        let view = await loaded()
+        view.openTab(.review)
+        view.perform(.markAllRead)
+        await settle()
+        guard let gray = view.data.cards.first(where: { $0.tab == .review && $0.rows.contains(where: \.isGrayUnread) }) else {
+            return XCTFail("a Review card with a gray unread row")
+        }
+        XCTAssertFalse(view.canMarkAllRead, "only gray rows left")
+        XCTAssertFalse(PopoverLogic.readEntries([gray], selected: false, canMarkAllRead: view.canMarkAllRead).compactMap { $0?.title }
+            .contains(PopoverLogic.tabReadTitle))
+        api.clearCalls()
+        view.perform(.markRead(cards: [gray.id]))
+        await settle()
+        XCTAssertEqual(calls("read "), ["read " + gray.rows.filter(\.unread).map(\.id).joined(separator: ",")])
+        XCTAssertFalse(view.data.cards.first { $0.id == gray.id }!.rows.contains(where: \.unread))
+    }
+
+    /// The pull request item reads every unread row of the card, those
+    /// folded under `+ N more` too, and no other card's.
+    func testMarkAsReadReadsTheCardOnly() async {
+        api.appliesReads = true
+        let view = await loaded()
+        view.openTab(.review)
+        guard let card = view.data.cards.first(where: { c in c.rows.filter(\.unread).count > 1 }) else {
+            return XCTFail("a card with two unread rows")
+        }
+        let others = view.data.cards.filter { $0.id != card.id }.flatMap(\.rows).filter(\.unread).map(\.id)
+        let mine = card.rows.filter(\.unread).map(\.id)
+        XCTAssertTrue(card.rows.dropFirst(Listing.rowsShown).contains(where: \.unread), "an unread row folded under + N more")
+        view.perform(.markRead(cards: [card.id]))
+        await settle()
+        XCTAssertEqual(calls("read "), ["read " + mine.joined(separator: ",")])
+        XCTAssertFalse(view.data.cards.first { $0.id == card.id }!.rows.contains(where: \.unread))
+        XCTAssertEqual(view.data.cards.filter { $0.id != card.id }.flatMap(\.rows).filter(\.unread).map(\.id), others)
     }
 
     /// DESIGN.md, "Search field": the search text is kept like the Filter:
@@ -987,7 +1154,11 @@ final class AppModelTests: XCTestCase {
     /// daemon (DESIGN.md, "Wire format").
     func testOpeningReadsTheListAtOnce() async throws {
         let list = model.viewModel("1000001").list(.popover)
+        // Closed with the keyboard in the search field.
+        model.surfaceOpened(.popover, account: "1000001")
         list.searchFocused = true
+        model.surfaceClosed(.popover, account: "1000001")
+        await settle()
         api.clearCalls()
         model.surfaceDisplayed(.popover, account: "1000001", true, opening: true)
         model.surfaceOpened(.popover, account: "1000001")

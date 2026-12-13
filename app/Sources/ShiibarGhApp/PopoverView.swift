@@ -146,7 +146,7 @@ final class SurfaceState {
     let search: Derived<SearchRowState>
     let filterRow: Derived<FilterRowState>
     let dismissed: Derived<DismissedHeadingState>
-    /// Mark all as read can be pressed.
+    /// Mark tab as read can be pressed.
     let markAllRead: Derived<Bool>
     /// What the confirmation sheet asks about while it shows: a card's ×
     /// or `Dismiss all`, or Remove from Dismissed in the Dismissed list.
@@ -521,7 +521,7 @@ struct Header: View {
     var refreshing: Bool
     var actions: SurfaceActions
     var refresh: () -> Void
-    /// Mark all as read: whether it can be pressed now, and its action.
+    /// Mark tab as read: whether it can be pressed now, and its action.
     var markAllRead: Derived<Bool>?
     var markAll: () -> Void = {}
     @Environment(\.textScale) var k
@@ -604,8 +604,8 @@ struct Header: View {
 
     enum Slot: Hashable { case markRead, refresh, openWindow, openPopover, pin, settings, more }
 
-    /// DESIGN.md, "Screens", "Open in window": the popover has Mark all as
-    /// read, Refresh, Open in window, Settings, ⌄; the window has Mark all
+    /// DESIGN.md, "Screens", "Open in window": the popover has Mark tab as
+    /// read, Refresh, Open in window, Settings, ⌄; the window has Mark tab
     /// as read, Refresh, Open in popover, the pin, Settings, ⌄.
     static func buttons(surface: Surface, canOpenWindow: Bool) -> [Slot] {
         switch surface {
@@ -767,13 +767,13 @@ private struct RefreshIcon: View {
     }
 }
 
-/// Mark all as read (DESIGN.md, "Screens", "Mark all as read button";
+/// Mark tab as read (DESIGN.md, "Screens", "Mark tab as read button";
 /// Main.html `.iconbtn.mread`): two offset checks, left of Refresh, as ⇧R.
 /// While no row in ⇧R's range is unread, and while the Dismissed list
 /// shows, it takes no press and shows at 40% opacity, as Refresh does while
 /// it runs; the tooltip stays. Never a keyboard focus stop.
 struct MarkAllReadButton: View {
-    static let help = "Mark all as read (\u{21E7}R)"
+    static let help = "Mark tab as read (\u{21E7}R)"
     static let disabledOpacity = RefreshButton.opacityWhileRefreshing
 
     @ObservedObject var state: Derived<Bool>
@@ -934,7 +934,42 @@ struct TabRow: View {
                 .padding(.leading, 6 * k - 2)
         }
         .padding(EdgeInsets(top: 8, leading: 12, bottom: 0, trailing: 12))
+        .background(alignment: .topLeading) { widthProbe }
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.border.color).frame(height: 1) }
+    }
+
+    /// The row's width without wrapping, unseen: every name as if selected
+    /// (bold), so choosing a tab does not change it, and the right end's
+    /// controls. A window is never narrower (DESIGN.md, "Open in window",
+    /// "Minimum width").
+    var widthProbe: some View {
+        HStack(alignment: Self.line, spacing: 2) {
+            ForEach(ListTab.allCases, id: \.self) { tab in
+                tabLabel(tab, on: true, count: state.value.counts[tab] ?? 0)
+            }
+            // Zero wide here, but spaced like the row's own spacer.
+            Spacer(minLength: 0)
+            // The switch's size only: no second live control (an NSView
+            // with its own tracking and accessibility) under the row.
+            Color.clear.frame(width: ModeSwitchLayout(k: k).size.width, height: ModeSwitchLayout(k: k).size.height)
+            dismissedLabel(open: false, count: state.value.dismissedCount)
+                .padding(.leading, 6 * k - 2)
+        }
+        .padding(.horizontal, 12)
+        .fixedSize()
+        .hidden()
+        .accessibilityHidden(true)
+        .background(GeometryReader { geometry in
+            Color.clear.preference(key: TabRowWidthKey.self, value: geometry.size.width)
+        })
+        .onPreferenceChange(TabRowWidthKey.self) { [list] width in
+            MainActor.assumeIsolated { list.onTabRowWidth?(width) }
+        }
+    }
+
+    struct TabRowWidthKey: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
     }
 
     func tabButton(_ tab: ListTab) -> some View {
@@ -943,29 +978,36 @@ struct TabRow: View {
         let on = tab == value.tab && !value.showingDismissed
         let count = value.counts[tab] ?? 0
         return Button { list.openTab(tab) } label: {
-            HStack(spacing: 5 * k) {
-                Text(tab.title)
-                    .font(.system(size: 12 * k, weight: on ? .semibold : .regular))
-                    .foregroundColor(on ? Palette.text.color : Palette.secondary.color)
-                    .alignmentGuide(Self.line) { $0[VerticalAlignment.center] }
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 10 * k, weight: .bold))
-                        .foregroundColor(Palette.control.color)
+            tabLabel(tab, on: on, count: count)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(on ? Palette.tabLine(key: activeState == .key).color : .clear).frame(height: 2)
                 }
-            }
-            // 8·k below the names sets the row's bottom line: the display
-            // mode switch, centered on the names, keeps 3.5 points of room
-            // above the line at text size 12 (DESIGN.md, "Constants").
-            .padding(EdgeInsets(top: 4 * k, leading: 10, bottom: 8 * k, trailing: 10))
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(on ? Palette.tabLine(key: activeState == .key).color : .clear).frame(height: 2)
-            }
-            .contentShape(Rectangle())
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(count > 0 ? "\(tab.title), \(count) unread" : tab.title)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// A tab's name and count: never wrapped nor shrunk (DESIGN.md,
+    /// "Screens").
+    func tabLabel(_ tab: ListTab, on: Bool, count: Int) -> some View {
+        HStack(spacing: 5 * k) {
+            Text(tab.title)
+                .font(.system(size: 12 * k, weight: on ? .semibold : .regular))
+                .foregroundColor(on ? Palette.text.color : Palette.secondary.color)
+                .alignmentGuide(Self.line) { $0[VerticalAlignment.center] }
+            if count > 0 {
+                Text("\(count)")
+                    .font(.system(size: 10 * k, weight: .bold))
+                    .foregroundColor(Palette.control.color)
+            }
+        }
+        .fixedSize()
+        // 8·k below the names sets the row's bottom line: the display
+        // mode switch, centered on the names, keeps 3.5 points of room
+        // above the line at text size 12 (DESIGN.md, "Constants").
+        .padding(EdgeInsets(top: 4 * k, leading: 10, bottom: 8 * k, trailing: 10))
     }
 
     /// Detailed and Compact (DESIGN.md, "Compact"): the display mode as a
@@ -976,6 +1018,20 @@ struct TabRow: View {
         }
     }
 
+    /// The board's `.dbtn` (22 points high, 6 of room at the sides, 4
+    /// between the icon and the count), scaled with the text; never wrapped.
+    func dismissedLabel(open: Bool, count: Int, color: Color = Palette.secondary.color) -> some View {
+        HStack(spacing: 4 * k) {
+            IconView(icon: BoardIcons.dismissedBox, size: 14 * k, color: color)
+            if count > 0 {
+                Text("\(count)").font(.system(size: 11 * k)).foregroundColor(color)
+            }
+        }
+        .fixedSize()
+        .padding(.horizontal, 6 * k)
+        .frame(height: 22 * k)
+    }
+
     var dismissedButton: some View {
         let open = state.value.showingDismissed
         let count = state.value.dismissedCount
@@ -984,18 +1040,9 @@ struct TabRow: View {
         // "Colors", "On and selected buttons").
         let color = open ? Palette.onGlyph(key: activeState == .key).color : Palette.secondary.color
         return Button { open ? list.closeDismissedList() : list.openDismissedList() } label: {
-            // The board's `.dbtn` (22 points high, 6 of room at the sides,
-            // 4 between the icon and the count), scaled with the text.
-            HStack(spacing: 4 * k) {
-                IconView(icon: BoardIcons.dismissedBox, size: 14 * k, color: color)
-                if count > 0 {
-                    Text("\(count)").font(.system(size: 11 * k)).foregroundColor(color)
-                }
-            }
-            .padding(.horizontal, 6 * k)
-            .frame(height: 22 * k)
-            .background(RoundedRectangle(cornerRadius: 6 * k).fill(open ? Palette.onFill(key: activeState == .key).color : .clear))
-            .contentShape(Rectangle())
+            dismissedLabel(open: open, count: count, color: color)
+                .background(RoundedRectangle(cornerRadius: 6 * k).fill(open ? Palette.onFill(key: activeState == .key).color : .clear))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .quickHelp("Dismissed")
@@ -1133,9 +1180,43 @@ struct KeyHintsSlot: View {
     }
 }
 
-/// The hint line: wraps to a second line when it does not fit (DESIGN.md,
-/// "Keyboard").
+/// The hint line: wraps when it does not fit, and keeps the height of the
+/// hint list that wraps to the most lines at this width and text size
+/// (`PopoverLogic.reservedHintSets`), so its height does not change with
+/// the selection; a shorter list sits at the top (DESIGN.md, "Keyboard").
 struct KeyHints: View {
+    var hints: [KeyHint]
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ReservedKeyHints()
+            HintFlow(hints: hints)
+        }
+        .font(.system(size: 11 * k))
+        .foregroundColor(Palette.secondary.color)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(EdgeInsets(top: 6, leading: 14, bottom: 8, trailing: 12))
+        .overlay(alignment: .top) { Rectangle().fill(Palette.border.color).frame(height: 1) }
+    }
+
+    @Environment(\.textScale) var k
+}
+
+/// The longest hint lists, laid out unseen: only their height counts. Its
+/// one input is the text size, so a selection change does not redo it.
+struct ReservedKeyHints: View {
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(PopoverLogic.reservedHintSets.enumerated()), id: \.offset) { _, hints in
+                HintFlow(hints: hints)
+            }
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
+}
+
+struct HintFlow: View {
     var hints: [KeyHint]
     @Environment(\.textScale) var k
 
@@ -1153,11 +1234,6 @@ struct KeyHints: View {
                 .fixedSize()
             }
         }
-        .font(.system(size: 11 * k))
-        .foregroundColor(Palette.secondary.color)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(EdgeInsets(top: 6, leading: 14, bottom: 8, trailing: 12))
-        .overlay(alignment: .top) { Rectangle().fill(Palette.border.color).frame(height: 1) }
     }
 }
 

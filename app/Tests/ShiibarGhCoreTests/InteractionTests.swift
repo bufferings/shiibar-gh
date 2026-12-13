@@ -215,6 +215,30 @@ final class MultiRulesTests: XCTestCase {
 }
 
 final class SelectionKeyTests: XCTestCase {
+    /// While an input method composes text in the search field, it takes
+    /// every key but ⌘Q (Esc cancels, the arrows choose, ⏎ commits), the
+    /// confirmation sheet's ⏎ and Esc too.
+    func testTheInputMethodTakesTheKeysWhileComposing() {
+        let keys = [
+            KeyPress(keyCode: KeyPress.escape), KeyPress(keyCode: KeyPress.downArrow), KeyPress(keyCode: KeyPress.upArrow),
+            KeyPress(keyCode: KeyPress.returnKey), KeyPress(keyCode: KeyPress.enter), KeyPress(keyCode: KeyPress.delete),
+            KeyPress(characters: "f", modifiers: [.command]), KeyPress(characters: "r", modifiers: [.command]),
+            KeyPress(characters: "1", modifiers: [.command]), KeyPress(characters: "=", modifiers: [.command]),
+            KeyPress(characters: "a", modifiers: [.command]), KeyPress(characters: "c", modifiers: [.command]),
+            KeyPress(characters: "R", modifiers: [.shift]), KeyPress(characters: "d"),
+        ]
+        for key in keys {
+            for hasText in [false, true] {
+                XCTAssertEqual(KeyRules.decide(key, inSearch: true, hasSearchText: hasText, composing: true), .pass, "\(key)")
+                XCTAssertEqual(KeyRules.decide(key, inSearch: true, hasSearchText: hasText, confirming: true, composing: true), .pass,
+                               "\(key) with a sheet")
+            }
+        }
+        XCTAssertEqual(KeyRules.decide(KeyPress(characters: "q", modifiers: [.command]), inSearch: true, hasSearchText: false, composing: true), .quit)
+        XCTAssertEqual(KeyRules.decide(KeyPress(keyCode: KeyPress.escape), inSearch: true, hasSearchText: false), .leaveSearch,
+                       "committed: the field's own rule")
+    }
+
     func testSelectionKeysAndEsc() {
         let esc = KeyPress(keyCode: KeyPress.escape)
         let space = KeyPress(keyCode: 49, characters: " ")
@@ -229,7 +253,12 @@ final class SelectionKeyTests: XCTestCase {
         XCTAssertEqual(KeyRules.decide(esc, inSearch: false, hasSearchText: false, hasSelection: true), .key(.clearSelection))
         XCTAssertEqual(KeyRules.decide(esc, inSearch: false, hasSearchText: false), .pass)
         XCTAssertEqual(KeyRules.decide(esc, inSearch: false, hasSearchText: false, inDismissed: true, hasSelection: true), .key(.back))
-        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: true, hasSelection: true), .leaveSearch(clearing: true))
+        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: true, hasSelection: true), .clearSearch)
+        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: false), .leaveSearch)
+        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: false, hasItems: false), .leaveSearch,
+                       "an empty list too: Esc there closes the popover or goes back")
+        XCTAssertEqual(KeyRules.decide(KeyPress(keyCode: KeyPress.downArrow), inSearch: true, hasSearchText: false, hasItems: false), .pass,
+                       "↓ has no item to go to")
     }
 }
 
@@ -347,7 +376,8 @@ final class SelectedCardsTests: XCTestCase {
         list.click(card: "T2", extent: .toggle)
         let menu = list.rightClick(.header(card: "T2"))
         XCTAssertEqual(menu.map { $0?.title ?? "-" }, [
-            "Copy link", "-", "Move to Doing", "Move to Waiting", "Move to Done", "Remove from Review", "-", "Dismiss", "-", "Mark all as read",
+            "Copy link", "-", "Move to Doing", "Move to Waiting", "Move to Done", "Remove from Review", "-", "Dismiss", "-", "Mark selected pull requests as read",
+            "Mark tab as read",
         ])
         XCTAssertEqual(list.selectedCards.cards, ["T1", "T2"], "a right click on a selected card keeps the selection")
         list.press(.copy)
@@ -539,7 +569,7 @@ final class SelectedCardsTests: XCTestCase {
         list.select(.header(card: "T2"))
         list.press(.extend(up: false))
         list.press(.extend(up: false))
-        XCTAssertEqual(list.hints.map(\.text), ["Move", "Reorder", "Move to", "Dismiss", "Clear", "Mark all read", "Search"])
+        XCTAssertEqual(list.hints.map(\.text), ["Move", "Reorder", "Move to", "Dismiss", "Clear", "Mark tab read", "Search"])
         list.press(.open)
         XCTAssertTrue(calls("open").isEmpty, "⏎ does nothing with several cards")
         list.press(.down)

@@ -582,9 +582,9 @@ final class PresentationTests: XCTestCase {
             (press(12, "q", [.command]), false, false, .quit, "⌘Q"),
             (press(1, "s", [.option]), false, false, .pass, "⌥S"),
             // In the search field.
-            (esc, true, true, .leaveSearch(clearing: true), "Esc with text clears it and goes back"),
-            (esc, true, false, .leaveSearch(clearing: false), "Esc without text only goes back"),
-            (down, true, true, .leaveSearch(clearing: false), "↓ goes back, text kept"),
+            (esc, true, true, .clearSearch, "Esc with text clears it and stays"),
+            (esc, true, false, .leaveSearch, "Esc without text goes back"),
+            (down, true, true, .leaveSearch, "↓ goes back, text kept"),
             (shiftR, true, false, .pass, "⇧R is typed"),
             (d, true, true, .pass, "D is typed"),
             (press(34, "i"), true, false, .pass, "I is typed in the search field"),
@@ -601,7 +601,7 @@ final class PresentationTests: XCTestCase {
             XCTAssertEqual(KeyRules.decide(key, inSearch: inSearch, hasSearchText: hasText), want, name)
         }
         XCTAssertEqual(KeyRules.decide(esc, inSearch: false, hasSearchText: false, inDismissed: true), .key(.back), "Esc in the Dismissed list")
-        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: true, inDismissed: true), .leaveSearch(clearing: true))
+        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: true, inDismissed: true), .clearSearch)
     }
 
 

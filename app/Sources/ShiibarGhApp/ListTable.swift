@@ -606,7 +606,10 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.dataSource = self
         table.delegate = self
         table.onEndLiveResize = { [weak self] in self?.widthChanged() }
-        table.onEmptyClick = { [weak self] in self?.content.list.clearSelection() }
+        table.onEmptyClick = { [weak self, weak table] in
+            self?.content.list.takeKeys(in: table?.window)
+            self?.content.list.clearSelection()
+        }
         dropLine.isHidden = true
         table.addSubview(dropLine)
 
@@ -664,6 +667,12 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
                 .sink { [weak self] _ in MainActor.assumeIsolated { self?.lookMayChange() } }
                 .store(in: &cancellables)
         }
+        // The search field takes or gives back the keyboard. The look is
+        // worked out again when the change is applied, after the value
+        // changed (`objectWillChange` comes before it).
+        content.list.$searchFocused.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in self?.setNeedsApply() }
+            .store(in: &cancellables)
         content.onDropLine = { [weak self] in self?.placeDropLine() }
         content.table = self
         context.drag.scrollView = scrollView
@@ -1587,3 +1596,16 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 }
 
+
+extension SurfaceListModel {
+    /// A press that selects in the list (an item, a heading, the empty
+    /// part, a right-click) gives the keyboard back to the list from the
+    /// search field, as ↓ there does (DESIGN.md, "Search field"). A press on
+    /// a control in the list leaves the field as it is, and so does any
+    /// press while the list has no item.
+    func takeKeys(in window: NSWindow?) {
+        guard searchFocused, !items.isEmpty else { return }
+        leaveSearch()
+        window?.makeFirstResponder(nil)
+    }
+}

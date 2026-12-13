@@ -158,6 +158,7 @@ class PressView: NSView {
                 }
                 return
             }
+            list.takeKeys(in: window)
             // ⌘-click and ⇧-click (DESIGN.md, "Selection"): the card in or
             // out of the selection, or the range from the anchor.
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
@@ -178,6 +179,7 @@ class PressView: NSView {
                 pressedItem = item
             }
         case .heading(let key):
+            list.takeKeys(in: window)
             if list.click(.control(key + "|heading"), count: count) {
                 list.select(.section(key))
                 list.perform(.toggleSection(key))
@@ -188,7 +190,9 @@ class PressView: NSView {
             if list.click(.control(key + "|fold"), count: count) {
                 list.perform(.toggleMore(key))
             }
-        case .empty, .label:
+        case .label, .empty:
+            // A repository heading of the Dismissed list changes nothing, so
+            // the search field keeps the keys.
             break
         }
     }
@@ -225,6 +229,7 @@ class PressView: NSView {
 
     private func showMenu(_ event: NSEvent) {
         guard let list, let (item, _) = item(at: convert(event.locationInWindow, from: nil)) else { return }
+        list.takeKeys(in: window)
         let entries = list.rightClick(item)
         guard !entries.isEmpty else { return }
         let items: [IconMenuItem?] = entries.map { entry in

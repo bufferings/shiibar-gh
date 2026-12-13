@@ -30,7 +30,7 @@ final class HeaderAndWindowTests: XCTestCase {
     func testTheButtonsOfThePopoverAndTheWindow() {
         XCTAssertEqual(Header.buttons(surface: .popover, canOpenWindow: true), [.markRead, .refresh, .openWindow, .settings, .more])
         XCTAssertEqual(Header.buttons(surface: .window, canOpenWindow: false), [.markRead, .refresh, .openPopover, .pin, .settings, .more])
-        XCTAssertEqual(MarkAllReadButton.help, "Mark all as read (\u{21E7}R)")
+        XCTAssertEqual(MarkAllReadButton.help, "Mark tab as read (\u{21E7}R)")
         XCTAssertEqual(MarkAllReadButton.disabledOpacity, 0.4)
         XCTAssertEqual(BoardIcons.markAllRead.elements, [.path("M1.5 8.5l3 3 6-7"), .path("M8.2 10.9l.6.6 6-7")])
         XCTAssertEqual(BoardIcons.markAllRead.lineWidth, 1.5)
@@ -496,6 +496,58 @@ final class HeaderAndWindowTests: XCTestCase {
         XCTAssertEqual(SurfaceController.decide(r, model: nil, typing: false), .refresh, "no account: the handler does nothing with it")
     }
 
+    /// Text an input method has not committed: the search field's keys go
+    /// to the input method (DESIGN.md, "Search field").
+    func testTheInputMethodTakesTheKeysWhileComposing() {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
+        let app = AppModel(
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
+        )
+        let data = app.viewModel("1001")
+        let list = data.list(.popover)
+        Self.kept += [app, data, list]
+        list.searchFocused = true
+        let esc = ShiibarGhCore.KeyPress(keyCode: ShiibarGhCore.KeyPress.escape)
+        let down = ShiibarGhCore.KeyPress(keyCode: ShiibarGhCore.KeyPress.downArrow)
+        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: true, composing: true), .pass)
+        XCTAssertEqual(SurfaceController.decide(down, model: list, typing: true, composing: true), .pass)
+        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: true), .leaveSearch, "committed and empty: leaves")
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: [.titled], backing: .buffered, defer: true)
+        let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        window.contentView = text
+        XCTAssertFalse(SurfaceController.isComposing(text))
+        text.setMarkedText("\u{3042}", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(SurfaceController.isComposing(text))
+        text.unmarkText()
+        XCTAssertFalse(SurfaceController.isComposing(text), "committed")
+        XCTAssertFalse(SurfaceController.isComposing(nil))
+        XCTAssertFalse(SurfaceController.isComposing(NSView()))
+    }
+
+    /// With no list shown (an account with no owner), Esc closes the
+    /// popover whatever the list model kept: a search focus and text, the
+    /// Dismissed list (DESIGN.md, "Keyboard").
+    func testEscWithNoListShownIsThePopoversOwn() {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
+        let app = AppModel(
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
+        )
+        app.handle(.snapshot(accounts: [Account(id: "1002", login: "example-none")], keychain: .known(.ok), dbUnreadable: false))
+        let data = app.viewModel("1002")
+        let list = data.list(.popover)
+        Self.kept += [app, data, list]
+        list.setSearch("cargo")
+        list.searchFocused = true
+        XCTAssertFalse(list.showsList)
+        let esc = ShiibarGhCore.KeyPress(keyCode: ShiibarGhCore.KeyPress.escape)
+        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: false), .pass, "the hidden search text stays")
+        list.openDismissedList()
+        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: false), .pass, "the hidden Dismissed list")
+    }
+
     static var kept: [AnyObject] = []
 
     /// DESIGN.md, "Minimum height": the least height the surface reports
@@ -503,16 +555,15 @@ final class HeaderAndWindowTests: XCTestCase {
     /// popover's width for the text size: the popover with the header's
     /// band, the window's content with the row only (the title bar is the
     /// band). The fixed part with the Filter row (26) and the room under it
-    /// (6), the list's minimum (100) and the key hints, never under 300:
-    /// 0.10's values without the options' 62k, with the tab row's 2k more
-    /// room under the names (DESIGN.md, "Minimum height": 300, 300, 407
-    /// and 300, 300, 375).
+    /// (6), the list's minimum (100) and the key hints at the height of the
+    /// longest hint list (two lines at the popover's width), never under
+    /// 300 (DESIGN.md, "Minimum height": 300, 315, 429 and 300, 300, 397).
     func testTheLeastHeights() async throws {
         // The popover: the window's content and the band, which does not
         // follow the text size.
         let band = AccountBand.height
         let want: [Int: (popover: CGFloat, window: CGFloat)] = [
-            9: (300, 300), 12: (max(300, 267 + band), 300), 18: (375 + band, 375),
+            9: (300, 300), 12: (max(300, 283 + band), 300), 18: (397 + band, 397),
         ]
         for (size, heights) in want.sorted(by: { $0.key < $1.key }) {
             for surface in [Surface.popover, .window] {

@@ -433,13 +433,17 @@ final class SectionTests: XCTestCase {
         XCTAssertEqual(sections.map(\.title), ["Review requested", "Authored by me", "Assigned to me", "Others"])
     }
 
-    /// ⇧R: every unread row of the tab's cards, muted ones too; dismissed
-    /// cards and other tabs' cards are not the tab's (DESIGN.md, "How
-    /// unread clears").
-    func testMarkAllReadTakesEveryUnreadRowOfTheTab() {
+    /// ⇧R: every colored unread row of the tab's cards, a mention on a
+    /// muted card included, gray rows not (what the tab's unread count
+    /// counts); dismissed cards and other tabs' cards are not the tab's
+    /// (DESIGN.md, "How unread clears").
+    func testMarkAllReadTakesEveryColoredUnreadRowOfTheTab() {
         let cards = sampleCards()
-        XCTAssertEqual(Listing.rowsToRead(tab: .review, cards: cards), ["A", "D", "t6", "t7"])
-        XCTAssertEqual(Listing.rowsToRead(tab: .all, cards: cards).count, 6, "N1's gray row and M1's too")
+        XCTAssertEqual(Listing.rowsToRead(tab: .review, cards: cards), ["A", "D", "t7"], "t6 is gray, t7 a mention on a muted card")
+        let all = Listing.rowsToRead(tab: .all, cards: cards)
+        XCTAssertEqual(all, Listing.cards(cards, tab: .all).flatMap(\.rows).filter(\.isBlueUnread).map(\.id))
+        XCTAssertFalse(all.isEmpty)
+        XCTAssertTrue(Listing.cards(cards, tab: .all).flatMap(\.rows).contains(where: \.isGrayUnread), "gray rows exist and stay")
     }
 
     func testTheRowsOfACard() {
@@ -490,39 +494,85 @@ final class SelectionAndHintTests: XCTestCase {
     /// Every line of the hint table of DESIGN.md, "Keyboard".
     func testTheHintTable() {
         let review = view(.review)
-        XCTAssertEqual(hint(.header(card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.header(card: "T7"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search", "a muted card shown moves like the others")
+        XCTAssertEqual(hint(.header(card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark tab read  ⌘F Search")
+        XCTAssertEqual(hint(.header(card: "T7"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark tab read  ⌘F Search", "a muted card shown moves like the others")
         let closed = view(.review)
         let compact = ListView(tab: .review, sections: closed.sections, cards: closed.cards, compact: true)
-        XCTAssertEqual(hint(.header(card: "T1"), compact), "↑↓ Move  ⏎ Open  → Show activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search", "a closed card")
-        XCTAssertEqual(hint(.header(card: "D1"), review), "↑↓ Move  ⏎ Open  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search",
+        XCTAssertEqual(hint(.header(card: "T1"), compact), "↑↓ Move  ⏎ Open  → Show activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark tab read  ⌘F Search", "a closed card")
+        XCTAssertEqual(hint(.header(card: "D1"), review), "↑↓ Move  ⏎ Open  I D W Move to  ⌫ Dismiss  ⇧R Mark tab read  ⌘F Search",
                        "Done: no Reorder")
-        XCTAssertEqual(hint(.header(card: "M1"), view(.mine)), "↑↓ Move  ⏎ Open  ← Hide activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search",
+        XCTAssertEqual(hint(.header(card: "M1"), view(.mine)), "↑↓ Move  ⏎ Open  ← Hide activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  ⇧R Mark tab read  ⌘F Search",
                        "Mine as Review")
-        XCTAssertEqual(hint(.header(card: "M3"), view(.mine)), "↑↓ Move  ⏎ Open  I D W Move to  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search",
+        XCTAssertEqual(hint(.header(card: "M3"), view(.mine)), "↑↓ Move  ⏎ Open  I D W Move to  ⌫ Dismiss  ⇧R Mark tab read  ⌘F Search",
                        "Mine's Done as Review's")
-        XCTAssertEqual(hint(.section("mine|doing"), view(.mine)), "↑↓ Move  ⏎ Collapse  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.header(card: "T1"), view(.all)), "↑↓ Move  ⏎ Open  ← Hide activity  ⌫ Dismiss  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.section("mine|doing"), view(.mine)), "↑↓ Move  ⏎ Collapse  ⇧R Mark tab read  ⌘F Search")
+        XCTAssertEqual(hint(.header(card: "T1"), view(.all)), "↑↓ Move  ⏎ Open  ← Hide activity  ⌫ Dismiss  ⇧R Mark tab read  ⌘F Search")
         XCTAssertEqual(hint(.header(card: "X1"), view(nil)), "↑↓ Move  ⏎ Open  ⌫ Restore  ⌘⌫ Remove  esc Back  ⌘F Search")
         XCTAssertEqual(PopoverLogic.multipleDismissedHints.map { "\($0.key) \($0.text)" }.joined(separator: "  "),
                        "↑↓ Move  ⌫ Restore  ⌘⌫ Remove  esc Back  ⌘F Search", "several cards of the Dismissed list")
         XCTAssertEqual(PopoverLogic.multipleHints(tab: .review, canReorder: true, canToggle: true).map { "\($0.key) \($0.text)" }.joined(separator: "  "),
-                       "↑↓ Move  ←→ Hide/Show activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  esc Clear  ⇧R Mark all read  ⌘F Search")
+                       "↑↓ Move  ←→ Hide/Show activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  esc Clear  ⇧R Mark tab read  ⌘F Search")
         XCTAssertEqual(PopoverLogic.multipleHints(tab: .all, canReorder: false, canToggle: false).map { "\($0.key) \($0.text)" }.joined(separator: "  "),
-                       "↑↓ Move  ⌫ Dismiss  esc Clear  ⇧R Mark all read  ⌘F Search", "no card with rows: no ←→")
-        XCTAssertEqual(hint(nil, view(nil)), "esc Back  ⌘F Search")
+                       "↑↓ Move  ⌫ Dismiss  esc Clear  ⇧R Mark tab read  ⌘F Search", "no card with rows: no ←→")
+        XCTAssertEqual(hint(nil, view(nil)), "↑↓ Move  esc Back  ⌘F Search", "nothing selected, with items")
         XCTAssertEqual(hint(nil, view(nil, cards: [])), "esc Back  ⌘F Search")
-        XCTAssertEqual(hint(.row(id: "A", card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(nil, review), "↑↓ Move  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.section("review|inbox"), review), "↑↓ Move  ⏎ Collapse  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.row(id: "A", card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⇧R Mark tab read  ⌘F Search")
+        XCTAssertEqual(hint(nil, review), "↑↓ Move  ⇧R Mark tab read  ⌘F Search")
+        XCTAssertEqual(hint(.section("review|inbox"), review), "↑↓ Move  ⏎ Collapse  ⇧R Mark tab read  ⌘F Search")
         let collapsed = ListView(tab: .review, sections: layout(.review, collapsed: ["review|inbox"]), cards: sampleCards())
-        XCTAssertEqual(hint(.section("review|inbox"), collapsed), "↑↓ Move  ⏎ Expand  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.more("review|inbox"), review), "↑↓ Move  ⏎ Expand  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.section("review|inbox"), collapsed), "↑↓ Move  ⏎ Expand  ⇧R Mark tab read  ⌘F Search")
+        XCTAssertEqual(hint(.more("review|inbox"), review), "↑↓ Move  ⏎ Expand  ⇧R Mark tab read  ⌘F Search")
         let expanded = ListView(tab: .review, sections: layout(.review, expanded: ["review|inbox"]), cards: sampleCards())
-        XCTAssertEqual(hint(.more("review|inbox"), expanded), "↑↓ Move  ⏎ Show less  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.moreRows(card: "T1"), review), "↑↓ Move  ⏎ Expand  ← Hide activity  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.olderActivity(card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⇧R Mark all read  ⌘F Search")
-        XCTAssertEqual(hint(.lessRows(card: "T1"), view(.review, expandedRows: ["T1"])), "↑↓ Move  ⏎ Show less  ← Hide activity  ⇧R Mark all read  ⌘F Search")
+        XCTAssertEqual(hint(.more("review|inbox"), expanded), "↑↓ Move  ⏎ Show less  ⇧R Mark tab read  ⌘F Search")
+        XCTAssertEqual(hint(.moreRows(card: "T1"), review), "↑↓ Move  ⏎ Expand  ← Hide activity  ⇧R Mark tab read  ⌘F Search")
+        XCTAssertEqual(hint(.olderActivity(card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⇧R Mark tab read  ⌘F Search")
+        XCTAssertEqual(hint(.lessRows(card: "T1"), view(.review, expandedRows: ["T1"])), "↑↓ Move  ⏎ Show less  ← Hide activity  ⇧R Mark tab read  ⌘F Search")
+    }
+
+    /// The hint line keeps the height of the reserved lists (DESIGN.md,
+    /// "Keyboard"): every list the builders make is one of them with some
+    /// hints left out, in their order, so it never wraps to more lines.
+    func testEveryHintListFitsInAReservedOne() {
+        func fits(_ hints: [KeyHint]) -> Bool {
+            PopoverLogic.reservedHintSets.contains { reserved in
+                var rest = reserved[...]
+                for hint in hints {
+                    guard let at = rest.firstIndex(of: hint) else { return false }
+                    rest = rest[rest.index(after: at)...]
+                }
+                return true
+            }
+        }
+        let closed = view(.review)
+        let views = [
+            view(.review), view(.mine), view(.all), view(nil), view(nil, cards: []), view(.review, cards: []),
+            ListView(tab: .review, sections: closed.sections, cards: closed.cards, compact: true),
+            ListView(tab: .review, sections: layout(.review, collapsed: ["review|inbox"]), cards: sampleCards()),
+            ListView(tab: .review, sections: layout(.review, expanded: ["review|inbox"]), cards: sampleCards()),
+            view(.review, expandedRows: ["T1"]),
+        ]
+        var checked = 0
+        for v in views {
+            for selection in [nil] + PopoverLogic.items(v).map(Optional.some) {
+                let hints = PopoverLogic.hints(selection: selection, view: v)
+                XCTAssertTrue(fits(hints), "\(String(describing: selection)): \(hints.map(\.text))")
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 30)
+        for tab in [ListTab.all, .review, .mine] {
+            for reorder in [false, true] {
+                for toggle in [false, true] {
+                    XCTAssertTrue(fits(PopoverLogic.multipleHints(tab: tab, canReorder: reorder, canToggle: toggle)))
+                }
+            }
+        }
+        for text in [false, true] {
+            for items in [false, true] { XCTAssertTrue(fits(PopoverLogic.searchHints(hasText: text, hasItems: items))) }
+        }
+        XCTAssertTrue(fits(PopoverLogic.multipleDismissedHints))
+        XCTAssertTrue(fits([]), "a confirmation sheet shows")
+        XCTAssertFalse(fits([PopoverLogic.searchHint, PopoverLogic.moveHint]), "out of order: the check is not vacuous")
     }
 
     func testWhatTheKeysAskFor() {
@@ -602,8 +652,13 @@ final class MenuTests: XCTestCase {
         let menu = PopoverLogic.menu(for: .header(card: "T1"), view: view(.review), login: "example-work")
         XCTAssertEqual(titles(menu), [
             "Open on GitHub", "Copy link", "-", "Move to Doing", "Move to Waiting", "Move to Done", "Remove from Review", "-",
-            "Mute this pull request", "Mute example-org/api", "Mute @al", "-", "Dismiss", "-", "Mark all as read",
+            "Mute this pull request", "Mute example-org/api", "Mute @al", "-", "Dismiss", "-", "Mark this pull request as read", "Mark tab as read",
         ])
+        // Nothing unread in the tab: neither item, nor their separator.
+        let read = PopoverLogic.menu(for: .header(card: "T1"), view: view(.review), login: "example-work", canMarkAllRead: false)
+        XCTAssertEqual(Array(titles(read).suffix(3)), ["Dismiss", "-", "Mark this pull request as read"], "no Mark tab as read")
+        XCTAssertEqual(titles(PopoverLogic.readEntries([], selected: false, canMarkAllRead: false)), [], "no card with an unread row, nothing in the tab")
+        XCTAssertEqual(titles(PopoverLogic.readEntries([], selected: false, canMarkAllRead: true)), ["-", "Mark tab as read"])
         XCTAssertEqual(menu[3]?.action, .place(PlaceMove(card: "T1", target: .review(.doing), position: .byDefault, verb: .move)))
         XCTAssertEqual(menu[5]?.action, .place(PlaceMove(card: "T1", target: .review(.done), position: .byDefault, verb: .move)))
         XCTAssertEqual(menu[6]?.action, .place(PlaceMove(card: "T1", target: .none, position: .byDefault, verb: .remove)))
@@ -615,7 +670,7 @@ final class MenuTests: XCTestCase {
         let menu = PopoverLogic.menu(for: .header(card: "M2"), view: view(.all), login: "example-work")
         XCTAssertEqual(titles(menu), [
             "Open on GitHub", "Copy link", "-", "Move to Doing", "Move to Waiting", "Move to Done", "Remove from Mine", "-",
-            "Mute this pull request", "Mute acme-corp/web", "Mute @mk", "-", "Dismiss", "-", "Mark all as read",
+            "Mute this pull request", "Mute acme-corp/web", "Mute @mk", "-", "Dismiss", "-", "Mark tab as read",
         ])
         XCTAssertEqual(menu[3]?.action, .place(PlaceMove(card: "M2", target: .mine(.doing), position: .byDefault, verb: .move)))
         XCTAssertEqual(menu[4]?.action, .place(PlaceMove(card: "M2", target: .mine(.waiting), position: .byDefault, verb: .move)))
@@ -667,12 +722,13 @@ final class MenuTests: XCTestCase {
     func testARowMenu() {
         let review = view(.review)
         let menu = PopoverLogic.menu(for: .row(id: "A", card: "T1"), view: review, login: "example-work")
-        XCTAssertEqual(titles(menu), ["Open on GitHub", "Copy link", "-", "Mute @al", "-", "Mark all as read"])
+        XCTAssertEqual(titles(menu), ["Open on GitHub", "Copy link", "-", "Mute @al", "-", "Mark this pull request as read", "Mark tab as read"])
+        XCTAssertEqual(menu[5]?.action, .markRead(cards: ["T1"]), "the row's pull request")
         XCTAssertEqual(menu[0]?.action, .open("https://github.com/c/A", read: "A"))
         XCTAssertEqual(titles(PopoverLogic.menu(for: .row(id: "A", card: "T1"), view: review, login: "AL")),
-                       ["Open on GitHub", "Copy link", "-", "Mark all as read"], "your own row")
+                       ["Open on GitHub", "Copy link", "-", "Mark this pull request as read", "Mark tab as read"], "your own row")
         XCTAssertEqual(titles(PopoverLogic.menu(for: .row(id: "r1", card: "R1"), view: review, login: "x")),
-                       ["Open on GitHub", "Copy link", "-", "Mark all as read"], "no actor")
+                       ["Open on GitHub", "Copy link", "-", "Mark tab as read"], "no actor, and no unread row on the card")
         XCTAssertEqual(PopoverLogic.menu(for: .row(id: "A", card: "T1"), view: review, login: "x", mutes: Mutes(users: ["Al"]))[3]?.action,
                        .unmute(.user, "al"))
         XCTAssertEqual(PopoverLogic.menu(for: .section("review|inbox"), view: review, login: "x"), [])
