@@ -511,10 +511,11 @@ final class HeaderAndWindowTests: XCTestCase {
         Self.kept += [app, data, list]
         list.setSearch("cargo")
         list.searchFocused = true
-        list.openDismissedList()
         XCTAssertFalse(list.showsList)
         let esc = ShiibarGhCore.KeyPress(keyCode: ShiibarGhCore.KeyPress.escape)
-        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: false), .pass)
+        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: false), .pass, "the hidden search text stays")
+        list.openDismissedList()
+        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: false), .pass, "the hidden Dismissed list")
     }
 
     static var kept: [AnyObject] = []
