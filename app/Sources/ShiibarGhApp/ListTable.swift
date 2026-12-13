@@ -581,7 +581,6 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private var dirty = false
     private var redrawAll = false
     private var observer: CFRunLoopObserver?
-    private var pressMonitor: Any?
     private var cancellables: Set<AnyCancellable> = []
 
     var context: CardContext { content.context }
@@ -607,7 +606,10 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         table.dataSource = self
         table.delegate = self
         table.onEndLiveResize = { [weak self] in self?.widthChanged() }
-        table.onEmptyClick = { [weak self] in self?.content.list.clearSelection() }
+        table.onEmptyClick = { [weak self, weak table] in
+            self?.content.list.takeKeys(in: table?.window)
+            self?.content.list.clearSelection()
+        }
         dropLine.isHidden = true
         table.addSubview(dropLine)
 
@@ -681,16 +683,6 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     /// Applies changes while the list is in a window.
     func start() {
         content.table = self
-        if pressMonitor == nil {
-            // A press in the list gives the keyboard back to it from the
-            // search field (DESIGN.md, "Search field"), wherever it lands:
-            // a card, a row, a heading, a control in a card or the empty
-            // part. A press that only makes the window key changes nothing.
-            pressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
-                MainActor.assumeIsolated { self?.pressed(event) }
-                return event
-            }
-        }
         guard observer == nil else { return }
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.applyIfNeeded() }
@@ -705,16 +697,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     func stop() {
         if let observer { CFRunLoopObserverInvalidate(observer) }
         observer = nil
-        if let pressMonitor { NSEvent.removeMonitor(pressMonitor) }
-        pressMonitor = nil
         if content.table === self { content.table = nil }
-    }
-
-    private func pressed(_ event: NSEvent) {
-        guard content.list.searchFocused, let window = event.window, window === scrollView.window, window.isKeyWindow else { return }
-        let clip = scrollView.contentView
-        guard clip.bounds.contains(clip.convert(event.locationInWindow, from: nil)) else { return }
-        content.list.leaveSearch(clearing: false)
     }
 
     /// The values from the surface around the list.
@@ -1613,3 +1596,15 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 }
 
+
+extension SurfaceListModel {
+    /// A press that selects in the list (an item, a heading, the empty
+    /// part, a right-click) gives the keyboard back to the list from the
+    /// search field, as ↓ there does (DESIGN.md, "Search field"). A press on
+    /// a control in the list leaves the field as it is.
+    func takeKeys(in window: NSWindow?) {
+        guard searchFocused else { return }
+        leaveSearch(clearing: false)
+        window?.makeFirstResponder(nil)
+    }
+}

@@ -248,6 +248,24 @@ final class CardOpenTests: XCTestCase {
         XCTAssertFalse(list.isOpen(list.data.cards.first { $0.id == "T1" }!))
     }
 
+    /// Opening a tab to select a card (a placement tag, a notification)
+    /// gives the keys to the list, out of the search field, and the hints
+    /// follow where the keys go.
+    func testRevealLeavesTheSearchField() async {
+        let list = await loaded(.all)
+        list.searchFocused = true
+        XCTAssertEqual(list.hints.map(\.text), ["List"], "an empty field: ↓ and Esc go to the list")
+        list.setSearch("api")
+        XCTAssertEqual(list.hints.map(\.text), ["List", "Clear"])
+        list.perform(.showInTab(card: "T1"))
+        XCTAssertFalse(list.searchFocused, "the tag")
+        XCTAssertTrue(list.hints.contains { $0.text == "Open" })
+        list.openTab(.all)
+        list.searchFocused = true
+        model.notificationClicked(type: .single, account: "1000001", url: nil, pr: "example-org/api#407")
+        XCTAssertFalse(list.searchFocused, "the notification")
+    }
+
     // MARK: Mark all as read
 
     /// Mark all as read can be pressed while ⇧R's range has an unread row,

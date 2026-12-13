@@ -3020,7 +3020,6 @@ final class TextLinkButton: NSView {
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func accessibilityPerformPress() -> Bool {
         action()

@@ -365,6 +365,12 @@ public enum PopoverLogic {
         return hints
     }
 
+    /// The hint line while the search field has the keyboard: Esc clears
+    /// the text, if any, and both keys go back to the list.
+    public static func searchHints(hasText: Bool) -> [KeyHint] {
+        hasText ? [KeyHint("\u{2193}", "List"), KeyHint("esc", "Clear")] : [KeyHint("\u{2193} esc", "List")]
+    }
+
     static let markAllHint = KeyHint("\u{21E7}R", "Mark all read")
     static let searchHint = KeyHint("\u{2318}F", "Search")
     static let moveHint = KeyHint("\u{2191}\u{2193}", "Move")

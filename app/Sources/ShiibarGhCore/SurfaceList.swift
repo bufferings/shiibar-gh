@@ -472,6 +472,7 @@ public final class SurfaceListModel: ObservableObject {
     }
 
     public var hints: [KeyHint] {
+        if searchFocused { return PopoverLogic.searchHints(hasText: !search.isEmpty) }
         guard multiple else { return PopoverLogic.hints(selection: selection, view: view) }
         if showingDismissed { return PopoverLogic.multipleDismissedHints }
         return PopoverLogic.multipleHints(
@@ -1089,6 +1090,8 @@ public final class SurfaceListModel: ObservableObject {
     /// shown (dismissed, gone) only opens the tab (DESIGN.md, "macOS
     /// notifications").
     public func reveal(pr: String, waitForList: Bool = true) {
+        // The card is selected: the keys go to the list.
+        searchFocused = false
         confirmingDismiss = nil
         confirmingRemove = nil
         closeDismissedList()
