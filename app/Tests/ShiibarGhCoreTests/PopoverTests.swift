@@ -698,6 +698,38 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(UIStateStore(defaults: defaults).searches(account: "1000001"), [:], "nothing left saved")
     }
 
+    /// DESIGN.md, "Surface form": a window that loses the focus and takes
+    /// it back keeps the search field's focus; closing it leaves the field.
+    func testAWindowTakingTheFocusBackKeepsTheSearchFieldsFocus() async {
+        let popover = await loaded()
+        let window = popover.data.list(.window)
+        model.surfaceDisplayed(.window, account: "1000001", true)
+        model.surfaceOpened(.window, account: "1000001")
+        window.searchFocused = true
+        model.surfaceClosed(.window, account: "1000001")
+        model.surfaceOpened(.window, account: "1000001")
+        XCTAssertTrue(window.searchFocused, "another app took the focus, then the window")
+        model.surfaceDisplayed(.window, account: "1000001", false)
+        XCTAssertFalse(window.searchFocused, "the window closed")
+    }
+
+    /// DESIGN.md, "Search field" and "Keyboard": with no item in the list, ↓
+    /// in the search field stays there, and no hint offers ↓ or ↑↓.
+    func testWithNoItemTheArrowsAreNotOffered() async {
+        let view = await loaded()
+        view.setSearch("zzz-no-such-text")
+        XCTAssertTrue(view.items.isEmpty)
+        view.searchFocused = true
+        XCTAssertEqual(view.hints, [KeyHint("esc", "Clear")])
+        let down = KeyPress(keyCode: KeyPress.downArrow)
+        XCTAssertEqual(KeyRules.decide(down, inSearch: true, hasSearchText: true, hasItems: false), .pass)
+        XCTAssertEqual(KeyRules.decide(down, inSearch: true, hasSearchText: true, hasItems: true), .leaveSearch(clearing: false))
+        view.leaveSearch(clearing: false)
+        XCTAssertFalse(view.hints.contains { $0.text == "Move" })
+        view.setSearch("")
+        XCTAssertTrue(view.hints.contains { $0.text == "Move" })
+    }
+
     /// DESIGN.md, "Search field": the search text is kept like the Filter:
     /// per tab and for the Dismissed list, per account, shared by the
     /// popover and the window, kept when they close and after a restart.
@@ -987,7 +1019,11 @@ final class AppModelTests: XCTestCase {
     /// daemon (DESIGN.md, "Wire format").
     func testOpeningReadsTheListAtOnce() async throws {
         let list = model.viewModel("1000001").list(.popover)
+        // Closed with the keyboard in the search field.
+        model.surfaceOpened(.popover, account: "1000001")
         list.searchFocused = true
+        model.surfaceClosed(.popover, account: "1000001")
+        await settle()
         api.clearCalls()
         model.surfaceDisplayed(.popover, account: "1000001", true, opening: true)
         model.surfaceOpened(.popover, account: "1000001")

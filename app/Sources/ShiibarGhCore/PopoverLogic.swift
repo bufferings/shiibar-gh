@@ -366,9 +366,15 @@ public enum PopoverLogic {
     }
 
     /// The hint line while the search field has the keyboard: Esc clears
-    /// the text, if any, and both keys go back to the list.
-    public static func searchHints(hasText: Bool) -> [KeyHint] {
-        hasText ? [KeyHint("\u{2193}", "List"), KeyHint("esc", "Clear")] : [KeyHint("\u{2193} esc", "List")]
+    /// the text, if any, and goes back to the list; ↓ goes there while the
+    /// list has an item.
+    public static func searchHints(hasText: Bool, hasItems: Bool) -> [KeyHint] {
+        switch (hasText, hasItems) {
+        case (true, true): return [KeyHint("\u{2193}", "List"), KeyHint("esc", "Clear")]
+        case (false, true): return [KeyHint("\u{2193} esc", "List")]
+        case (true, false): return [KeyHint("esc", "Clear")]
+        case (false, false): return [KeyHint("esc", "List")]
+        }
     }
 
     static let markAllHint = KeyHint("\u{21E7}R", "Mark all read")
@@ -392,7 +398,8 @@ public enum PopoverLogic {
             guard case .header(let id)? = selection, view.card(id) != nil else { return [backHint, searchHint] }
             return [moveHint, openHint, restoreHint, removeHint, backHint, searchHint]
         }
-        var hints = [moveHint]
+        // ↑↓ while the list has an item to move to.
+        var hints = items(view).isEmpty ? [] : [moveHint]
         switch selection {
         case nil:
             break

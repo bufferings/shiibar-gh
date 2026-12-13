@@ -472,7 +472,7 @@ public final class SurfaceListModel: ObservableObject {
     }
 
     public var hints: [KeyHint] {
-        if searchFocused { return PopoverLogic.searchHints(hasText: !search.isEmpty) }
+        if searchFocused { return PopoverLogic.searchHints(hasText: !search.isEmpty, hasItems: !items.isEmpty) }
         guard multiple else { return PopoverLogic.hints(selection: selection, view: view) }
         if showingDismissed { return PopoverLogic.multipleDismissedHints }
         return PopoverLogic.multipleHints(
@@ -1233,12 +1233,6 @@ public final class SurfaceListModel: ObservableObject {
 
     // MARK: Open and closed
 
-    /// The surface opened: the search field does not take the keyboard
-    /// (DESIGN.md, "Search field"); ⌘F moves there.
-    func opened() {
-        searchFocused = false
-    }
-
     /// Counts the times the surface closed (the popover, or the window):
     /// the list's scroll positions of each tab are kept while it stays the
     /// same (DESIGN.md, "Scroll position").
@@ -1267,6 +1261,9 @@ public final class SurfaceListModel: ObservableObject {
     private func end() {
         openings += 1
         showingDismissed = false
+        // The next opening starts out of the search field (DESIGN.md,
+        // "Search field"); a window that only lost the focus does not end,
+        // and keeps where its focus was (DESIGN.md, "Surface form").
         searchFocused = false
         confirmingDismiss = nil
         confirmingRemove = nil

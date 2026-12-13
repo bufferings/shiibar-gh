@@ -902,7 +902,7 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         return KeyRules.decide(
             press, inSearch: inSearch, hasSearchText: !(model?.search.isEmpty ?? true), inDismissed: model?.showingDismissed ?? false,
             hasSelection: model.map { $0.selection != nil || !$0.selectedCards.isEmpty } ?? false,
-            confirming: model?.confirming ?? false
+            confirming: model?.confirming ?? false, hasItems: !(model?.items.isEmpty ?? true)
         )
     }
 

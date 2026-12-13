@@ -56,13 +56,14 @@ public enum KeyInput: Equatable {
 
 public enum KeyRules {
     /// `inDismissed`: the Dismissed list shows, where Esc goes back to the
-    /// tab. `hasSelection`: something is selected, which Esc clears in a
+    /// tab. `hasItems`: the list has an item to select, which ↓ in the
+    /// search field goes to. `hasSelection`: something is selected, which Esc clears in a
     /// tab. `confirming`: a confirmation
     /// sheet (× or Remove) shows, which takes ⏎ and Esc; the list takes no
     /// other key.
     public static func decide(
         _ press: KeyPress, inSearch: Bool, hasSearchText: Bool, inDismissed: Bool = false, hasSelection: Bool = false,
-        confirming: Bool = false
+        confirming: Bool = false, hasItems: Bool = true
     ) -> KeyInput {
         let mods = press.modifiers
         let chars = press.characters
@@ -100,11 +101,12 @@ public enum KeyRules {
             }
         }
         if inSearch {
-            // Only Esc and ↓ leave; ⇧R, I, D, W and ⌫ are text.
+            // Only Esc and ↓ leave (↓ while the list has an item); ⇧R, I,
+            // D, W and ⌫ are text.
             guard mods.isEmpty else { return .pass }
             switch press.keyCode {
             case KeyPress.escape: return .leaveSearch(clearing: hasSearchText)
-            case KeyPress.downArrow: return .leaveSearch(clearing: false)
+            case KeyPress.downArrow: return hasItems ? .leaveSearch(clearing: false) : .pass
             default: return .pass
             }
         }
