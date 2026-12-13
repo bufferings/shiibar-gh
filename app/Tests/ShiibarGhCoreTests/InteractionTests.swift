@@ -229,7 +229,9 @@ final class SelectionKeyTests: XCTestCase {
         XCTAssertEqual(KeyRules.decide(esc, inSearch: false, hasSearchText: false, hasSelection: true), .key(.clearSelection))
         XCTAssertEqual(KeyRules.decide(esc, inSearch: false, hasSearchText: false), .pass)
         XCTAssertEqual(KeyRules.decide(esc, inSearch: false, hasSearchText: false, inDismissed: true, hasSelection: true), .key(.back))
-        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: true, hasSelection: true), .leaveSearch(clearing: true))
+        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: true, hasSelection: true), .clearSearch)
+        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: false), .leaveSearch)
+        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: false, hasItems: false), .ignore, "no item to go to")
     }
 }
 

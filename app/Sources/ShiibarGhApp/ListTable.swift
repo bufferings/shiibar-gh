@@ -1601,10 +1601,11 @@ extension SurfaceListModel {
     /// A press that selects in the list (an item, a heading, the empty
     /// part, a right-click) gives the keyboard back to the list from the
     /// search field, as ↓ there does (DESIGN.md, "Search field"). A press on
-    /// a control in the list leaves the field as it is.
+    /// a control in the list leaves the field as it is, and so does any
+    /// press while the list has no item.
     func takeKeys(in window: NSWindow?) {
-        guard searchFocused else { return }
-        leaveSearch(clearing: false)
+        guard searchFocused, !items.isEmpty else { return }
+        leaveSearch()
         window?.makeFirstResponder(nil)
     }
 }

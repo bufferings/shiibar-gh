@@ -366,14 +366,14 @@ public enum PopoverLogic {
     }
 
     /// The hint line while the search field has the keyboard: Esc clears
-    /// the text, if any, and goes back to the list; ↓ goes there while the
-    /// list has an item.
+    /// the text; ↓, and Esc with no text, go back to the list while it has
+    /// an item.
     public static func searchHints(hasText: Bool, hasItems: Bool) -> [KeyHint] {
         switch (hasText, hasItems) {
         case (true, true): return [KeyHint("\u{2193}", "List"), KeyHint("esc", "Clear")]
         case (false, true): return [KeyHint("\u{2193} esc", "List")]
         case (true, false): return [KeyHint("esc", "Clear")]
-        case (false, false): return [KeyHint("esc", "List")]
+        case (false, false): return []
         }
     }
 

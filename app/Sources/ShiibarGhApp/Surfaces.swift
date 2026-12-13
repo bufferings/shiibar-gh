@@ -887,10 +887,13 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
         case .key(let key):
             guard let model else { return false }
             model.press(key)
-        case .leaveSearch(let clearing):
+        case .leaveSearch:
             guard let model else { return false }
-            model.leaveSearch(clearing: clearing)
+            model.leaveSearch()
             key?.makeFirstResponder(nil)
+        case .clearSearch:
+            guard let model else { return false }
+            model.clearSearch()
         }
         return true
     }

@@ -432,10 +432,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(view.data.search(.dismissed), "")
         XCTAssertEqual(view.data.search(.tab(.review)), "keep", "the tab's text stays")
         XCTAssertTrue(view.searchFocused)
-        // Esc in the field clears and goes back to the list instead.
-        view.setSearch("x")
-        view.leaveSearch(clearing: true)
-        XCTAssertEqual(view.search, "")
+        view.leaveSearch()
         XCTAssertFalse(view.searchFocused)
     }
 
@@ -680,12 +677,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(view.search, "", "Mine has its own")
         view.openTab(.all)
         XCTAssertEqual(view.search, "retry")
-        view.leaveSearch(clearing: false)
+        view.leaveSearch()
         XCTAssertFalse(view.searchFocused)
         XCTAssertEqual(view.search, "retry", "↓ keeps the text")
         view.searchFocused = true
-        view.leaveSearch(clearing: true)
+        view.clearSearch()
         XCTAssertEqual(view.search, "", "Esc clears it")
+        XCTAssertTrue(view.searchFocused, "and stays in the field")
         view.setSearch("x")
         model.surfaceClosed(.popover, account: "1000001")
         XCTAssertEqual(view.search, "x", "closing the popover keeps it")
@@ -723,8 +721,8 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(view.hints, [KeyHint("esc", "Clear")])
         let down = KeyPress(keyCode: KeyPress.downArrow)
         XCTAssertEqual(KeyRules.decide(down, inSearch: true, hasSearchText: true, hasItems: false), .pass)
-        XCTAssertEqual(KeyRules.decide(down, inSearch: true, hasSearchText: true, hasItems: true), .leaveSearch(clearing: false))
-        view.leaveSearch(clearing: false)
+        XCTAssertEqual(KeyRules.decide(down, inSearch: true, hasSearchText: true, hasItems: true), .leaveSearch)
+        view.leaveSearch()
         XCTAssertFalse(view.hints.contains { $0.text == "Move" })
         view.setSearch("")
         XCTAssertTrue(view.hints.contains { $0.text == "Move" })

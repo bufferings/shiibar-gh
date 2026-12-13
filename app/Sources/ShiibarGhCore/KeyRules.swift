@@ -36,9 +36,11 @@ public struct KeyPress: Equatable {
 
 public enum KeyInput: Equatable {
     case key(Key)
-    /// Esc or ↓ in the search field: back to the list, Esc clearing the
-    /// text if there is any.
-    case leaveSearch(clearing: Bool)
+    /// ↓, or Esc in an empty field, in the search field: back to the list.
+    case leaveSearch
+    /// Esc in the search field with text: the text goes, the field keeps
+    /// the keyboard.
+    case clearSearch
     case textSize(TextSize.Change)
     /// ⌘R: Refresh, as the header's button (DESIGN.md, "Keyboard"); in the
     /// search field and the Dismissed list too.
@@ -101,12 +103,15 @@ public enum KeyRules {
             }
         }
         if inSearch {
-            // Only Esc and ↓ leave (↓ while the list has an item); ⇧R, I,
-            // D, W and ⌫ are text.
+            // Esc clears the text; with no text, Esc and ↓ leave, while the
+            // list has an item (↓ leaves with text too). ⇧R, I, D, W and ⌫
+            // are text.
             guard mods.isEmpty else { return .pass }
             switch press.keyCode {
-            case KeyPress.escape: return .leaveSearch(clearing: hasSearchText)
-            case KeyPress.downArrow: return hasItems ? .leaveSearch(clearing: false) : .pass
+            case KeyPress.escape:
+                if hasSearchText { return .clearSearch }
+                return hasItems ? .leaveSearch : .ignore
+            case KeyPress.downArrow: return hasItems ? .leaveSearch : .pass
             default: return .pass
             }
         }

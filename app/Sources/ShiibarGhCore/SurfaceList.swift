@@ -904,10 +904,9 @@ public final class SurfaceListModel: ObservableObject {
         }
     }
 
-    /// Esc or ↓ in the search field (DESIGN.md, "Search field"): Esc clears
-    /// the text, if any, and both go back to the list. The popover stays.
-    public func leaveSearch(clearing: Bool) {
-        if clearing { setSearch("") }
+    /// ↓, or Esc in an empty field, in the search field (DESIGN.md,
+    /// "Search field"): back to the list; the text stays. The popover stays.
+    public func leaveSearch() {
         searchFocused = false
     }
 
@@ -921,9 +920,9 @@ public final class SurfaceListModel: ObservableObject {
     /// "Screens", "Search field").
     public var showsSearchClear: Bool { !search.isEmpty }
 
-    /// The clear button pressed: the text of what shows (the tab's, or the
-    /// Dismissed list's) goes, and the search field keeps (or takes) the
-    /// keyboard. Esc in the field clears and goes back to the list instead.
+    /// The clear button pressed, or Esc in the field with text: the text of
+    /// what shows (the tab's, or the Dismissed list's) goes, and the search
+    /// field keeps (or takes) the keyboard.
     public func clearSearch() {
         setSearch("")
         searchFocused = true
