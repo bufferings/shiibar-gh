@@ -729,8 +729,9 @@ final class AppModelTests: XCTestCase {
     }
 
     /// DESIGN.md, "Keyboard": with no item, the list side still offers ⇧R
-    /// and ⌘F, and Esc with no text leaves the search field for it.
-    func testAnEmptyListOffersMarkAllReadAndSearchAndEscLeavesTheFieldForIt() async {
+    /// and ⌘F, and the search field with no text offers Esc to go there
+    /// (the key itself: `SelectionKeyTests`).
+    func testAnEmptyListOffersMarkAllReadAndSearchAndTheFieldOffersEscList() async {
         let view = await loaded()
         view.setSearch("zzz-no-such-text")
         XCTAssertEqual(view.hints, [KeyHint("\u{21E7}R", "Mark all read"), KeyHint("\u{2318}F", "Search")])
@@ -803,13 +804,17 @@ final class AppModelTests: XCTestCase {
         await settle()
         XCTAssertEqual(calls("place"), [], "and the key does nothing")
         view.setSearch("")
-        for card in section.matching.dropFirst() { view.click(card: card.id, extent: .toggle) }
+        view.click(card: section.matching[1].id, extent: .toggle)
+        XCTAssertEqual(view.selectedCards.cards.count, 2)
+        XCTAssertEqual(view.hints.contains { $0.text == "Reorder" }, section.matching.count > 2,
+                       "two cards selected: they move past a third one only")
+        for card in section.matching.dropFirst(2) { view.click(card: card.id, extent: .toggle) }
         XCTAssertEqual(Set(view.selectedCards.cards), Set(section.matching.map(\.id)))
         XCTAssertFalse(view.hints.contains { $0.text == "Reorder" }, "every card of the section selected: nothing to pass")
     }
 
-    /// `Mark as read` reads every unread row of the card, the folded and
-    /// muted ones too, and no other card's.
+    /// `Mark as read` reads every unread row of the card, those folded under
+    /// `+ N more` too, and no other card's.
     func testMarkAsReadReadsTheCardOnly() async {
         api.appliesReads = true
         let view = await loaded()
@@ -819,6 +824,7 @@ final class AppModelTests: XCTestCase {
         }
         let others = view.data.cards.filter { $0.id != card.id }.flatMap(\.rows).filter(\.unread).map(\.id)
         let mine = card.rows.filter(\.unread).map(\.id)
+        XCTAssertTrue(card.rows.dropFirst(Listing.rowsShown).contains(where: \.unread), "an unread row folded under + N more")
         view.perform(.markRead(cards: [card.id]))
         await settle()
         XCTAssertEqual(calls("read "), ["read " + mine.joined(separator: ",")])

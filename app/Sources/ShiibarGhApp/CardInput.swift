@@ -190,9 +190,9 @@ class PressView: NSView {
             if list.click(.control(key + "|fold"), count: count) {
                 list.perform(.toggleMore(key))
             }
-        case .label:
-            list.takeKeys(in: window)
-        case .empty:
+        case .label, .empty:
+            // A repository heading of the Dismissed list changes nothing, so
+            // the search field keeps the keys.
             break
         }
     }

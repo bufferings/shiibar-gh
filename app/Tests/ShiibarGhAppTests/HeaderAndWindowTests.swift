@@ -496,6 +496,27 @@ final class HeaderAndWindowTests: XCTestCase {
         XCTAssertEqual(SurfaceController.decide(r, model: nil, typing: false), .refresh, "no account: the handler does nothing with it")
     }
 
+    /// With no list shown (an account with no owner), Esc closes the
+    /// popover whatever the list model kept: a search focus and text, the
+    /// Dismissed list (DESIGN.md, "Keyboard").
+    func testEscWithNoListShownIsThePopoversOwn() {
+        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("no-daemon-\(UUID().uuidString).sock").path
+        let app = AppModel(
+            api: SocketDaemonAPI(socketPath: socket), store: UIStateStore(defaults: ScratchDefaults()), opener: NoServices.Opener(),
+            notifier: NoServices.Notifier()
+        )
+        app.handle(.snapshot(accounts: [Account(id: "1002", login: "example-none")], keychain: .known(.ok), dbUnreadable: false))
+        let data = app.viewModel("1002")
+        let list = data.list(.popover)
+        Self.kept += [app, data, list]
+        list.setSearch("cargo")
+        list.searchFocused = true
+        list.openDismissedList()
+        XCTAssertFalse(list.showsList)
+        let esc = ShiibarGhCore.KeyPress(keyCode: ShiibarGhCore.KeyPress.escape)
+        XCTAssertEqual(SurfaceController.decide(esc, model: list, typing: false), .pass)
+    }
+
     static var kept: [AnyObject] = []
 
     /// DESIGN.md, "Minimum height": the least height the surface reports

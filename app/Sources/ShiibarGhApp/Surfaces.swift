@@ -901,11 +901,16 @@ final class SurfaceController: NSObject, NSPopoverDelegate, NSWindowDelegate, Su
     /// What a key does on a surface showing `model` (nil: the popover
     /// without an account): `KeyRules.decide` with the surface's state.
     static func decide(_ press: ShiibarGhCore.KeyPress, model: SurfaceListModel?, typing: Bool) -> KeyInput {
-        let inSearch = (model?.searchFocused ?? false) || typing
+        // With no list and no search field shown (no owner, an unreadable
+        // database), a selection, the Dismissed list or a search focus kept
+        // from before is not on screen: Esc closes the popover as with no
+        // account, and never clears the hidden search text.
+        let list = model.flatMap { $0.showsList ? $0 : nil }
+        let inSearch = (list?.searchFocused ?? false) || typing
         return KeyRules.decide(
-            press, inSearch: inSearch, hasSearchText: !(model?.search.isEmpty ?? true), inDismissed: model?.showingDismissed ?? false,
-            hasSelection: model.map { $0.selection != nil || !$0.selectedCards.isEmpty } ?? false,
-            confirming: model?.confirming ?? false, hasItems: !(model?.items.isEmpty ?? true)
+            press, inSearch: inSearch, hasSearchText: !(list?.search.isEmpty ?? true), inDismissed: list?.showingDismissed ?? false,
+            hasSelection: list.map { $0.selection != nil || !$0.selectedCards.isEmpty } ?? false,
+            confirming: model?.confirming ?? false, hasItems: !(list?.items.isEmpty ?? true)
         )
     }
 
