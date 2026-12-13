@@ -581,6 +581,7 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private var dirty = false
     private var redrawAll = false
     private var observer: CFRunLoopObserver?
+    private var pressMonitor: Any?
     private var cancellables: Set<AnyCancellable> = []
 
     var context: CardContext { content.context }
@@ -664,6 +665,12 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
                 .sink { [weak self] _ in MainActor.assumeIsolated { self?.lookMayChange() } }
                 .store(in: &cancellables)
         }
+        // The search field takes or gives back the keyboard. The look is
+        // worked out again when the change is applied, after the value
+        // changed (`objectWillChange` comes before it).
+        content.list.$searchFocused.removeDuplicates().dropFirst()
+            .sink { [weak self] _ in self?.setNeedsApply() }
+            .store(in: &cancellables)
         content.onDropLine = { [weak self] in self?.placeDropLine() }
         content.table = self
         context.drag.scrollView = scrollView
@@ -674,6 +681,16 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     /// Applies changes while the list is in a window.
     func start() {
         content.table = self
+        if pressMonitor == nil {
+            // A press in the list gives the keyboard back to it from the
+            // search field (DESIGN.md, "Search field"), wherever it lands:
+            // a card, a row, a heading, a control in a card or the empty
+            // part. A press that only makes the window key changes nothing.
+            pressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+                MainActor.assumeIsolated { self?.pressed(event) }
+                return event
+            }
+        }
         guard observer == nil else { return }
         let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.applyIfNeeded() }
@@ -688,7 +705,16 @@ final class ListTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     func stop() {
         if let observer { CFRunLoopObserverInvalidate(observer) }
         observer = nil
+        if let pressMonitor { NSEvent.removeMonitor(pressMonitor) }
+        pressMonitor = nil
         if content.table === self { content.table = nil }
+    }
+
+    private func pressed(_ event: NSEvent) {
+        guard content.list.searchFocused, let window = event.window, window === scrollView.window, window.isKeyWindow else { return }
+        let clip = scrollView.contentView
+        guard clip.bounds.contains(clip.convert(event.locationInWindow, from: nil)) else { return }
+        content.list.leaveSearch(clearing: false)
     }
 
     /// The values from the surface around the list.
