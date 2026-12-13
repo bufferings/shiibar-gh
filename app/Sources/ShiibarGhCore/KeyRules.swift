@@ -103,14 +103,14 @@ public enum KeyRules {
             }
         }
         if inSearch {
-            // Esc clears the text; with no text, Esc and ↓ leave, while the
-            // list has an item (↓ leaves with text too). ⇧R, I, D, W and ⌫
-            // are text.
+            // Esc clears the text; with no text it leaves, an empty list
+            // too (Esc closes the popover or goes back there, ⇧R reads the
+            // hidden cards). ↓ leaves with or without text while the list
+            // has an item to go to. ⇧R, I, D, W and ⌫ are text.
             guard mods.isEmpty else { return .pass }
             switch press.keyCode {
             case KeyPress.escape:
-                if hasSearchText { return .clearSearch }
-                return hasItems ? .leaveSearch : .ignore
+                return hasSearchText ? .clearSearch : .leaveSearch
             case KeyPress.downArrow: return hasItems ? .leaveSearch : .pass
             default: return .pass
             }

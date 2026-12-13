@@ -898,15 +898,19 @@ public enum Listing {
     }
 
     /// The text in place of an empty tab: when no card shows, `Nothing
-    /// matches` if there is search text or the Filter is not at its
-    /// defaults, else the tab's own text (DESIGN.md, "First run, failure
-    /// and empty"); nil before the first answer or when something shows.
+    /// matches` if the tab has a card (before the Filter and the search)
+    /// and there is search text or the Filter is not at its defaults, else
+    /// the tab's own text: with no card at all, no Filter and no search
+    /// would show one (DESIGN.md, "First run, failure and empty"); nil
+    /// before the first answer or when something shows.
     public static func emptyText(
         loaded: Bool, tab: ListTab, cards: [Card], search: String, visibility: Visibility, labels: Bool
     ) -> String? {
         guard loaded else { return nil }
         guard Self.search(shown(cards, tab: tab, visibility: visibility), search, labels: labels).isEmpty else { return nil }
-        if !Search.words(search).isEmpty || !visibility.filter.isDefault { return EmptyState.nothingMatches }
+        if !Self.cards(cards, tab: tab).isEmpty, !Search.words(search).isEmpty || !visibility.filter.isDefault {
+            return EmptyState.nothingMatches
+        }
         switch tab {
         case .all: return EmptyState.all
         case .review: return EmptyState.review
@@ -916,12 +920,26 @@ public enum Listing {
 
     /// The text in place of an empty Dismissed list: `No dismissed pull
     /// requests` without a dismissed card, `Nothing matches` when its Filter
-    /// and search leave none.
+    /// and search leave none, and `No dismissed pull requests` again when
+    /// the default Filter and no search leave none (muted cards only), as
+    /// the tabs.
     public static func dismissedEmptyText(loaded: Bool, cards: [Card], filter: ListFilter, search: String) -> String? {
         guard loaded else { return nil }
         let list = dismissed(cards)
         if list.isEmpty { return EmptyState.dismissed }
-        return Self.search(list.filter { filter.shows($0, kept: true) }, search, labels: false).isEmpty ? EmptyState.nothingMatches : nil
+        guard Self.search(list.filter { filter.shows($0, kept: true) }, search, labels: false).isEmpty else { return nil }
+        return !Search.words(search).isEmpty || !filter.isDefault ? EmptyState.nothingMatches : EmptyState.dismissed
+    }
+
+    /// The tab's Filter set back to its defaults would show a card the
+    /// search text matches (the empty list's `Reset`).
+    public static func resetReveals(tab: ListTab, cards: [Card], search: String, labels: Bool) -> Bool {
+        !Self.search(Self.cards(cards, tab: tab).filter { ListFilter().shows($0, kept: false) }, search, labels: labels).isEmpty
+    }
+
+    /// The same for the Dismissed list's Filter.
+    public static func dismissedResetReveals(cards: [Card], search: String) -> Bool {
+        !Self.search(dismissed(cards).filter { ListFilter().shows($0, kept: true) }, search, labels: false).isEmpty
     }
 
     /// ⇧R and Mark all as read: every unread row of every card of the tab,

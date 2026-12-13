@@ -137,6 +137,9 @@ public enum PopoverAction: Equatable {
     /// The placement tag: open that tab with the card selected.
     case showInTab(card: String)
     case markAllRead
+    /// `Mark as read`: every unread row of these cards, as ⇧R limited to
+    /// them (DESIGN.md, "How unread clears").
+    case markRead(cards: [String])
     /// An item of the multi-card menu, on every selected card.
     case multi(MultiOperation)
     /// The links of the selected cards, one a line (the multi-card menu's
@@ -366,14 +369,14 @@ public enum PopoverLogic {
     }
 
     /// The hint line while the search field has the keyboard: Esc clears
-    /// the text; ↓, and Esc with no text, go back to the list while it has
-    /// an item.
+    /// the text, and with no text goes back to the list; ↓ goes back while
+    /// the list has an item.
     public static func searchHints(hasText: Bool, hasItems: Bool) -> [KeyHint] {
         switch (hasText, hasItems) {
         case (true, true): return [KeyHint("\u{2193}", "List"), KeyHint("esc", "Clear")]
         case (false, true): return [KeyHint("\u{2193} esc", "List")]
         case (true, false): return [KeyHint("esc", "Clear")]
-        case (false, false): return []
+        case (false, false): return [KeyHint("esc", "List")]
         }
     }
 
@@ -395,7 +398,9 @@ public enum PopoverLogic {
     /// the tabs; the Dismissed list has no ⇧R.
     public static func hints(selection: SelectionItem?, view: ListView) -> [KeyHint] {
         if view.isDismissed {
-            guard case .header(let id)? = selection, view.card(id) != nil else { return [backHint, searchHint] }
+            guard case .header(let id)? = selection, view.card(id) != nil else {
+                return (items(view).isEmpty ? [] : [moveHint]) + [backHint, searchHint]
+            }
             return [moveHint, openHint, restoreHint, removeHint, backHint, searchHint]
         }
         // ↑↓ while the list has an item to move to.
@@ -422,7 +427,11 @@ public enum PopoverLogic {
             // ← on an open card, → on a closed one, neither without rows.
             if let (card, _) = view.card(id), !card.rows.isEmpty { hints.append(view.isOpen(card) ? hideHint : showHint) }
             if let (card, _) = view.card(id), view.tab != .all, let placement = card.placement {
-                if !placement.isDone { hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")) }
+                // ⌥↑↓ only when it moves the card one way or the other.
+                if !placement.isDone, let refs = view.card(id)?.1?.matching,
+                   CardDrop.reorder(card, up: true, refs: refs) != nil || CardDrop.reorder(card, up: false, refs: refs) != nil {
+                    hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder"))
+                }
                 hints.append(KeyHint("I D W", "Move to"))
             }
             hints.append(KeyHint("\u{232B}", "Dismiss"))
@@ -448,8 +457,10 @@ public enum PopoverLogic {
     /// do not apply are left out. `login` is the account's, for "your own
     /// rows"; `mutes` tell Mute from Unmute for a repository or a user (nil
     /// before they are read: the cards tell what they can).
+    /// `canMarkAllRead`: the tab has an unread row, as the header's Mark all
+    /// as read button.
     public static func menu(
-        for item: SelectionItem, view: ListView, login: String, mutes: Mutes? = nil
+        for item: SelectionItem, view: ListView, login: String, mutes: Mutes? = nil, canMarkAllRead: Bool = true
     ) -> [MenuEntry?] {
         func head(_ url: String, read: String?) -> [MenuEntry?] {
             [MenuEntry("Open on GitHub", .open(url, read: read)), MenuEntry("Copy link", .copyLink(url))]
@@ -466,7 +477,8 @@ public enum PopoverLogic {
             let placing = placementEntries(card)
             if !placing.isEmpty { entries += [nil] + placing }
             entries += [nil] + muteEntries(card, login: login, mutes: mutes ?? Mutes.inferred(from: view.cards))
-            entries += [nil, MenuEntry("Dismiss", .dismiss(card: card.id)), nil, MenuEntry("Mark all as read", .markAllRead)]
+            entries += [nil, MenuEntry("Dismiss", .dismiss(card: card.id))]
+            entries += readEntries([card], canMarkAllRead: canMarkAllRead)
             return entries
         case .row(let id, _):
             guard let (row, _) = view.row(id) else { return [] }
@@ -475,11 +487,25 @@ public enum PopoverLogic {
                 let muted = (mutes ?? Mutes.inferred(from: view.cards)).contains(.user, actor)
                 entries += [nil, MenuEntry((muted ? "Unmute @" : "Mute @") + actor, muted ? .unmute(.user, actor) : .mute(.user, actor))]
             }
-            entries += [nil, MenuEntry("Mark all as read", .markAllRead)]
+            // No `Mark as read` here: the right click has read the row, and
+            // the item could not be told from reading that row.
+            if canMarkAllRead { entries += [nil, MenuEntry("Mark all as read", .markAllRead)] }
             return entries
         case .section, .moreRows, .olderActivity, .lessRows, .more:
             return []
         }
+    }
+
+    /// The menus' last group: `Mark as read` while one of `cards` has an
+    /// unread row, `Mark all as read` while the tab has one. Items that
+    /// would do nothing are left out, not dimmed, as context menus do
+    /// (DESIGN.md, "Keyboard", "Mouse").
+    public static func readEntries(_ cards: [Card], canMarkAllRead: Bool) -> [MenuEntry?] {
+        var group: [MenuEntry] = []
+        let unread = cards.filter { $0.rows.contains(where: \.unread) }.map(\.id)
+        if !unread.isEmpty { group.append(MenuEntry("Mark as read", .markRead(cards: unread))) }
+        if canMarkAllRead { group.append(MenuEntry("Mark all as read", .markAllRead)) }
+        return group.isEmpty ? [] : [nil] + group
     }
 
     /// Move to …, Remove from …, Add to … for the card's placement, Done

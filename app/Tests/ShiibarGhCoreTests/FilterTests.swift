@@ -257,15 +257,16 @@ final class FilterListTests: XCTestCase {
         XCTAssertNil(layout(.review, cards: six, filter: ListFilter(unreadOnly: true))[3].foldLine)
     }
 
-    /// An empty tab: its own text only with no search and the default
-    /// Filter; else `Nothing matches`.
+    /// An empty tab: `Nothing matches` when it has a card and there is a
+    /// search or a Filter off its defaults; its own text otherwise, with no
+    /// card at all whatever the search and the Filter.
     func testTheEmptyTexts() {
         let none: [Card] = []
         XCTAssertEqual(Listing.emptyText(loaded: true, tab: .all, cards: none, search: "", visibility: shows(mutedHidden), labels: true), EmptyState.all)
-        XCTAssertEqual(Listing.emptyText(loaded: true, tab: .all, cards: none, search: "x", visibility: shows(mutedHidden), labels: true), EmptyState.nothingMatches,
-                       "no card at all, but search text: Nothing matches")
+        XCTAssertEqual(Listing.emptyText(loaded: true, tab: .all, cards: none, search: "x", visibility: shows(mutedHidden), labels: true), EmptyState.all,
+                       "no card at all: the tab's own text, search text too")
         XCTAssertEqual(Listing.emptyText(loaded: true, tab: .mine, cards: none, search: "", visibility: shows(ListFilter(unreadOnly: true)), labels: true),
-                       EmptyState.nothingMatches)
+                       EmptyState.mine, "no card at all: the tab's own text, Filter changed too")
         XCTAssertEqual(Listing.emptyText(loaded: true, tab: .review, cards: none, search: " ", visibility: shows(mutedHidden), labels: true), EmptyState.review,
                        "white space is no search")
         let cards = sampleCards()
@@ -621,6 +622,38 @@ final class FilterModelTests: XCTestCase {
         list.openTab(.review)
         list.setMuteChoice(.show)
         XCTAssertEqual(list.hiddenUnread, .none)
+    }
+
+    /// `Reset` under `Nothing matches` only while the default Filter would
+    /// show a card the search text matches: not with a search that matches
+    /// nothing, with `Unread only` too.
+    func testResetOnlyWhenItWouldShowACard() async {
+        let list = await loaded(.review, cards: sampleCards())
+        list.setUnreadOnly(true)
+        list.setMuteChoice(.only)
+        list.setSearch("zzz-no-such-text")
+        XCTAssertEqual(list.emptyText, EmptyState.nothingMatches)
+        XCTAssertFalse(list.offersFilterReset, "the search alone hides every card: Reset would show nothing")
+        list.setSearch("")
+        for status in PRStatus.allCases where list.filter.statuses.contains(status) { list.toggleStatus(status) }
+        XCTAssertTrue(list.offersFilterReset, "Unread only and Muted Only with every status off")
+        let none: [Card] = []
+        XCTAssertFalse(Listing.resetReveals(tab: .review, cards: none, search: "", labels: true))
+        XCTAssertFalse(Listing.dismissedResetReveals(cards: none, search: ""))
+    }
+
+    /// The Dismissed list with only muted cards, the default Filter and no
+    /// search reads its own text, as a tab does.
+    func testADismissedListOfMutedCardsReadsItsOwnText() {
+        let muted = sampleCards().filter(\.isMuted).map { card -> Card in
+            var card = card
+            card.dismissedAt = 100
+            return card
+        }
+        XCTAssertFalse(muted.isEmpty)
+        XCTAssertEqual(Listing.dismissedEmptyText(loaded: true, cards: muted, filter: ListFilter(), search: ""), EmptyState.dismissed)
+        XCTAssertEqual(Listing.dismissedEmptyText(loaded: true, cards: muted, filter: ListFilter(), search: "x"), EmptyState.nothingMatches)
+        XCTAssertNil(Listing.dismissedEmptyText(loaded: true, cards: muted, filter: ListFilter(muted: .show), search: ""))
     }
 
     /// Every status off: the list is empty, `Nothing matches` with Reset,

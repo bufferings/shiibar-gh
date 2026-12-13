@@ -728,6 +728,104 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(view.hints.contains { $0.text == "Move" })
     }
 
+    /// DESIGN.md, "Keyboard": with no item, the list side still offers ⇧R
+    /// and ⌘F, and Esc with no text leaves the search field for it.
+    func testAnEmptyListOffersMarkAllReadAndSearchAndEscLeavesTheFieldForIt() async {
+        let view = await loaded()
+        view.setSearch("zzz-no-such-text")
+        XCTAssertEqual(view.hints, [KeyHint("\u{21E7}R", "Mark all read"), KeyHint("\u{2318}F", "Search")])
+        view.searchFocused = true
+        view.setSearch("")
+        view.toggleStatus(.open)
+        view.toggleStatus(.draft)
+        view.toggleStatus(.merged)
+        view.toggleStatus(.closed)
+        XCTAssertTrue(view.items.isEmpty)
+        XCTAssertEqual(view.hints, [KeyHint("esc", "List")])
+    }
+
+    /// No hints while a confirmation sheet shows: only its ⏎ and Esc work.
+    func testNoHintsWhileASheetShows() async {
+        let view = await loaded()
+        view.openTab(.review)
+        view.select(.header(card: "T1"))
+        XCTAssertFalse(view.hints.isEmpty)
+        view.perform(.confirmDismiss(card: "N1"))
+        XCTAssertEqual(view.hints, [])
+        view.answerDismiss(false)
+        XCTAssertFalse(view.hints.isEmpty)
+    }
+
+    /// Opening and closing the Dismissed list keep the search field's
+    /// focus, as switching tabs does.
+    func testTheDismissedListKeepsTheSearchFieldsFocus() async {
+        let view = await loaded()
+        view.searchFocused = true
+        view.openTab(.review)
+        XCTAssertTrue(view.searchFocused)
+        view.openDismissedList()
+        XCTAssertTrue(view.searchFocused)
+        view.closeDismissedList()
+        XCTAssertTrue(view.searchFocused)
+        view.openDismissedList()
+        view.press(.tab(.mine))
+        XCTAssertTrue(view.searchFocused, "⌘3 from the Dismissed list")
+        XCTAssertFalse(view.showingDismissed)
+    }
+
+    /// With no owner the surface shows no list and no search field: ⌘F,
+    /// ⌘1–3 and ⌘A do nothing.
+    func testWithNoListTheListKeysDoNothing() async {
+        let view = model.viewModel("200001").list(.popover)
+        XCTAssertFalse(view.showsList)
+        view.press(.find)
+        XCTAssertFalse(view.searchFocused)
+        let tab = view.tab
+        view.press(.tab(tab == .mine ? .all : .mine))
+        XCTAssertEqual(view.tab, tab)
+        let shown = await loaded()
+        XCTAssertTrue(shown.showsList)
+    }
+
+    /// `⌥↑↓ Reorder` only while ⌥↑ or ⌥↓ moves the card, one card or
+    /// several: not for a card alone among the section's cards shown.
+    func testReorderIsOfferedOnlyWhenItMoves() async {
+        let view = await loaded()
+        view.openTab(.review)
+        guard let section = view.sections.first(where: { $0.accepts && !$0.isDone && $0.matching.count > 1 }),
+              let first = section.matching.first else { return XCTFail("a section with two cards") }
+        view.select(.header(card: first.id))
+        XCTAssertTrue(view.hints.contains { $0.text == "Reorder" })
+        view.setSearch(first.title)
+        XCTAssertEqual(view.sections.first(where: { $0.key == section.key })?.matching.map(\.id), [first.id])
+        XCTAssertFalse(view.hints.contains { $0.text == "Reorder" }, "alone after the search")
+        view.press(.reorder(up: false))
+        await settle()
+        XCTAssertEqual(calls("place"), [], "and the key does nothing")
+        view.setSearch("")
+        for card in section.matching.dropFirst() { view.click(card: card.id, extent: .toggle) }
+        XCTAssertEqual(Set(view.selectedCards.cards), Set(section.matching.map(\.id)))
+        XCTAssertFalse(view.hints.contains { $0.text == "Reorder" }, "every card of the section selected: nothing to pass")
+    }
+
+    /// `Mark as read` reads every unread row of the card, the folded and
+    /// muted ones too, and no other card's.
+    func testMarkAsReadReadsTheCardOnly() async {
+        api.appliesReads = true
+        let view = await loaded()
+        view.openTab(.review)
+        guard let card = view.data.cards.first(where: { c in c.rows.filter(\.unread).count > 1 }) else {
+            return XCTFail("a card with two unread rows")
+        }
+        let others = view.data.cards.filter { $0.id != card.id }.flatMap(\.rows).filter(\.unread).map(\.id)
+        let mine = card.rows.filter(\.unread).map(\.id)
+        view.perform(.markRead(cards: [card.id]))
+        await settle()
+        XCTAssertEqual(calls("read "), ["read " + mine.joined(separator: ",")])
+        XCTAssertFalse(view.data.cards.first { $0.id == card.id }!.rows.contains(where: \.unread))
+        XCTAssertEqual(view.data.cards.filter { $0.id != card.id }.flatMap(\.rows).filter(\.unread).map(\.id), others)
+    }
+
     /// DESIGN.md, "Search field": the search text is kept like the Filter:
     /// per tab and for the Dismissed list, per account, shared by the
     /// popover and the window, kept when they close and after a restart.

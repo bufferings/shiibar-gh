@@ -510,7 +510,7 @@ final class SelectionAndHintTests: XCTestCase {
                        "↑↓ Move  ←→ Hide/Show activity  ⌥↑↓ Reorder  I D W Move to  ⌫ Dismiss  esc Clear  ⇧R Mark all read  ⌘F Search")
         XCTAssertEqual(PopoverLogic.multipleHints(tab: .all, canReorder: false, canToggle: false).map { "\($0.key) \($0.text)" }.joined(separator: "  "),
                        "↑↓ Move  ⌫ Dismiss  esc Clear  ⇧R Mark all read  ⌘F Search", "no card with rows: no ←→")
-        XCTAssertEqual(hint(nil, view(nil)), "esc Back  ⌘F Search")
+        XCTAssertEqual(hint(nil, view(nil)), "↑↓ Move  esc Back  ⌘F Search", "nothing selected, with items")
         XCTAssertEqual(hint(nil, view(nil, cards: [])), "esc Back  ⌘F Search")
         XCTAssertEqual(hint(.row(id: "A", card: "T1"), review), "↑↓ Move  ⏎ Open  ← Hide activity  ⇧R Mark all read  ⌘F Search")
         XCTAssertEqual(hint(nil, review), "↑↓ Move  ⇧R Mark all read  ⌘F Search")
@@ -602,8 +602,13 @@ final class MenuTests: XCTestCase {
         let menu = PopoverLogic.menu(for: .header(card: "T1"), view: view(.review), login: "example-work")
         XCTAssertEqual(titles(menu), [
             "Open on GitHub", "Copy link", "-", "Move to Doing", "Move to Waiting", "Move to Done", "Remove from Review", "-",
-            "Mute this pull request", "Mute example-org/api", "Mute @al", "-", "Dismiss", "-", "Mark all as read",
+            "Mute this pull request", "Mute example-org/api", "Mute @al", "-", "Dismiss", "-", "Mark as read", "Mark all as read",
         ])
+        // Nothing unread in the tab: neither item, nor their separator.
+        let read = PopoverLogic.menu(for: .header(card: "T1"), view: view(.review), login: "example-work", canMarkAllRead: false)
+        XCTAssertEqual(Array(titles(read).suffix(3)), ["Dismiss", "-", "Mark as read"], "no Mark all as read")
+        XCTAssertEqual(titles(PopoverLogic.readEntries([], canMarkAllRead: false)), [], "no card with an unread row, nothing in the tab")
+        XCTAssertEqual(titles(PopoverLogic.readEntries([], canMarkAllRead: true)), ["-", "Mark all as read"])
         XCTAssertEqual(menu[3]?.action, .place(PlaceMove(card: "T1", target: .review(.doing), position: .byDefault, verb: .move)))
         XCTAssertEqual(menu[5]?.action, .place(PlaceMove(card: "T1", target: .review(.done), position: .byDefault, verb: .move)))
         XCTAssertEqual(menu[6]?.action, .place(PlaceMove(card: "T1", target: .none, position: .byDefault, verb: .remove)))

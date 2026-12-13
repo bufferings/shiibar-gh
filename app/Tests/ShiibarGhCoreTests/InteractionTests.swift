@@ -231,7 +231,10 @@ final class SelectionKeyTests: XCTestCase {
         XCTAssertEqual(KeyRules.decide(esc, inSearch: false, hasSearchText: false, inDismissed: true, hasSelection: true), .key(.back))
         XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: true, hasSelection: true), .clearSearch)
         XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: false), .leaveSearch)
-        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: false, hasItems: false), .ignore, "no item to go to")
+        XCTAssertEqual(KeyRules.decide(esc, inSearch: true, hasSearchText: false, hasItems: false), .leaveSearch,
+                       "an empty list too: Esc there closes the popover or goes back")
+        XCTAssertEqual(KeyRules.decide(KeyPress(keyCode: KeyPress.downArrow), inSearch: true, hasSearchText: false, hasItems: false), .pass,
+                       "↓ has no item to go to")
     }
 }
 
@@ -349,7 +352,8 @@ final class SelectedCardsTests: XCTestCase {
         list.click(card: "T2", extent: .toggle)
         let menu = list.rightClick(.header(card: "T2"))
         XCTAssertEqual(menu.map { $0?.title ?? "-" }, [
-            "Copy link", "-", "Move to Doing", "Move to Waiting", "Move to Done", "Remove from Review", "-", "Dismiss", "-", "Mark all as read",
+            "Copy link", "-", "Move to Doing", "Move to Waiting", "Move to Done", "Remove from Review", "-", "Dismiss", "-", "Mark as read",
+            "Mark all as read",
         ])
         XCTAssertEqual(list.selectedCards.cards, ["T1", "T2"], "a right click on a selected card keeps the selection")
         list.press(.copy)
