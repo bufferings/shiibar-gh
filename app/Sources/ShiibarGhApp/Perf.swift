@@ -1786,9 +1786,9 @@ final class PerfRunner: NSObject {
         if shown.count >= 3, let row = shown[1].rows.last(where: \.isBlueUnread) {
             let read = shown[1]
             let next = shown[2]
-            // Its other colored unread rows read first (selecting a row reads it; the
-            // rows past the newest three by Mark all as read's way is not
-            // here: the card's own rows).
+            // Its other colored unread rows read first: selecting a row
+            // reads it. Only this card's rows, so not by Mark tab as read,
+            // which reads the whole tab.
             for other in read.rows where other.isBlueUnread && other.id != row.id {
                 list.select(.row(id: other.id, card: read.id))
             }

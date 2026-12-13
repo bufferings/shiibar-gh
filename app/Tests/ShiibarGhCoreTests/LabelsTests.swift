@@ -241,9 +241,9 @@ final class SearchingSectionsTests: XCTestCase {
         let matching = layout(.review, cards: cards, search: "example-bot").flatMap(\.matching).map(\.id)
         XCTAssertEqual(Set(cardItems), Set(matching), "only matching cards show")
         let read = Listing.rowsToRead(tab: .review, cards: cards)
-        let tabRows = Listing.cards(cards, tab: .review).flatMap(\.rows).filter(\.unread).map(\.id)
+        let tabRows = Listing.cards(cards, tab: .review).flatMap(\.rows).filter(\.isBlueUnread).map(\.id)
         XCTAssertEqual(read, tabRows)
-        XCTAssertTrue(Set(read).isStrictSuperset(of: cards.filter { matching.contains($0.id) }.flatMap(\.rows).filter(\.unread).map(\.id)))
+        XCTAssertTrue(Set(read).isStrictSuperset(of: cards.filter { matching.contains($0.id) }.flatMap(\.rows).filter(\.isBlueUnread).map(\.id)))
     }
 
     /// A drop on the frame of a section whose cards the search hides goes

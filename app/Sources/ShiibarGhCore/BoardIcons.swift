@@ -200,7 +200,7 @@ public enum BoardIcons {
         lineWidth: 1.4, roundCaps: true, roundJoins: true
     )
 
-    /// Mark all as read in header row 2 (DESIGN.md, "Constants"): two
+    /// Mark tab as read in header row 2 (DESIGN.md, "Constants"): two
     /// checks side by side.
     public static let markAllRead = BoardIcon(
         [.path("M1.5 8.5l3 3 6-7"), .path("M8.2 10.9l.6.6 6-7")], lineWidth: 1.5, roundCaps: true, roundJoins: true

@@ -209,7 +209,9 @@ fn every_command_has_help_with_exit_0_and_needs_no_daemon() {
     let help = run(dir.path(), &["--help"]).stdout;
     for wanted in [
         "--search <text>",
-        "read <row>... [--account <a>] | --all --account <a>",
+        "read <row>... [--account <a>] | --tab all|review|mine --account <a> [--json] | --all --account <a>",
+        "Mark tab as read (⇧R)",
+        "(wider than --tab)",
         "version [--json]",
         "text_size",
         "list|notify on|off",
@@ -257,7 +259,7 @@ fn every_command_has_help_with_exit_0_and_needs_no_daemon() {
 #[test]
 fn usage_errors_exit_1() {
     let dir = tempfile::tempdir().unwrap();
-    let cases: [&[&str]; 65] = [
+    let cases: [&[&str]; 73] = [
         &[],
         &["nope"],
         &["subscribe", "extra"],
@@ -325,6 +327,24 @@ fn usage_errors_exit_1() {
         &["read"],
         &["read", "--all"],
         &["read", "--all", "x", "--account", "me"],
+        // `read --tab` takes `--account` and no rows, `--all` or filters.
+        &["read", "--tab", "review"],
+        &["read", "--tab", "done", "--account", "me"],
+        &["read", "--tab", "review", "--all", "--account", "me"],
+        &["read", "--tab", "review", "x", "--account", "me"],
+        &[
+            "read",
+            "--tab",
+            "review",
+            "--search",
+            "x",
+            "--account",
+            "me",
+        ],
+        &["read", "--tab", "review", "--dismissed", "--account", "me"],
+        // `--json` goes with `--tab` only.
+        &["read", "x", "--json"],
+        &["read", "--all", "--account", "me", "--json"],
         &["list", "--search"],
         &["version", "extra"],
         // No token on standard input.
@@ -1158,6 +1178,119 @@ mod with_events {
             json!({"removed":["org/app#3"]})
         );
         assert_eq!(dismissed(&daemon), 0);
+    }
+
+    /// DESIGN.md, "CLI": `read --tab` marks read the unread rows on the
+    /// tab's cards of the account that are not muted, and prints them. Rows
+    /// of other tabs, of dismissed PRs, of kinds whose List is off, muted
+    /// rows and other accounts' rows stay unread; a mention on a muted card
+    /// is not muted and is read.
+    #[test]
+    fn read_tab_marks_the_tab_read_except_muted_rows() {
+        let daemon = Daemon::start_with_keychain("keychain.json", |_| {});
+        daemon.setup();
+        daemon.ok(json!({"cmd":"dev_account_add","id":"1002","login":"you"}));
+        daemon.ok(json!({"cmd":"dev_owner_add","account":"you","owner":"org","kind":"org","github_id":100}));
+        let ok = |args: &[&str]| -> String {
+            let result = daemon.cli(args);
+            assert_eq!(result.code, 0, "{args:?}: {}", result.stderr);
+            result.stdout
+        };
+        for account in ["me", "you"] {
+            daemon.ok(json!({"cmd":"dev_ingest","account":account,"ingest":{
+                "missing_pr_ids":[],
+                "prs":[
+                    pr("PR_1", 1, account, json!({})),
+                    pr("PR_2", 2, "alice", json!({})),
+                    pr("PR_3", 3, "carol", json!({})),
+                    pr("PR_4", 4, "alice", json!({})),
+                ],
+                "events":[
+                    event("E_1", "PR_1", "comment_other", 1_800_000_001),
+                    event("E_2", "PR_2", "comment_other", 1_800_000_002),
+                    event("R_2", "PR_2", "reply", 1_800_000_003),
+                    event("E_3", "PR_3", "comment_other", 1_800_000_004),
+                    event("M_3", "PR_3", "mentioned", 1_800_000_005),
+                    event("E_4", "PR_4", "comment_other", 1_800_000_006),
+                ],
+                "reactions":[]
+            }}));
+            for number in [2, 3, 4] {
+                let pr = format!("org/app#{number}");
+                ok(&["place", &pr, "review", "inbox", "--account", account]);
+            }
+        }
+        ok(&["mute", "user", "carol", "--account", "me"]);
+        ok(&["dismiss", "org/app#4", "--account", "me"]);
+        // A row made while its List is off is born read, so List goes off
+        // after the reply row is made.
+        ok(&[
+            "owner",
+            "events",
+            "set",
+            "org",
+            "reply",
+            "list",
+            "off",
+            "--account",
+            "me",
+        ]);
+
+        let read = ok(&["read", "--tab", "review", "--account", "ME"]);
+        let mut lines: Vec<&str> = read.lines().collect();
+        lines.sort_unstable();
+        assert_eq!(lines, ["1001:E_2", "1001:M_3"], "{read}");
+
+        ok(&[
+            "owner",
+            "events",
+            "set",
+            "org",
+            "reply",
+            "list",
+            "on",
+            "--account",
+            "me",
+        ]);
+        let mut unread: Vec<String> = Vec::new();
+        for args in [&["list", "--json"][..], &["list", "--dismissed", "--json"]] {
+            let cards = json_of(daemon.cli(args));
+            for card in cards["cards"].as_array().unwrap() {
+                for row in card["rows"].as_array().unwrap() {
+                    if row["unread"] == true {
+                        unread.push(row["id"].as_str().unwrap().to_string());
+                    }
+                }
+            }
+        }
+        unread.sort_unstable();
+        assert_eq!(
+            unread,
+            [
+                "1001:E_1", "1001:E_3", "1001:E_4", "1001:R_2", "1002:E_1", "1002:E_2", "1002:E_3",
+                "1002:E_4", "1002:M_3", "1002:R_2",
+            ]
+        );
+
+        // With List on again, the reply row is on its card.
+        assert_eq!(
+            ok(&["read", "--tab", "review", "--account", "me"]),
+            "1001:R_2\n"
+        );
+        assert_eq!(ok(&["read", "--tab", "review", "--account", "me"]), "");
+        assert_eq!(
+            json_of(daemon.cli(&["read", "--tab", "review", "--account", "me", "--json"])),
+            json!({"read":[]})
+        );
+        let mine = json_of(daemon.cli(&["read", "--tab", "mine", "--account", "you", "--json"]));
+        assert_eq!(mine, json!({"read":["1002:E_1"]}));
+        let unknown = daemon.cli(&["read", "--tab", "all", "--account", "nobody"]);
+        assert_eq!(unknown.code, 2, "{}", unknown.stderr);
+        assert!(
+            unknown.stderr.contains("account nobody"),
+            "{}",
+            unknown.stderr
+        );
     }
 
     /// DESIGN.md, "CLI (AI integration)": the text of `list` ends with the

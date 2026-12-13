@@ -586,7 +586,7 @@ final class AppModelTests: XCTestCase {
         view.openTab(.review)
         let menu = view.rightClick(.row(id: "A", card: "T1"))
         XCTAssertEqual(view.selection, .row(id: "A", card: "T1"))
-        XCTAssertEqual(menu.compactMap { $0?.title }, ["Open on GitHub", "Copy link", "Mute @al", "Mark all as read"])
+        XCTAssertEqual(menu.compactMap { $0?.title }, ["Open on GitHub", "Copy link", "Mute @al", "Mark tab as read"])
         view.perform(.copyLink("https://github.com/c/A"))
         await settle()
         XCTAssertEqual(calls("read"), ["read A"])
@@ -605,8 +605,8 @@ final class AppModelTests: XCTestCase {
         view.perform(.markAllRead)
         await settle()
         XCTAssertEqual(
-            calls("read"), ["read m1", "read A,D,t6,t7"],
-            "every unread row of the tab, muted cards the Filter hides and cards the search hides too"
+            calls("read"), ["read m1", "read A,D,t7"],
+            "every colored unread row of the tab, the mention on a muted card the Filter hides and cards the search hides too; not t6, gray"
         )
         XCTAssertFalse(api.calls.contains { $0.hasPrefix("read_all") })
     }
@@ -734,7 +734,7 @@ final class AppModelTests: XCTestCase {
     func testAnEmptyListOffersMarkAllReadAndSearchAndTheFieldOffersEscList() async {
         let view = await loaded()
         view.setSearch("zzz-no-such-text")
-        XCTAssertEqual(view.hints, [KeyHint("\u{21E7}R", "Mark all read"), KeyHint("\u{2318}F", "Search")])
+        XCTAssertEqual(view.hints, [KeyHint("\u{21E7}R", "Mark tab read"), KeyHint("\u{2318}F", "Search")])
         view.searchFocused = true
         view.setSearch("")
         view.toggleStatus(.open)
@@ -813,8 +813,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(view.hints.contains { $0.text == "Reorder" }, "every card of the section selected: nothing to pass")
     }
 
-    /// `Mark as read` reads every unread row of the card, those folded under
-    /// `+ N more` too, and no other card's.
+    /// Mark tab as read leaves gray rows: with only those left, it cannot be
+    /// pressed nor is it in the menus, and the pull request item still
+    /// reads them.
+    func testGrayRowsStayForTheTabAndGoWithTheirCard() async {
+        api.appliesReads = true
+        let view = await loaded()
+        view.openTab(.review)
+        view.perform(.markAllRead)
+        await settle()
+        guard let gray = view.data.cards.first(where: { $0.tab == .review && $0.rows.contains(where: \.isGrayUnread) }) else {
+            return XCTFail("a Review card with a gray unread row")
+        }
+        XCTAssertFalse(view.canMarkAllRead, "only gray rows left")
+        XCTAssertFalse(PopoverLogic.readEntries([gray], selected: false, canMarkAllRead: view.canMarkAllRead).compactMap { $0?.title }
+            .contains(PopoverLogic.tabReadTitle))
+        api.clearCalls()
+        view.perform(.markRead(cards: [gray.id]))
+        await settle()
+        XCTAssertEqual(calls("read "), ["read " + gray.rows.filter(\.unread).map(\.id).joined(separator: ",")])
+        XCTAssertFalse(view.data.cards.first { $0.id == gray.id }!.rows.contains(where: \.unread))
+    }
+
+    /// The pull request item reads every unread row of the card, those
+    /// folded under `+ N more` too, and no other card's.
     func testMarkAsReadReadsTheCardOnly() async {
         api.appliesReads = true
         let view = await loaded()

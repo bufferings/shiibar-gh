@@ -942,11 +942,13 @@ public enum Listing {
         !Self.search(dismissed(cards).filter { ListFilter().shows($0, kept: true) }, search, labels: false).isEmpty
     }
 
-    /// ⇧R and Mark all as read: every unread row of every card of the tab,
-    /// whatever the Filter and the search, rows of closed cards and muted
-    /// rows included (DESIGN.md, "How unread clears").
+    /// ⇧R and Mark tab as read: every colored unread row of every card of
+    /// the tab, whatever the Filter and the search, rows of closed cards and
+    /// mentions on muted cards included: what the tab's unread count counts,
+    /// so the count goes to 0. Gray rows stay: Mute keeps them as the
+    /// history that turns blue on Unmute (DESIGN.md, "How unread clears").
     public static func rowsToRead(tab: ListTab, cards: [Card]) -> [String] {
-        Self.cards(cards, tab: tab).flatMap(\.rows).filter(\.unread).map(\.id)
+        Self.cards(cards, tab: tab).flatMap(\.rows).filter(\.isBlueUnread).map(\.id)
     }
 
     /// Whether a card's rows show past the newest three: it is expanded and

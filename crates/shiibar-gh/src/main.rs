@@ -52,9 +52,13 @@ const COMMANDS: [(&str, &str, &str); 35] = [
     ),
     (
         "read",
-        "<row>... [--account <a>] | --all --account <a>",
-        "Mark rows as read; --all marks every row of the account except those of\n      \
-         dismissed PRs. With rows, --account must name their account",
+        "<row>... [--account <a>] | --tab all|review|mine --account <a> [--json] | --all --account <a>",
+        "Mark rows as read. With rows, --account must name their account.\n      \
+         --tab marks read the unread rows of the tab's cards except muted (gray)\n      \
+         rows, as the app's Mark tab as read (⇧R), and prints each row it\n      \
+         marked; --json prints {\"read\":[...]}. --all marks every row of the\n      \
+         whole account read, including rows on no card, except rows of\n      \
+         dismissed PRs (wider than --tab)",
     ),
     (
         "place",
@@ -379,6 +383,10 @@ enum Output {
     Mutes,
     /// `read <row>... --account <a>`: every row has to be the account's.
     ReadAs(String),
+    /// `read --tab <t> --account <a>`: the request is the tab's `list`; the
+    /// rows marked read print one a line, or with `--json` (true)
+    /// `{"read":[...]}`.
+    ReadTab(bool),
     Warnings,
     Tests,
     Cards,
@@ -693,7 +701,30 @@ fn command(name: &str, rest: &[String]) -> Result<Command, UsageError> {
             )
         }
         "read" => {
-            let p = parse(rest, &["--all", "--account"])?;
+            let p = parse(rest, &["--all", "--account", "--tab", "--json"])?;
+            if let Some(tab) = p.values.get("--tab") {
+                if p.has("--all") {
+                    return Err(UsageError("--tab and --all exclude each other".into()));
+                }
+                p.none()?;
+                let tab: Tab = wire(tab, "tab")?;
+                // DESIGN.md, "CLI": the rows of the tab's cards as `list`
+                // prints them, without a Filter or search, as the app's
+                // Mark tab as read ignores both.
+                let request = Request::List {
+                    account: Some(p.account()?),
+                    tab,
+                    owner: None,
+                    filter: PrFilter::All,
+                    search: None,
+                    dismissed: DismissedFilter::Exclude,
+                    hidden: false,
+                };
+                return Ok(Command::new(request, Output::ReadTab(p.json()), false));
+            }
+            if p.json() {
+                return Err(UsageError("--json goes with --tab".into()));
+            }
             if p.has("--all") {
                 p.none()?;
                 Command::quiet(Request::ReadAll {
@@ -1067,6 +1098,16 @@ fn execute(socket: &Path, command: Command) -> Result<(), ClientError> {
             }
             request::<AckResponse>(socket, &command.request)?;
         }
+        Output::ReadTab(json) => {
+            let read = read_tab(socket, &command.request)?;
+            if json {
+                println!("{}", serde_json::json!({ "read": read }));
+            } else {
+                for id in &read {
+                    println!("{id}");
+                }
+            }
+        }
         Output::Warnings => {
             let response: RefreshResponse = request(socket, &command.request)?;
             response.warnings.iter().for_each(print_warning);
@@ -1180,6 +1221,38 @@ fn execute(socket: &Path, command: Command) -> Result<(), ClientError> {
         }
     }
     Ok(())
+}
+
+/// `read --tab`: lists the tab's cards of the account (`list`) and marks
+/// read the unread rows on them that are not muted, and gives those rows.
+/// The listed rows are the account's, as `list` names the account; an
+/// unknown account is `not_found` from `list`. Nothing to read sends no
+/// `read`. `read` is all or nothing, so a row removed between the two
+/// requests makes it `not_found` with nothing read: the list is taken
+/// again once, and a second failure is the command's error.
+fn read_tab(socket: &Path, list: &Request) -> Result<Vec<String>, ClientError> {
+    let mut retried = false;
+    loop {
+        let response: ListResponse = request(socket, list)?;
+        let row_ids: Vec<String> = response
+            .cards
+            .iter()
+            .flat_map(|card| &card.rows)
+            .filter(|row| row.unread && !row.muted)
+            .map(|row| row.id.clone())
+            .collect();
+        if row_ids.is_empty() {
+            return Ok(row_ids);
+        }
+        let read = Request::Read {
+            row_ids: row_ids.clone(),
+        };
+        match request::<AckResponse>(socket, &read) {
+            Ok(_) => return Ok(row_ids),
+            Err(e) if e.is_not_found() && !retried => retried = true,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// `owner list --account <a>`: the account is a filter of the printout.
@@ -1494,7 +1567,78 @@ mod tests {
         assert!(command("read", &args(&["--all"])).is_err());
         assert!(command("read", &args(&["--all", "--account", "me"])).is_ok());
         assert!(command("read", &args(&[])).is_err());
+        assert!(command("read", &args(&["--tab", "review"])).is_err());
+        assert!(command("read", &args(&["--tab", "review", "--account", "me"])).is_ok());
         assert!(command("list", &args(&["--authored", "--assigned"])).is_err());
+    }
+
+    /// DESIGN.md, "CLI": `read --tab` lists the tab of one account with no
+    /// Filter, search or Dismissed cards, and takes no rows and no `--all`.
+    #[test]
+    fn read_tab_lists_the_whole_tab_of_the_account() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let read = command(
+            "read",
+            &args(&["--tab", "review", "--account", "me", "--json"]),
+        )
+        .ok()
+        .unwrap();
+        assert_eq!(
+            read.request,
+            Request::List {
+                account: Some("me".into()),
+                tab: Tab::Review,
+                owner: None,
+                filter: PrFilter::All,
+                search: None,
+                dismissed: DismissedFilter::Exclude,
+                hidden: false,
+            }
+        );
+        assert!(matches!(read.output, Output::ReadTab(true)));
+        assert!(!read.json, "the output is not the daemon's line");
+        let plain = command("read", &args(&["--tab", "all", "--account", "me"]))
+            .ok()
+            .unwrap();
+        assert!(matches!(plain.output, Output::ReadTab(false)));
+
+        let error = |v: &[&str]| match command("read", &args(v)) {
+            Ok(_) => panic!("{v:?} is accepted"),
+            Err(UsageError(message)) => message,
+        };
+        assert_eq!(
+            error(&["--tab", "review"]),
+            "--account <account> is required"
+        );
+        assert_eq!(
+            error(&["--tab", "done", "--account", "me"]),
+            "unknown tab: done"
+        );
+        assert_eq!(
+            error(&["--tab", "review", "--all", "--account", "me"]),
+            "--tab and --all exclude each other"
+        );
+        assert_eq!(
+            error(&["--tab", "review", "row", "--account", "me"]),
+            "unexpected argument: row"
+        );
+        assert_eq!(error(&["row", "--json"]), "--json goes with --tab");
+        assert_eq!(
+            error(&["--all", "--account", "me", "--json"]),
+            "--json goes with --tab"
+        );
+        for flag in [
+            &["--search", "x"][..],
+            &["--owner", "org"],
+            &["--authored"],
+            &["--assigned"],
+            &["--review-requested"],
+            &["--dismissed"],
+        ] {
+            let mut v = vec!["--tab", "review", "--account", "me"];
+            v.extend(flag);
+            assert_eq!(error(&v), format!("unknown flag: {}", flag[0]), "{v:?}");
+        }
     }
 
     #[test]

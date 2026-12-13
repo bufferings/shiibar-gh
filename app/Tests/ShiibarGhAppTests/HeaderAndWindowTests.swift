@@ -30,7 +30,7 @@ final class HeaderAndWindowTests: XCTestCase {
     func testTheButtonsOfThePopoverAndTheWindow() {
         XCTAssertEqual(Header.buttons(surface: .popover, canOpenWindow: true), [.markRead, .refresh, .openWindow, .settings, .more])
         XCTAssertEqual(Header.buttons(surface: .window, canOpenWindow: false), [.markRead, .refresh, .openPopover, .pin, .settings, .more])
-        XCTAssertEqual(MarkAllReadButton.help, "Mark all as read (\u{21E7}R)")
+        XCTAssertEqual(MarkAllReadButton.help, "Mark tab as read (\u{21E7}R)")
         XCTAssertEqual(MarkAllReadButton.disabledOpacity, 0.4)
         XCTAssertEqual(BoardIcons.markAllRead.elements, [.path("M1.5 8.5l3 3 6-7"), .path("M8.2 10.9l.6.6 6-7")])
         XCTAssertEqual(BoardIcons.markAllRead.lineWidth, 1.5)

@@ -1,5 +1,5 @@
 // The cards' open and closed state, ← and →, the Dismissed list's Restore
-// and Remove from Dismissed of several cards, Mark all as read, the Group
+// and Remove from Dismissed of several cards, Mark tab as read, the Group
 // menu's rules and Group by's one-time change to None (DESIGN.md, "Card",
 // "Opening and closing a card", "Compact", "Keyboard", "Dismissed list",
 // "Remove from Dismissed", "All", "Group menu", "Updating from 0.10"),
@@ -266,9 +266,9 @@ final class CardOpenTests: XCTestCase {
         XCTAssertFalse(list.searchFocused, "the notification")
     }
 
-    // MARK: Mark all as read
+    // MARK: Mark tab as read
 
-    /// Mark all as read can be pressed while ⇧R's range has an unread row,
+    /// Mark tab as read can be pressed while ⇧R's range has an unread row,
     /// not in the Dismissed list; it sends what ⇧R sends.
     func testMarkAllAsReadIsEnabledWithUnreadRowsOnly() async {
         api.appliesReads = true
@@ -286,7 +286,7 @@ final class CardOpenTests: XCTestCase {
         XCTAssertTrue(list.canMarkAllRead, "Mine has its own unread row")
     }
 
-    /// The Filter and the search do not narrow Mark all as read: with every
+    /// The Filter and the search do not narrow Mark tab as read: with every
     /// unread card hidden it can still be pressed and reads the hidden rows.
     func testMarkAllAsReadTakesTheRowsTheFilterAndSearchHide() async {
         api.appliesReads = true

@@ -146,7 +146,7 @@ final class SurfaceState {
     let search: Derived<SearchRowState>
     let filterRow: Derived<FilterRowState>
     let dismissed: Derived<DismissedHeadingState>
-    /// Mark all as read can be pressed.
+    /// Mark tab as read can be pressed.
     let markAllRead: Derived<Bool>
     /// What the confirmation sheet asks about while it shows: a card's ×
     /// or `Dismiss all`, or Remove from Dismissed in the Dismissed list.
@@ -521,7 +521,7 @@ struct Header: View {
     var refreshing: Bool
     var actions: SurfaceActions
     var refresh: () -> Void
-    /// Mark all as read: whether it can be pressed now, and its action.
+    /// Mark tab as read: whether it can be pressed now, and its action.
     var markAllRead: Derived<Bool>?
     var markAll: () -> Void = {}
     @Environment(\.textScale) var k
@@ -604,8 +604,8 @@ struct Header: View {
 
     enum Slot: Hashable { case markRead, refresh, openWindow, openPopover, pin, settings, more }
 
-    /// DESIGN.md, "Screens", "Open in window": the popover has Mark all as
-    /// read, Refresh, Open in window, Settings, ⌄; the window has Mark all
+    /// DESIGN.md, "Screens", "Open in window": the popover has Mark tab as
+    /// read, Refresh, Open in window, Settings, ⌄; the window has Mark tab
     /// as read, Refresh, Open in popover, the pin, Settings, ⌄.
     static func buttons(surface: Surface, canOpenWindow: Bool) -> [Slot] {
         switch surface {
@@ -767,13 +767,13 @@ private struct RefreshIcon: View {
     }
 }
 
-/// Mark all as read (DESIGN.md, "Screens", "Mark all as read button";
+/// Mark tab as read (DESIGN.md, "Screens", "Mark tab as read button";
 /// Main.html `.iconbtn.mread`): two offset checks, left of Refresh, as ⇧R.
 /// While no row in ⇧R's range is unread, and while the Dismissed list
 /// shows, it takes no press and shows at 40% opacity, as Refresh does while
 /// it runs; the tooltip stays. Never a keyboard focus stop.
 struct MarkAllReadButton: View {
-    static let help = "Mark all as read (\u{21E7}R)"
+    static let help = "Mark tab as read (\u{21E7}R)"
     static let disabledOpacity = RefreshButton.opacityWhileRefreshing
 
     @ObservedObject var state: Derived<Bool>

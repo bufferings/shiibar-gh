@@ -137,8 +137,9 @@ public enum PopoverAction: Equatable {
     /// The placement tag: open that tab with the card selected.
     case showInTab(card: String)
     case markAllRead
-    /// `Mark as read`: every unread row of these cards, as ⇧R limited to
-    /// them (DESIGN.md, "How unread clears").
+    /// `Mark this pull request as read` and `Mark selected pull requests as
+    /// read`: every unread row of these cards, gray ones included (DESIGN.md,
+    /// "How unread clears").
     case markRead(cards: [String])
     /// An item of the multi-card menu, on every selected card.
     case multi(MultiOperation)
@@ -380,7 +381,7 @@ public enum PopoverLogic {
         }
     }
 
-    static let markAllHint = KeyHint("\u{21E7}R", "Mark all read")
+    static let markAllHint = KeyHint("\u{21E7}R", "Mark tab read")
     static let searchHint = KeyHint("\u{2318}F", "Search")
     static let moveHint = KeyHint("\u{2191}\u{2193}", "Move")
     static let openHint = KeyHint("\u{23CE}", "Open")
@@ -457,8 +458,8 @@ public enum PopoverLogic {
     /// do not apply are left out. `login` is the account's, for "your own
     /// rows"; `mutes` tell Mute from Unmute for a repository or a user (nil
     /// before they are read: the cards tell what they can).
-    /// `canMarkAllRead`: the tab has an unread row, as the header's Mark all
-    /// as read button.
+    /// `canMarkAllRead`: the tab has a colored unread row, as the header's
+    /// Mark tab as read button.
     public static func menu(
         for item: SelectionItem, view: ListView, login: String, mutes: Mutes? = nil, canMarkAllRead: Bool = true
     ) -> [MenuEntry?] {
@@ -478,7 +479,7 @@ public enum PopoverLogic {
             if !placing.isEmpty { entries += [nil] + placing }
             entries += [nil] + muteEntries(card, login: login, mutes: mutes ?? Mutes.inferred(from: view.cards))
             entries += [nil, MenuEntry("Dismiss", .dismiss(card: card.id))]
-            entries += readEntries([card], canMarkAllRead: canMarkAllRead)
+            entries += readEntries([card], selected: false, canMarkAllRead: canMarkAllRead)
             return entries
         case .row(let id, _):
             guard let (row, _) = view.row(id) else { return [] }
@@ -487,26 +488,34 @@ public enum PopoverLogic {
                 let muted = (mutes ?? Mutes.inferred(from: view.cards)).contains(.user, actor)
                 entries += [nil, MenuEntry((muted ? "Unmute @" : "Mute @") + actor, muted ? .unmute(.user, actor) : .mute(.user, actor))]
             }
-            // No `Mark as read` here: the right click has read the row, and
-            // the item could not be told from reading that row.
-            if canMarkAllRead { entries += [nil, MenuEntry("Mark all as read", .markAllRead)] }
+            // No pull request item here: the right click has read the row,
+            // and an item reading its card could be taken for reading the row.
+            if canMarkAllRead { entries += [nil, MenuEntry(tabReadTitle, .markAllRead)] }
             return entries
         case .section, .moreRows, .olderActivity, .lessRows, .more:
             return []
         }
     }
 
-    /// The menus' last group: `Mark as read` while one of `cards` has an
-    /// unread row, `Mark all as read` while the tab has one. Items that
-    /// would do nothing are left out, not dimmed, as context menus do
-    /// (DESIGN.md, "Keyboard", "Mouse").
-    public static func readEntries(_ cards: [Card], canMarkAllRead: Bool) -> [MenuEntry?] {
+    /// The menus' last group: the pull request item while one of `cards`
+    /// has an unread row (`selected`: the multi-card menu's wording), `Mark
+    /// tab as read` while the tab has a colored one. The labels name what
+    /// they read. Items that would do nothing are left out, not dimmed, as
+    /// context menus do (DESIGN.md, "Keyboard", "Mouse").
+    public static func readEntries(_ cards: [Card], selected: Bool, canMarkAllRead: Bool) -> [MenuEntry?] {
         var group: [MenuEntry] = []
         let unread = cards.filter { $0.rows.contains(where: \.unread) }.map(\.id)
-        if !unread.isEmpty { group.append(MenuEntry("Mark as read", .markRead(cards: unread))) }
-        if canMarkAllRead { group.append(MenuEntry("Mark all as read", .markAllRead)) }
+        if !unread.isEmpty {
+            let title = selected ? "Mark selected pull requests as read" : "Mark this pull request as read"
+            group.append(MenuEntry(title, .markRead(cards: unread)))
+        }
+        if canMarkAllRead { group.append(MenuEntry(tabReadTitle, .markAllRead)) }
         return group.isEmpty ? [] : [nil] + group
     }
+
+    /// The tab-wide read's name in the menus (DESIGN.md, "Keyboard",
+    /// "Mouse").
+    public static let tabReadTitle = "Mark tab as read"
 
     /// Move to …, Remove from …, Add to … for the card's placement, Done
     /// included; your own PR is never removed from Mine nor added to Review.

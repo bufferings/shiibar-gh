@@ -672,10 +672,11 @@ final class FilterModelTests: XCTestCase {
         XCTAssertNil(list.emptyText)
     }
 
-    /// ⇧R reads the rows of the cards the Filter hides too.
+    /// ⇧R reads the colored rows of the cards the Filter hides too, the
+    /// same whatever the Filter; gray rows stay (t6).
     func testMarkAllReadTakesWhatTheFilterHides() async {
         let list = await loaded(.review, cards: sampleCards())
-        let every = ["A", "D", "t6", "t7"]
+        let every = ["A", "D", "t7"]
         XCTAssertEqual(list.rowsToRead, every)
         list.setMuteChoice(.only)
         XCTAssertEqual(list.rowsToRead, every, "Muted Only")

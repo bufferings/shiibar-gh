@@ -352,8 +352,8 @@ final class SelectedCardsTests: XCTestCase {
         list.click(card: "T2", extent: .toggle)
         let menu = list.rightClick(.header(card: "T2"))
         XCTAssertEqual(menu.map { $0?.title ?? "-" }, [
-            "Copy link", "-", "Move to Doing", "Move to Waiting", "Move to Done", "Remove from Review", "-", "Dismiss", "-", "Mark as read",
-            "Mark all as read",
+            "Copy link", "-", "Move to Doing", "Move to Waiting", "Move to Done", "Remove from Review", "-", "Dismiss", "-", "Mark selected pull requests as read",
+            "Mark tab as read",
         ])
         XCTAssertEqual(list.selectedCards.cards, ["T1", "T2"], "a right click on a selected card keeps the selection")
         list.press(.copy)
@@ -545,7 +545,7 @@ final class SelectedCardsTests: XCTestCase {
         list.select(.header(card: "T2"))
         list.press(.extend(up: false))
         list.press(.extend(up: false))
-        XCTAssertEqual(list.hints.map(\.text), ["Move", "Reorder", "Move to", "Dismiss", "Clear", "Mark all read", "Search"])
+        XCTAssertEqual(list.hints.map(\.text), ["Move", "Reorder", "Move to", "Dismiss", "Clear", "Mark tab read", "Search"])
         list.press(.open)
         XCTAssertTrue(calls("open").isEmpty, "⏎ does nothing with several cards")
         list.press(.down)

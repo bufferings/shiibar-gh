@@ -494,14 +494,14 @@ public final class SurfaceListModel: ObservableObject {
         )
     }
 
-    /// The rows ⇧R and Mark all as read send.
+    /// The rows ⇧R and Mark tab as read send.
     public var rowsToRead: [String] {
         showingDismissed
             ? [] : Listing.rowsToRead(tab: tab, cards: data.cards)
     }
 
-    /// Mark all as read can be pressed: an unread row in the tab, and not
-    /// the Dismissed list (DESIGN.md, "Screens").
+    /// Mark tab as read can be pressed: a colored unread row in the tab, and
+    /// not the Dismissed list (DESIGN.md, "Screens").
     public var canMarkAllRead: Bool { !rowsToRead.isEmpty }
 
     /// Whether a card of the tabs shows its rows (the account's).
@@ -721,7 +721,7 @@ public final class SurfaceListModel: ObservableObject {
             var entries: [MenuEntry?] = [MenuEntry("Copy link", .copyLinks)]
             if !moves.isEmpty { entries += [nil] + moves }
             entries += [nil, MenuEntry("Dismiss", .multi(.dismiss))]
-            entries += PopoverLogic.readEntries(cards, canMarkAllRead: canMarkAllRead)
+            entries += PopoverLogic.readEntries(cards, selected: true, canMarkAllRead: canMarkAllRead)
             return entries
         }
         select(item)
