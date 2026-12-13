@@ -363,9 +363,9 @@ public enum PopoverLogic {
     public static func multipleHints(tab: ListTab, canReorder: Bool, canToggle: Bool = false) -> [KeyHint] {
         var hints = [moveHint]
         if canToggle { hints.append(KeyHint("\u{2190}\u{2192}", "Hide/Show activity")) }
-        if canReorder { hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")) }
-        if tab != .all { hints.append(KeyHint("I D W", "Move to")) }
-        hints += [KeyHint("\u{232B}", "Dismiss"), KeyHint("esc", "Clear"), markAllHint, searchHint]
+        if canReorder { hints.append(reorderHint) }
+        if tab != .all { hints.append(moveToHint) }
+        hints += [dismissHint, KeyHint("esc", "Clear"), markAllHint, searchHint]
         return hints
     }
 
@@ -390,6 +390,31 @@ public enum PopoverLogic {
     static let removeHint = KeyHint("\u{2318}\u{232B}", "Remove")
     static let hideHint = KeyHint("\u{2190}", "Hide activity")
     static let showHint = KeyHint("\u{2192}", "Show activity")
+    static let reorderHint = KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder")
+    static let moveToHint = KeyHint("I D W", "Move to")
+    static let dismissHint = KeyHint("\u{232B}", "Dismiss")
+
+    /// DESIGN.md, "Keyboard": the hint line keeps the height of the hint
+    /// list that wraps to the most lines at the width and text size, so it
+    /// does not change with the selection. These are the longest list of
+    /// each kind; every list the builders make keeps the order of one of
+    /// them with some hints left out. The line wraps greedily with lines of
+    /// one height, so leaving hints out never takes more lines.
+    public static let reservedHintSets: [[KeyHint]] = {
+        func header(_ toggle: KeyHint) -> [KeyHint] {
+            [moveHint, openHint, toggle, reorderHint, moveToHint, dismissHint, markAllHint, searchHint]
+        }
+        return [
+            header(hideHint), header(showHint),
+            multipleHints(tab: .review, canReorder: true, canToggle: true),
+            [moveHint, openHint, restoreHint, removeHint, backHint, searchHint],
+            [moveHint, KeyHint("\u{23CE}", "Expand"), hideHint, markAllHint, searchHint],
+            [moveHint, KeyHint("\u{23CE}", "Show less"), hideHint, markAllHint, searchHint],
+            [moveHint, KeyHint("\u{23CE}", "Collapse"), markAllHint, searchHint],
+            searchHints(hasText: true, hasItems: true), searchHints(hasText: false, hasItems: true),
+            searchHints(hasText: false, hasItems: false),
+        ]
+    }()
 
     /// The hint line while several cards of the Dismissed list are selected.
     public static let multipleDismissedHints = [moveHint, restoreHint, removeHint, backHint, searchHint]
@@ -431,11 +456,11 @@ public enum PopoverLogic {
                 // ⌥↑↓ only when it moves the card one way or the other.
                 if !placement.isDone, let refs = view.card(id)?.1?.matching,
                    CardDrop.reorder(card, up: true, refs: refs) != nil || CardDrop.reorder(card, up: false, refs: refs) != nil {
-                    hints.append(KeyHint("\u{2325}\u{2191}\u{2193}", "Reorder"))
+                    hints.append(reorderHint)
                 }
-                hints.append(KeyHint("I D W", "Move to"))
+                hints.append(moveToHint)
             }
-            hints.append(KeyHint("\u{232B}", "Dismiss"))
+            hints.append(dismissHint)
         }
         hints += [markAllHint, searchHint]
         return hints

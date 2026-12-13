@@ -1133,9 +1133,43 @@ struct KeyHintsSlot: View {
     }
 }
 
-/// The hint line: wraps to a second line when it does not fit (DESIGN.md,
-/// "Keyboard").
+/// The hint line: wraps when it does not fit, and keeps the height of the
+/// hint list that wraps to the most lines at this width and text size
+/// (`PopoverLogic.reservedHintSets`), so its height does not change with
+/// the selection; a shorter list sits at the top (DESIGN.md, "Keyboard").
 struct KeyHints: View {
+    var hints: [KeyHint]
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ReservedKeyHints()
+            HintFlow(hints: hints)
+        }
+        .font(.system(size: 11 * k))
+        .foregroundColor(Palette.secondary.color)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(EdgeInsets(top: 6, leading: 14, bottom: 8, trailing: 12))
+        .overlay(alignment: .top) { Rectangle().fill(Palette.border.color).frame(height: 1) }
+    }
+
+    @Environment(\.textScale) var k
+}
+
+/// The longest hint lists, laid out unseen: only their height counts. Its
+/// one input is the text size, so a selection change does not redo it.
+struct ReservedKeyHints: View {
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(PopoverLogic.reservedHintSets.enumerated()), id: \.offset) { _, hints in
+                HintFlow(hints: hints)
+            }
+        }
+        .hidden()
+        .accessibilityHidden(true)
+    }
+}
+
+struct HintFlow: View {
     var hints: [KeyHint]
     @Environment(\.textScale) var k
 
@@ -1153,11 +1187,6 @@ struct KeyHints: View {
                 .fixedSize()
             }
         }
-        .font(.system(size: 11 * k))
-        .foregroundColor(Palette.secondary.color)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(EdgeInsets(top: 6, leading: 14, bottom: 8, trailing: 12))
-        .overlay(alignment: .top) { Rectangle().fill(Palette.border.color).frame(height: 1) }
     }
 }
 

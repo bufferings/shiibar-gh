@@ -555,16 +555,15 @@ final class HeaderAndWindowTests: XCTestCase {
     /// popover's width for the text size: the popover with the header's
     /// band, the window's content with the row only (the title bar is the
     /// band). The fixed part with the Filter row (26) and the room under it
-    /// (6), the list's minimum (100) and the key hints, never under 300:
-    /// 0.10's values without the options' 62k, with the tab row's 2k more
-    /// room under the names (DESIGN.md, "Minimum height": 300, 300, 407
-    /// and 300, 300, 375).
+    /// (6), the list's minimum (100) and the key hints at the height of the
+    /// longest hint list (two lines at the popover's width), never under
+    /// 300 (DESIGN.md, "Minimum height": 300, 315, 429 and 300, 300, 397).
     func testTheLeastHeights() async throws {
         // The popover: the window's content and the band, which does not
         // follow the text size.
         let band = AccountBand.height
         let want: [Int: (popover: CGFloat, window: CGFloat)] = [
-            9: (300, 300), 12: (max(300, 267 + band), 300), 18: (375 + band, 375),
+            9: (300, 300), 12: (max(300, 283 + band), 300), 18: (397 + band, 397),
         ]
         for (size, heights) in want.sorted(by: { $0.key < $1.key }) {
             for surface in [Surface.popover, .window] {

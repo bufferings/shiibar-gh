@@ -529,6 +529,52 @@ final class SelectionAndHintTests: XCTestCase {
         XCTAssertEqual(hint(.lessRows(card: "T1"), view(.review, expandedRows: ["T1"])), "↑↓ Move  ⏎ Show less  ← Hide activity  ⇧R Mark tab read  ⌘F Search")
     }
 
+    /// The hint line keeps the height of the reserved lists (DESIGN.md,
+    /// "Keyboard"): every list the builders make is one of them with some
+    /// hints left out, in their order, so it never wraps to more lines.
+    func testEveryHintListFitsInAReservedOne() {
+        func fits(_ hints: [KeyHint]) -> Bool {
+            PopoverLogic.reservedHintSets.contains { reserved in
+                var rest = reserved[...]
+                for hint in hints {
+                    guard let at = rest.firstIndex(of: hint) else { return false }
+                    rest = rest[rest.index(after: at)...]
+                }
+                return true
+            }
+        }
+        let closed = view(.review)
+        let views = [
+            view(.review), view(.mine), view(.all), view(nil), view(nil, cards: []), view(.review, cards: []),
+            ListView(tab: .review, sections: closed.sections, cards: closed.cards, compact: true),
+            ListView(tab: .review, sections: layout(.review, collapsed: ["review|inbox"]), cards: sampleCards()),
+            ListView(tab: .review, sections: layout(.review, expanded: ["review|inbox"]), cards: sampleCards()),
+            view(.review, expandedRows: ["T1"]),
+        ]
+        var checked = 0
+        for v in views {
+            for selection in [nil] + PopoverLogic.items(v).map(Optional.some) {
+                let hints = PopoverLogic.hints(selection: selection, view: v)
+                XCTAssertTrue(fits(hints), "\(String(describing: selection)): \(hints.map(\.text))")
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 30)
+        for tab in [ListTab.all, .review, .mine] {
+            for reorder in [false, true] {
+                for toggle in [false, true] {
+                    XCTAssertTrue(fits(PopoverLogic.multipleHints(tab: tab, canReorder: reorder, canToggle: toggle)))
+                }
+            }
+        }
+        for text in [false, true] {
+            for items in [false, true] { XCTAssertTrue(fits(PopoverLogic.searchHints(hasText: text, hasItems: items))) }
+        }
+        XCTAssertTrue(fits(PopoverLogic.multipleDismissedHints))
+        XCTAssertTrue(fits([]), "a confirmation sheet shows")
+        XCTAssertFalse(fits([PopoverLogic.searchHint, PopoverLogic.moveHint]), "out of order: the check is not vacuous")
+    }
+
     func testWhatTheKeysAskFor() {
         let review = view(.review)
         func act(_ key: Key, _ selection: SelectionItem?, _ view: ListView = review) -> PopoverAction? {
