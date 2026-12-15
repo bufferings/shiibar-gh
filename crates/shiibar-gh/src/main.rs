@@ -10,7 +10,7 @@ use shiibar_gh_proto::{
     RefreshResponse, RemovedResponse, Request, Row, Section, StatusResponse, SubscribeEvent, Tab,
     TestResult, TokenTestResponse, Warning,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
@@ -47,8 +47,9 @@ const COMMANDS: [(&str, &str, &str); 35] = [
     ),
     (
         "activity",
-        "[--account <a>] [--owner <o>]... [--authored|--assigned|--review-requested] [--search <text>] [--json]",
-        "Print the rows of the cards that are not dismissed, newest first",
+        "[--account <a>] [--owner <o>]... [--authored|--assigned|--review-requested] [--search <text>] [--include-dismissed] [--json]",
+        "Print the rows of the cards that are not dismissed, newest first;\n      \
+         --include-dismissed adds the cards in the Dismissed list",
     ),
     (
         "read",
@@ -135,7 +136,8 @@ const COMMANDS: [(&str, &str, &str); 35] = [
     ),
     (
         "subscribe",
-        "[--json]",
+        "[--json] | --rows [--account <a>] [--kinds <kind>,...] [--repo <owner/repo>]...\n      \
+         [--pr <owner/repo#123>]... [--since <epoch>] [--until <kind>,...] [--json]",
         "Print what the daemon sends its subscribers, one line each, until\n      \
          stopped with Ctrl-C or kill: the snapshot first, then account_changed,\n      \
          account_removed, keychain_changed, notify and config_changed. Lines:\n      \
@@ -148,7 +150,16 @@ const COMMANDS: [(&str, &str, &str); 35] = [
          before is not printed. --json prints each line as received. Exits 1\n      \
          when the daemon is not running or closes the connection, or when\n      \
          writing to standard output fails (a reader of a pipe that quit is\n      \
-         noticed at the next line)",
+         noticed at the next line).\n      \
+         --rows prints only the rows the daemon records, as activity prints\n      \
+         them, whatever Notify, List, read state, Mute or Dismiss; any of the\n      \
+         flags below implies it. --kinds keeps those kinds (merged, closed,\n      \
+         checks_failed, ...); --account, --repo and --pr keep those rows\n      \
+         (--repo and --pr may repeat). --since first prints the kept rows\n      \
+         recorded at or after that time (the row's recorded_at), then waits;\n      \
+         to resume, pass the last recorded_at and skip ids already seen.\n      \
+         --until exits 0 after printing a row of those kinds, a replayed one\n      \
+         included. --json prints each row as activity --json does",
     ),
     (
         "version",
@@ -675,7 +686,9 @@ fn command(name: &str, rest: &[String]) -> Result<Command, UsageError> {
             )
         }
         "activity" => {
-            let p = parse(rest, &FILTER_FLAGS)?;
+            let mut flags = FILTER_FLAGS.to_vec();
+            flags.push("--include-dismissed");
+            let p = parse(rest, &flags)?;
             p.none()?;
             Command::new(
                 Request::Activity {
@@ -683,6 +696,7 @@ fn command(name: &str, rest: &[String]) -> Result<Command, UsageError> {
                     owners: p.owners.clone(),
                     filter: p.filter()?,
                     search: p.search.clone(),
+                    include_dismissed: p.has("--include-dismissed"),
                 },
                 Output::Rows,
                 p.json(),
@@ -1296,7 +1310,25 @@ fn run(args: &[String]) -> u8 {
         print!("{}", usage(&help_name));
         return OK;
     }
-    if first == "version" || first == "subscribe" {
+    if first == "subscribe" {
+        return match RowsArgs::parse(rest) {
+            Ok(None) => match parse(rest, &["--json"]).and_then(|p| p.none().map(|()| p.json())) {
+                Ok(json) => subscribe(json),
+                Err(UsageError(message)) => {
+                    eprintln!("shiibar-gh: {message}");
+                    eprint!("{}", usage(first));
+                    ERROR
+                }
+            },
+            Ok(Some(args)) => subscribe_rows(&args),
+            Err(UsageError(message)) => {
+                eprintln!("shiibar-gh: {message}");
+                eprint!("{}", usage(first));
+                ERROR
+            }
+        };
+    }
+    if first == "version" {
         let json = match parse(rest, &["--json"]).and_then(|p| p.none().map(|()| p.json())) {
             Ok(json) => json,
             Err(UsageError(message)) => {
@@ -1305,11 +1337,7 @@ fn run(args: &[String]) -> u8 {
                 return ERROR;
             }
         };
-        return if first == "version" {
-            version(json)
-        } else {
-            subscribe(json)
-        };
+        return version(json);
     }
     let parsed = match (first, sub) {
         ("account", Some(sub)) => account_command(sub, &rest[1..]),
@@ -1412,6 +1440,224 @@ fn subscribe(json: bool) -> u8 {
     }
 }
 
+/// `subscribe --rows` and the flags that imply it (DESIGN.md, "CLI (AI
+/// integration)"): the filters run here, on the rows the daemon streams.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct RowsArgs {
+    json: bool,
+    account: Option<String>,
+    kinds: Option<BTreeSet<String>>,
+    until: BTreeSet<String>,
+    /// `owner/repo`, lowercased.
+    repos: Vec<String>,
+    /// `owner/repo#123`, lowercased.
+    prs: Vec<String>,
+    since: Option<i64>,
+}
+
+impl RowsArgs {
+    /// `None` when no flag of the row stream is given: the plain form.
+    fn parse(args: &[String]) -> Result<Option<Self>, UsageError> {
+        let mut out = Self::default();
+        let mut rows = false;
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            let flag = arg.as_str();
+            let mut value = || {
+                iter.next()
+                    .cloned()
+                    .ok_or_else(|| UsageError(format!("{flag} needs a value")))
+            };
+            match flag {
+                "--json" => out.json = true,
+                "--rows" => rows = true,
+                "--account" if out.account.is_some() => {
+                    return Err(UsageError("--account is given twice".into()));
+                }
+                "--account" => out.account = Some(value()?),
+                "--kinds" if out.kinds.is_some() => {
+                    return Err(UsageError("--kinds is given twice".into()));
+                }
+                "--kinds" => out.kinds = Some(kinds(flag, &value()?)?),
+                "--until" if !out.until.is_empty() => {
+                    return Err(UsageError("--until is given twice".into()));
+                }
+                "--until" => out.until = kinds(flag, &value()?)?,
+                "--repo" => {
+                    let repo = value()?;
+                    if !owner_repo(&repo) {
+                        return Err(UsageError(format!("--repo takes owner/repo: {repo}")));
+                    }
+                    out.repos.push(repo.to_lowercase());
+                }
+                "--pr" => {
+                    let pr = value()?;
+                    let valid = pr.split_once('#').is_some_and(|(repo, number)| {
+                        owner_repo(repo) && number.parse::<u64>().is_ok()
+                    });
+                    if !valid {
+                        return Err(UsageError(format!("--pr takes owner/repo#123: {pr}")));
+                    }
+                    out.prs.push(pr.to_lowercase());
+                }
+                "--since" if out.since.is_some() => {
+                    return Err(UsageError("--since is given twice".into()));
+                }
+                "--since" => {
+                    let since = value()?;
+                    let at = since
+                        .parse::<i64>()
+                        .ok()
+                        .filter(|at| *at >= 0)
+                        .ok_or_else(|| {
+                            UsageError(format!("--since takes epoch seconds: {since}"))
+                        })?;
+                    out.since = Some(at);
+                }
+                other if other.starts_with("--") => {
+                    return Err(UsageError(format!("unknown flag: {other}")));
+                }
+                other => return Err(UsageError(format!("unexpected argument: {other}"))),
+            }
+            if flag != "--json" {
+                rows = true;
+            }
+        }
+        Ok(rows.then_some(out))
+    }
+
+    /// The account, `--repo` and `--pr` filters, which `--until` also obeys.
+    fn place_matches(&self, row: &Row, account_id: Option<&str>) -> bool {
+        if account_id.is_some_and(|id| row.account != id) {
+            return false;
+        }
+        if self.repos.is_empty() && self.prs.is_empty() {
+            return true;
+        }
+        let pr = row.pr.to_lowercase();
+        let repo = pr.split_once('#').map_or(pr.as_str(), |(repo, _)| repo);
+        self.repos.iter().any(|r| r == repo) || self.prs.contains(&pr)
+    }
+
+    /// Whether the row is printed, and whether it ends the command.
+    fn judge(&self, row: &Row, account_id: Option<&str>) -> (bool, bool) {
+        if !self.place_matches(row, account_id) {
+            return (false, false);
+        }
+        let kind = row.kind.as_text();
+        let ends = self.until.contains(&kind);
+        let listed = self
+            .kinds
+            .as_ref()
+            .is_none_or(|kinds| kinds.contains(&kind));
+        (listed || ends, ends)
+    }
+}
+
+/// `owner/repo` with both parts present.
+fn owner_repo(text: &str) -> bool {
+    text.split_once('/').is_some_and(|(owner, repo)| {
+        !owner.is_empty() && !repo.is_empty() && !repo.contains(['/', '#'])
+    })
+}
+
+/// A comma-separated list of row kinds, each one this build knows.
+fn kinds(flag: &str, text: &str) -> Result<BTreeSet<String>, UsageError> {
+    let mut out = BTreeSet::new();
+    for kind in text.split(',').map(str::trim).filter(|k| !k.is_empty()) {
+        if serde_json::from_value::<shiibar_gh_proto::RowKind>(serde_json::json!(kind)).is_err() {
+            return Err(UsageError(format!("{flag}: unknown kind: {kind}")));
+        }
+        out.insert(kind.to_string());
+    }
+    if out.is_empty() {
+        return Err(UsageError(format!("{flag} needs at least one kind")));
+    }
+    Ok(out)
+}
+
+/// `subscribe --rows`: the rows the daemon records, filtered, until the
+/// connection ends (exit 1) or a row of an `--until` kind is printed (exit
+/// 0). DESIGN.md, "CLI (AI integration)" and "Row stream".
+fn subscribe_rows(args: &RowsArgs) -> u8 {
+    let Some(socket) = socket_path_from_env() else {
+        eprintln!("shiibar-gh: cannot resolve the state directory");
+        return ERROR;
+    };
+    let mut subscription = match Subscription::open_rows(&socket, true, args.since) {
+        Ok(subscription) => subscription,
+        Err(e @ ClientError::Connect(_)) => {
+            eprintln!("shiibar-gh: {e}; open Shiibar GH first");
+            return ERROR;
+        }
+        Err(e) => {
+            eprintln!("shiibar-gh: {e}");
+            return ERROR;
+        }
+    };
+    let mut account_id: Option<String> = None;
+    let mut out = std::io::stdout().lock();
+    loop {
+        let line = match subscription.next_line(None) {
+            Ok(Some(line)) => line,
+            Ok(None) => {
+                eprintln!("shiibar-gh: shiibar-ghd closed the connection");
+                return ERROR;
+            }
+            Err(e) => {
+                eprintln!("shiibar-gh: {e}");
+                return ERROR;
+            }
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else {
+            continue;
+        };
+        match value.get("event").and_then(|e| e.as_str()) {
+            // The snapshot names the accounts: `--account` is resolved once.
+            Some("snapshot") => {
+                if let Some(login) = &args.account {
+                    let found = value["accounts"].as_array().and_then(|accounts| {
+                        accounts.iter().find(|a| {
+                            a["login"]
+                                .as_str()
+                                .is_some_and(|l| l.eq_ignore_ascii_case(login))
+                        })
+                    });
+                    match found.and_then(|a| a["id"].as_str()) {
+                        Some(id) => account_id = Some(id.to_string()),
+                        None => {
+                            eprintln!("shiibar-gh: account {login} not found");
+                            return NOT_FOUND;
+                        }
+                    }
+                }
+            }
+            Some("row") => {
+                let Ok(row) = serde_json::from_value::<Row>(value["row"].clone()) else {
+                    continue;
+                };
+                let (print, ends) = args.judge(&row, account_id.as_deref());
+                if !print {
+                    continue;
+                }
+                // The decoded row keeps the field order `activity --json` has.
+                let text = if args.json {
+                    serde_json::to_string(&row).unwrap_or_default()
+                } else {
+                    format!("{} {}", row.pr, row_line(&row))
+                };
+                if writeln!(out, "{text}").and_then(|()| out.flush()).is_err() {
+                    return ERROR;
+                }
+                if ends {
+                    return OK;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The text line of one subscribe line (DESIGN.md, "CLI (AI integration)").
 /// An event this build does not know prints its name; a line without an
 /// event name prints as received.
@@ -1468,6 +1714,8 @@ fn subscribe_line(line: &str) -> String {
             };
             format!("config_changed {key} {value}")
         }
+        // Only a `--rows` connection gets these; printed like `activity`.
+        Ok(SubscribeEvent::Row { row }) => format!("row {} {}", row.pr, row_line(&row)),
         Ok(SubscribeEvent::Unknown) | Err(_) if name.is_empty() => line.trim_end().to_string(),
         Ok(SubscribeEvent::Unknown) | Err(_) => name,
     }

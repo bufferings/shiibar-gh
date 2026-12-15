@@ -3213,7 +3213,8 @@ fn a_dismissed_card_has_only_its_events_fetched_once_it_moved() {
     );
     assert!(!ops(&github, "Events").iter().any(|r| carries(r, "PR_1")));
 
-    // A plain comment moves it: its events are read, no row, still dismissed.
+    // A plain comment moves it: its events are read and the comment is a
+    // read row (DESIGN.md, "Dismiss"); still dismissed.
     github.with(|w| {
         w.prs[0]["updatedAt"] = json!(iso(T0 + 250));
         w.timeline.insert(
@@ -3225,7 +3226,7 @@ fn a_dismissed_card_has_only_its_events_fetched_once_it_moved() {
     daemon.clock(T0 + 300);
     assert!(ops(&github, "Events").iter().any(|r| carries(r, "PR_1")));
     assert!(!ops(&github, "Status").iter().any(|r| carries(r, "PR_1")));
-    assert!(daemon.row("C_1").is_none());
+    assert_eq!(daemon.row("C_1").unwrap()["unread"], false);
     assert!(daemon.card("PR_1").unwrap()["dismissed_at"].is_number());
     // Its kept `updatedAt` moved on: no events until it moves again.
     github.clear_requests();

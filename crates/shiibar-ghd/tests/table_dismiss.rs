@@ -308,7 +308,10 @@ fn a_dismissed_pr_found_closed_leaves_no_record() {
         h.prs(vec![other("PR_1")]);
         h.dismiss(&key("PR_1")).unwrap();
         step(&mut h);
-        assert!(!h.has_row("MG_1"), "{name}: no row while dismissed");
+        // DESIGN.md, "Dismiss": the merge event is recorded read.
+        if name == "merged event" {
+            assert!(!h.row("MG_1").unread, "{name}: a read row while dismissed");
+        }
         h.set_time(T0 + 8 * DAY);
         h.tick();
         assert!(h.engine.record(&full("PR_1")).is_none(), "{name}");
@@ -457,7 +460,14 @@ fn return_trigger_table() {
             assert_eq!(row.unread, !own, "{name}: unread");
             assert_eq!(h.delivered().len(), usize::from(!own), "{name}: notified");
         } else if off.is_none() {
-            assert!(!h.has_row("E_1"), "{name}: no row while dismissed");
+            // DESIGN.md, "Dismiss": recorded read and silent (an approval
+            // on another's PR makes no row at all).
+            if kind == IngestKind::Approved {
+                assert!(!h.has_row("E_1"), "{name}: no row on another's PR");
+            } else {
+                assert!(!h.row("E_1").unread, "{name}: a read row while dismissed");
+            }
+            assert!(h.delivered().is_empty(), "{name}: not notified");
         } else {
             assert!(h.delivered().is_empty(), "{name}: not notified");
         }
@@ -465,7 +475,7 @@ fn return_trigger_table() {
 }
 
 #[test]
-fn only_the_return_trigger_rows_are_made_while_dismissed() {
+fn events_while_dismissed_are_read_rows_but_status_and_reactions_make_none() {
     let mut h = H::new();
     let c = h.reaction("C_1", "PR_1", &[("HEART", 1)]);
     h.push(vec![pr("PR_1")], vec![], vec![c]);
@@ -488,11 +498,14 @@ fn only_the_return_trigger_rows_are_made_while_dismissed() {
         .iter()
         .map(|r| r.kind.as_text())
         .collect();
+    // DESIGN.md, "Dismiss": the comment is a read row; status and
+    // Reactions are not fetched while dismissed.
     assert_eq!(
         kinds,
-        ["mentioned", "reaction"],
-        "no comment, no Checks failed, no new Reaction"
+        ["comment", "mentioned", "reaction"],
+        "a comment, no Checks failed, no new Reaction"
     );
+    assert!(!h.row("E_1").unread, "the comment is read");
     assert!(!h.dismissed("PR_1"));
 }
 
@@ -543,19 +556,42 @@ fn a_merge_while_dismissed_is_seen_by_the_status_after_the_return() {
 }
 
 #[test]
-fn rows_made_before_the_return_stay_out() {
-    // DESIGN.md, "Dismiss": what happened while dismissed is not made a
-    // row after the return either.
+fn events_from_the_dismissed_time_are_read_rows_after_the_return() {
+    // DESIGN.md, "Dismiss": made read and silent in the fetch that brings
+    // the card back, and also when one arrives in a later fetch.
     let mut h = H::new();
     h.prs(vec![other("PR_1")]);
     h.dismiss(&key("PR_1")).unwrap();
     let comment = h.ev_at("E_1", "PR_1", IngestKind::Comment, T0 + 20);
+    let late = h.ev_at("E_3", "PR_1", IngestKind::Comment, T0 + 25);
     let mention = h.ev_at("E_2", "PR_1", IngestKind::Mentioned, T0 + 30);
     h.set_time(T0 + 40);
     h.events(vec![comment.clone(), mention]);
     assert!(!h.dismissed("PR_1"));
-    h.events(vec![comment]);
-    assert!(!h.has_row("E_1"));
+    assert!(!h.row("E_1").unread);
+    h.delivered();
+    h.events(vec![comment, late]);
+    assert!(!h.row("E_1").unread);
+    assert!(!h.row("E_3").unread, "a late one is read too");
+    assert!(h.delivered().is_empty(), "and not notified");
+}
+
+#[test]
+fn a_late_review_request_from_the_dismissed_time_places_nothing() {
+    // DESIGN.md, "Dismiss": read, silent and no other trigger, so an
+    // unplaced card restored before the next fetch stays unplaced.
+    let mut h = H::new();
+    h.prs(vec![other("PR_1")]);
+    assert_eq!(h.placement("PR_1"), None);
+    h.dismiss(&key("PR_1")).unwrap();
+    let request = h.ev_at("RQ_1", "PR_1", IngestKind::ReviewRequested, T0 + 20);
+    h.set_time(T0 + 40);
+    h.restore(&key("PR_1")).unwrap();
+    h.delivered();
+    h.events(vec![request]);
+    assert!(!h.row("RQ_1").unread);
+    assert!(h.delivered().is_empty());
+    assert_eq!(h.placement("PR_1"), None, "not added to Review");
 }
 
 // ------------------------------------------------- records and discovery
@@ -593,6 +629,29 @@ fn a_record_shows_again_only_through_a_return_trigger() {
     assert!(h.engine.record(&full("PR_1")).is_none());
     assert!(h.has_row("E_2"));
     assert!(!h.has_row("E_3"), "only the trigger row");
+}
+
+#[test]
+fn an_event_from_before_the_take_in_stays_out_after_a_dismiss() {
+    // DESIGN.md, "Dismiss": what happened before a PR was taken in makes no
+    // row when a later fetch sends it again, also once its card is
+    // dismissed (where other events are recorded read).
+    let mut h = H::new();
+    recorded(&mut h);
+    let later = IngestPr {
+        updated_at: T0 + 8 * DAY + 10,
+        ..other("PR_1")
+    };
+    let start = h.at();
+    let comment = h.ev_at("E_3", "PR_1", IngestKind::Comment, start + 10);
+    let request = h.ev_at("E_2", "PR_1", IngestKind::ReviewRequested, start + 20);
+    h.set_time(start + 30);
+    h.push(vec![later.clone()], vec![comment.clone(), request], vec![]);
+    assert!(h.visible("PR_1"));
+    assert!(!h.has_row("E_3"));
+    h.dismiss(&key("PR_1")).unwrap();
+    h.push(vec![later], vec![comment], vec![]);
+    assert!(!h.has_row("E_3"), "still no row");
 }
 
 #[test]
@@ -1017,7 +1076,7 @@ fn a_pr_closed_while_dismissed_keeps_the_after_close_exception_of_its_trigger() 
             h.events(vec![merge, trigger]);
         }
         assert!(!h.dismissed("PR_1"), "{name}: back");
-        assert!(!h.has_row("MG_1"), "{name}: the merge made no row");
+        assert!(!h.row("MG_1").unread, "{name}: the merge is a read row");
         // The first status after the return detects the merge.
         h.advance(60);
         let detected = h.at();

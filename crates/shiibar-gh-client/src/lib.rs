@@ -128,6 +128,17 @@ pub struct Subscription {
 
 impl Subscription {
     pub fn open(socket: &Path) -> Result<Self, ClientError> {
+        Self::open_rows(socket, false, None)
+    }
+
+    /// A connection that also gets the row stream when `rows` is set, first
+    /// the stored rows recorded at or after `rows_since` (DESIGN.md, "Row
+    /// stream").
+    pub fn open_rows(
+        socket: &Path,
+        rows: bool,
+        rows_since: Option<i64>,
+    ) -> Result<Self, ClientError> {
         let mut stream = UnixStream::connect(socket).map_err(ClientError::Connect)?;
         stream
             .set_write_timeout(Some(SEND_TIMEOUT))
@@ -137,6 +148,8 @@ impl Subscription {
         let request = Request::Subscribe {
             launched_at: None,
             shown: Vec::new(),
+            rows,
+            rows_since,
         };
         let line =
             codec::encode_line(&request).map_err(|e| ClientError::Protocol(e.to_string()))?;

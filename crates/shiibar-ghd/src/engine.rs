@@ -74,6 +74,8 @@ pub struct ActivityArgs {
     pub owners: Vec<String>,
     pub filter: PrFilter,
     pub search: Option<String>,
+    /// Also the rows of the cards in the Dismissed list.
+    pub include_dismissed: bool,
 }
 
 /// The arguments of `place`.
@@ -98,6 +100,9 @@ pub struct Engine {
     pruned_prs: HashSet<String>,
     /// Rows made since the last hand-over that are worth a notification.
     fresh: Vec<String>,
+    /// Every row made since the last hand-over, in the order made, for the
+    /// row stream (DESIGN.md, "Row stream").
+    recorded: Vec<String>,
     notification_seq: u64,
     /// The time warnings and rows are judged against; the daemon sets it
     /// before every command and pass.
@@ -141,6 +146,9 @@ struct Making {
     silent: bool,
     /// Made read (the account's own reopen).
     read: bool,
+    /// An event of a dismissed card: no exception to the automatic
+    /// Dismiss and no placement (DESIGN.md, "Dismiss").
+    quiet: bool,
 }
 
 /// Where a card shows inside its tab: its section, or Done for a card that
@@ -220,6 +228,7 @@ impl Engine {
             rows_by_pr,
             pruned_prs,
             fresh: Vec::new(),
+            recorded: Vec::new(),
             notification_seq: 0,
             clock: Now {
                 at: 0,
@@ -562,6 +571,7 @@ impl Engine {
             actor_avatar_url: row.actor.as_ref().and(row.actor_avatar_url.clone()),
             url: row.url.clone(),
             occurred_at: row.occurred_at,
+            recorded_at: row.made_at,
             unread: row.unread,
             muted: self.row_muted(row, pr),
         }
@@ -858,6 +868,11 @@ impl Engine {
             &ListArgs {
                 account: args.account.clone(),
                 filter: args.filter,
+                dismissed: if args.include_dismissed {
+                    DismissedFilter::Include
+                } else {
+                    DismissedFilter::Exclude
+                },
                 ..ListArgs::default()
             },
             now,
@@ -1088,8 +1103,9 @@ impl Engine {
                 pr.merged_event_at = Some(*at);
             }
         }
-        // Every dismissed PR of the account is quiet: only a return trigger
-        // makes a row (DESIGN.md, "Dismiss").
+        // Every dismissed PR of the account is quiet: a return trigger brings
+        // it back, any other event makes a read, silent row (DESIGN.md,
+        // "Dismiss").
         let dismissed_before: BTreeSet<String> = self
             .data
             .prs
@@ -1433,21 +1449,36 @@ impl Engine {
             return;
         }
         let quiet_pr = quiet.contains(&key);
-        // DESIGN.md, "Dismiss": what happened while dismissed makes no row
-        // after the return either.
+        // DESIGN.md, "Dismiss": what happened before a PR was taken in makes
+        // no row; what happened while its card was in the Dismissed list and
+        // arrives after the return is recorded read and silent, as it would
+        // have been before the return. A window from 0 is a PR taken in.
+        // The window holds for a card taken in earlier, dismissed now or not;
+        // a PR being taken in by this fetch is judged by its return triggers.
         let pr = &self.data.prs[&key];
-        let while_dismissed = !quiet_pr
+        let in_window = (!quiet_pr || dismissed_before.contains(&key))
             && pr.quiet_from.is_some_and(|from| event.occurred_at >= from)
             && pr
                 .quiet_until
                 .is_some_and(|until| event.occurred_at < until);
-        if while_dismissed {
+        let taken_in = pr.quiet_from == Some(0);
+        if in_window && taken_in {
             return;
         }
-        if quiet_pr && !kind.is_return_trigger() {
+        let late_from_dismissed = !quiet_pr && in_window && !taken_in;
+        // DESIGN.md, "Dismiss": a card in the Dismissed list records its
+        // other events too, read and silent, so the CLI can see what
+        // happened to it; a PR without a card makes only return triggers.
+        let quiet_record = quiet_pr && !kind.is_return_trigger();
+        if quiet_record && !dismissed_before.contains(&key) {
             return;
         }
         let mut making = Making::default();
+        if quiet_record || late_from_dismissed {
+            making.silent = true;
+            making.read = true;
+            making.quiet = true;
+        }
         if event.occurred_at < watch_started {
             let exception = first_fetch.contains(&key) && open && requested_now && !quiet_pr;
             if !exception {
@@ -1500,7 +1531,11 @@ impl Engine {
         }
         // DESIGN.md, "Review": a review request row puts an unplaced PR at
         // the end of Inbox; a dismissed PR does not move by this rule.
-        if listed && kind.is_review_request() && !dismissed_before.contains(&key) {
+        if listed
+            && kind.is_review_request()
+            && !dismissed_before.contains(&key)
+            && !late_from_dismissed
+        {
             let unplaced = self.data.prs.get(&key).is_some_and(|p| p.place.is_none());
             if unplaced {
                 self.place_at_end(&key, PlacedTab::Review, Section::Inbox);
@@ -1652,12 +1687,15 @@ impl Engine {
         // DESIGN.md, "Dismiss": known merged or closed when the row is made,
         // by a status, or by the events of a PR that comes back from Dismiss
         // before its status is fetched again.
-        let after_close =
-            (pr.closed_at.is_some() || pr.seen_closed) && cell.list && row.kind.keeps_after_close();
+        let after_close = !making.quiet
+            && (pr.closed_at.is_some() || pr.seen_closed)
+            && cell.list
+            && row.kind.keeps_after_close();
         let key = pr.key.clone();
         if row.notify == NotifyState::Notify {
             self.fresh.push(row.id.clone());
         }
+        self.recorded.push(row.id.clone());
         if after_close && let Some(pr) = self.pr_mut(&key) {
             pr.keep_after_close = true;
         }
@@ -1712,6 +1750,7 @@ impl Engine {
         }
         self.pruned_prs.insert(key.to_string());
         self.fresh.retain(|id| self.data.rows.contains_key(id));
+        self.recorded.retain(|id| self.data.rows.contains_key(id));
     }
 
     /// The passes that follow time and changes: rows beyond the newest 20,
@@ -1836,6 +1875,48 @@ impl Engine {
     /// waits in the database for [`Engine::backlog`].
     pub fn take_fresh(&mut self) -> Vec<String> {
         std::mem::take(&mut self.fresh)
+    }
+
+    /// Every row made since the last call that is still kept, in the order
+    /// made, as the row stream sends it (DESIGN.md, "Row stream").
+    pub fn take_recorded(&mut self) -> Vec<proto::Row> {
+        let ids = std::mem::take(&mut self.recorded);
+        let mut rows: Vec<(i64, &String)> = ids
+            .iter()
+            .filter_map(|id| self.data.rows.get(id).map(|row| (row.made_at, id)))
+            .collect();
+        rows.sort();
+        rows.into_iter()
+            .filter_map(|(_, id)| self.stream_row(id))
+            .collect()
+    }
+
+    /// The kept rows recorded at or after `since`, oldest record first (the
+    /// same second by row id): the replay of `rows_since`. A live batch is
+    /// sent in the same order.
+    pub fn rows_since(&self, since: i64) -> Vec<proto::Row> {
+        let mut rows: Vec<(i64, &String)> = self
+            .data
+            .rows
+            .values()
+            .filter(|row| row.made_at >= since)
+            .map(|row| (row.made_at, &row.id))
+            .collect();
+        rows.sort();
+        rows.into_iter()
+            .filter_map(|(_, id)| self.stream_row(id))
+            .collect()
+    }
+
+    /// A row as the stream sends it, judged when it is sent: a kept row of
+    /// a card in an enabled owner and on a readable PR, the Dismissed list
+    /// included, whatever the kind's List (DESIGN.md, "Row stream": a
+    /// setting of the screen does not hide an event from a program).
+    fn stream_row(&self, id: &str) -> Option<proto::Row> {
+        let row = self.data.rows.get(id)?;
+        let pr = self.data.prs.get(&row.pr)?;
+        let owner = self.shown_owner(pr)?;
+        Some(self.wire_row(row, pr, owner))
     }
 
     /// The notifications of these rows for a connection whose notifications
