@@ -1453,8 +1453,10 @@ impl Engine {
         // no row; what happened while its card was in the Dismissed list and
         // arrives after the return is recorded read and silent, as it would
         // have been before the return. A window from 0 is a PR taken in.
+        // The window holds for a card taken in earlier, dismissed now or not;
+        // a PR being taken in by this fetch is judged by its return triggers.
         let pr = &self.data.prs[&key];
-        let in_window = !quiet_pr
+        let in_window = (!quiet_pr || dismissed_before.contains(&key))
             && pr.quiet_from.is_some_and(|from| event.occurred_at >= from)
             && pr
                 .quiet_until
@@ -1463,7 +1465,7 @@ impl Engine {
         if in_window && taken_in {
             return;
         }
-        let late_from_dismissed = in_window && !taken_in;
+        let late_from_dismissed = !quiet_pr && in_window && !taken_in;
         // DESIGN.md, "Dismiss": a card in the Dismissed list records its
         // other events too, read and silent, so the CLI can see what
         // happened to it; a PR without a card makes only return triggers.

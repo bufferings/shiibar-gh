@@ -632,6 +632,29 @@ fn a_record_shows_again_only_through_a_return_trigger() {
 }
 
 #[test]
+fn an_event_from_before_the_take_in_stays_out_after_a_dismiss() {
+    // DESIGN.md, "Dismiss": what happened before a PR was taken in makes no
+    // row when a later fetch sends it again, also once its card is
+    // dismissed (where other events are recorded read).
+    let mut h = H::new();
+    recorded(&mut h);
+    let later = IngestPr {
+        updated_at: T0 + 8 * DAY + 10,
+        ..other("PR_1")
+    };
+    let start = h.at();
+    let comment = h.ev_at("E_3", "PR_1", IngestKind::Comment, start + 10);
+    let request = h.ev_at("E_2", "PR_1", IngestKind::ReviewRequested, start + 20);
+    h.set_time(start + 30);
+    h.push(vec![later.clone()], vec![comment.clone(), request], vec![]);
+    assert!(h.visible("PR_1"));
+    assert!(!h.has_row("E_3"));
+    h.dismiss(&key("PR_1")).unwrap();
+    h.push(vec![later], vec![comment], vec![]);
+    assert!(!h.has_row("E_3"), "still no row");
+}
+
+#[test]
 fn a_search_hit_moves_the_record_on_or_ends_it() {
     let mut h = H::new();
     recorded(&mut h);
