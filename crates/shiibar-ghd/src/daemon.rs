@@ -36,6 +36,8 @@ struct Subscriber {
     /// The start of this connection's notifications: the app's launch, or
     /// when the connection subscribed (DESIGN.md, "Wire format").
     since: i64,
+    /// The connection asked for the row stream (DESIGN.md, "Row stream").
+    rows: bool,
     tx: mpsc::Sender<Outgoing>,
     /// Dropping this ends the connection task.
     kill: Option<oneshot::Sender<()>>,
@@ -75,6 +77,13 @@ pub struct Daemon {
     sent_keychain: KeychainState,
     /// Settings changed by the request being handled, sent once saved.
     config_events: Vec<(String, serde_json::Value)>,
+}
+
+/// `row` events, one line each, as one piece of text.
+fn row_lines(rows: &[proto::Row]) -> String {
+    rows.iter()
+        .map(|row| line(&SubscribeEvent::Row { row: row.clone() }))
+        .collect()
 }
 
 fn error_line(error: &CmdError) -> String {
@@ -251,6 +260,7 @@ impl Daemon {
                 owners,
                 filter,
                 search,
+                include_dismissed,
             } => line(&proto::ActivityResponse {
                 ok: true,
                 rows: self.engine.activity(
@@ -259,6 +269,7 @@ impl Daemon {
                         owners,
                         filter,
                         search,
+                        include_dismissed,
                     },
                     now,
                 )?,
@@ -816,6 +827,7 @@ impl Daemon {
         // decisions").
         let fresh = self.engine.take_fresh();
         let outgoing = self.notifications_for(&fresh, now);
+        let recorded = self.engine.take_recorded();
         let changed = force || !self.engine.dirty().is_empty();
         let saved = self.save_now();
         self.publish_keychain();
@@ -823,7 +835,30 @@ impl Daemon {
             self.publish_accounts(now);
         }
         self.send_notifications(outgoing);
+        self.send_rows(&recorded);
         saved
+    }
+
+    /// The rows of one commit to every connection that asked for them, as
+    /// one queued item: a burst of rows (a first fetch) must not make the
+    /// connection look slow (DESIGN.md, "Row stream").
+    fn send_rows(&mut self, rows: &[proto::Row]) {
+        if rows.is_empty() {
+            return;
+        }
+        let ids: Vec<u64> = self
+            .subscribers
+            .iter()
+            .filter(|(_, s)| s.rows)
+            .map(|(id, _)| *id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let text = row_lines(rows);
+        for id in ids {
+            self.enqueue(id, text.clone());
+        }
     }
 
     /// Each live connection's notifications of these rows, grouped as one
@@ -922,7 +957,13 @@ impl Daemon {
         }
     }
 
-    pub fn subscribe(&mut self, launched_at: Option<i64>, shown: Vec<String>) -> Subscribed {
+    pub fn subscribe(
+        &mut self,
+        launched_at: Option<i64>,
+        shown: Vec<String>,
+        rows: bool,
+        rows_since: Option<i64>,
+    ) -> Subscribed {
         // The snapshot has to tell the truth about the file on disk.
         let _ = self.check_db();
         let now = self.clock.now();
@@ -936,6 +977,7 @@ impl Daemon {
             id,
             Subscriber {
                 since,
+                rows,
                 tx,
                 kill: Some(kill_tx),
             },
@@ -962,6 +1004,17 @@ impl Daemon {
             // this connection, so nothing goes out then.
             let _ = self.save_now();
             self.send_notifications(vec![(id, backlog)]);
+        }
+        // The replay and joining the live stream happen under the same lock
+        // as recording rows, so nothing falls between them or comes twice.
+        if rows
+            && let Some(since) = rows_since
+            && !unreadable
+        {
+            let replay = self.engine.rows_since(since);
+            if !replay.is_empty() {
+                self.enqueue(id, row_lines(&replay));
+            }
         }
         Subscribed { id, rx, kill }
     }

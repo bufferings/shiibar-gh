@@ -120,20 +120,21 @@ fn who_caused_it_decides_read_and_notification() {
 }
 
 #[test]
-fn a_dismissed_card_makes_no_row_and_does_not_come_back() {
+fn a_dismissed_card_records_the_row_read_and_does_not_come_back() {
     for (ingest, _, label) in KINDS {
         let mut h = H::new();
         h.prs(vec![other("PR_1")]);
         h.dismiss(&key("PR_1")).unwrap();
         let e = auto_merge(&h, "E_1", ingest, Some("alice"), None);
         h.events(vec![e.clone()]);
-        assert!(!h.has_row("E_1"), "{label}: no row");
+        // DESIGN.md, "Dismiss": recorded for the CLI, read and silent.
+        assert!(!h.row("E_1").unread, "{label}: read");
+        assert!(h.delivered().is_empty(), "{label}: not notified");
         assert!(h.dismissed("PR_1"), "{label}: stays dismissed");
-        // Nor after a return, when the next fetch sends it again: it
-        // happened while dismissed.
+        // The next fetch after a return sends it again: still one row.
         h.restore(&key("PR_1")).unwrap();
         h.events(vec![e]);
-        assert!(!h.has_row("E_1"), "{label}: none after the return");
+        assert!(!h.row("E_1").unread, "{label}: still read after the return");
     }
 }
 

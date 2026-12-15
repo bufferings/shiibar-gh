@@ -2096,6 +2096,121 @@ mod with_events {
         assert_eq!(stream.exit().0.signal(), Some(SIGINT));
     }
 
+    /// DESIGN.md, "CLI (AI integration)": `--kinds`, `--pr` and `--until`.
+    /// `--since 0` makes the output the same whether the rows were recorded
+    /// before or after the command subscribed.
+    #[test]
+    fn subscribe_rows_filters_and_ends_at_an_until_row() {
+        let daemon = Daemon::start_with_keychain("keychain.json", |_| {});
+        daemon.setup();
+        let stream = Stream::start(
+            &daemon,
+            &[
+                "subscribe",
+                "--since",
+                "0",
+                "--kinds",
+                "comment",
+                "--pr",
+                "org/app#2",
+                "--until",
+                "merged",
+            ],
+        );
+        daemon.ok(json!({"cmd":"dev_ingest","account":"me","ingest":{
+            "missing_pr_ids":[],
+            "prs":[pr("PR_2", 2, "alice", json!({})), pr("PR_3", 3, "alice", json!({}))],
+            "events":[
+                event("E_1", "PR_2", "comment", 1_800_000_001),
+                event("E_2", "PR_2", "mentioned", 1_800_000_002),
+                event("E_3", "PR_3", "comment", 1_800_000_003)
+            ],
+            "reactions":[]
+        }}));
+        daemon.ok(json!({"cmd":"dev_ingest","account":"me","ingest":{
+            "missing_pr_ids":[],
+            "prs":[pr("PR_2", 2, "alice", json!({}))],
+            "events":[event("MG_1", "PR_2", "merged", 1_800_000_004)],
+            "reactions":[]
+        }}));
+        assert_eq!(stream.line(), "org/app#2 * 1001:E_1 comment text E_1");
+        assert_eq!(stream.line(), "org/app#2 * 1001:MG_1 merged text MG_1");
+        let (status, stderr) = stream.exit();
+        assert_eq!(status.code(), Some(0), "{stderr}");
+        assert_eq!(stderr, "");
+    }
+
+    /// A row of an `--until` kind in the replay ends the command too; the
+    /// JSON line is the row as `activity --json` prints it. A dismissed card
+    /// still records the merge.
+    #[test]
+    fn subscribe_rows_ends_at_a_replayed_row_and_activity_includes_dismissed() {
+        let daemon = Daemon::start_with_keychain("keychain.json", |_| {});
+        daemon.setup();
+        daemon.ok(json!({"cmd":"dev_ingest","account":"me","ingest":{
+            "missing_pr_ids":[],"prs":[pr("PR_2", 2, "alice", json!({}))],
+            "events":[],"reactions":[]
+        }}));
+        daemon.ok(json!({"cmd":"dismiss","account":"me","pr":"org/app#2"}));
+        daemon.ok(json!({"cmd":"dev_ingest","account":"me","ingest":{
+            "missing_pr_ids":[],"prs":[pr("PR_2", 2, "alice", json!({}))],
+            "events":[event("MG_1", "PR_2", "merged", 1_800_000_004)],"reactions":[]
+        }}));
+        let stream = Stream::start(
+            &daemon,
+            &[
+                "subscribe",
+                "--json",
+                "--since",
+                "0",
+                "--until",
+                "merged,closed",
+                "--account",
+                "ME",
+            ],
+        );
+        let row: Value = serde_json::from_str(&stream.line()).unwrap();
+        assert_eq!(row["id"], "1001:MG_1");
+        assert_eq!(row["pr"], "org/app#2");
+        assert_eq!(row["kind"], "merged");
+        assert_eq!(row["unread"], false);
+        assert!(row["recorded_at"].is_i64(), "{row}");
+        let (status, stderr) = stream.exit();
+        assert_eq!(status.code(), Some(0), "{stderr}");
+
+        assert_eq!(daemon.cli(&["activity"]).stdout, "");
+        let with = daemon.cli(&["activity", "--include-dismissed"]);
+        assert_eq!(with.code, 0, "{}", with.stderr);
+        assert_eq!(with.stdout, "org/app#2   1001:MG_1 merged text MG_1\n");
+    }
+
+    #[test]
+    fn subscribe_rows_rejects_what_it_cannot_follow() {
+        let daemon = Daemon::start_with_keychain("keychain.json", |_| {});
+        daemon.setup();
+        let run = daemon.cli(&["subscribe", "--account", "nobody"]);
+        assert_eq!(run.code, 2, "{}", run.stderr);
+        assert_eq!(run.stderr, "shiibar-gh: account nobody not found\n");
+        for args in [
+            &["subscribe", "--kinds", "merged,bogus"][..],
+            &["subscribe", "--until", ""],
+            &["subscribe", "--since", "soon"],
+            &["subscribe", "--pr", "org/app"],
+            &["subscribe", "--repo", "org"],
+            &["subscribe", "--repo", "org/"],
+            &["subscribe", "--pr", "/#1"],
+            &["subscribe", "--rows", "extra"],
+        ] {
+            let run = daemon.cli(args);
+            assert_eq!(run.code, 1, "{args:?}: {}", run.stderr);
+            assert!(
+                run.stderr.starts_with("shiibar-gh: "),
+                "{args:?}: {}",
+                run.stderr
+            );
+        }
+    }
+
     /// The daemon goes away while the stream runs: exit 1 with a message.
     #[test]
     fn subscribe_exits_1_when_the_daemon_closes_the_connection() {
