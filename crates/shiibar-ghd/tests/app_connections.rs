@@ -70,7 +70,7 @@ fn notifications_go_out_when_the_save_fails() {
     )
     .unwrap();
     setup(&mut daemon);
-    let mut live = daemon.subscribe(Some(T0), Vec::new());
+    let mut live = daemon.subscribe(Some(T0), Vec::new(), false, None);
     queued(&mut live);
 
     let lock = rusqlite::Connection::open(StateDir::new(dir.path()).db()).unwrap();
@@ -98,7 +98,7 @@ fn notifications_go_out_when_the_save_fails() {
     );
     assert_eq!(notify(&lines), vec![json!(["1001:E_1"])]);
 
-    let mut later = daemon.subscribe(Some(T0), Vec::new());
+    let mut later = daemon.subscribe(Some(T0), Vec::new(), false, None);
     assert_eq!(notify(&queued(&mut later)), vec![json!(["1001:E_1"])]);
     drop(lock);
 }

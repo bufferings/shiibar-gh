@@ -202,7 +202,7 @@ fn my_review_has_no_notify_column() {
 }
 
 #[test]
-fn my_review_rows_stay_out_of_dismissed_cards_and_stay_after_the_verdict_ends() {
+fn my_review_rows_on_dismissed_cards_bring_nothing_back_and_stay_after_the_verdict_ends() {
     let mut h = H::new();
     h.prs(vec![other("PR_1"), other("PR_2")]);
     h.dismiss(&key("PR_1")).unwrap();
@@ -210,7 +210,10 @@ fn my_review_rows_stay_out_of_dismissed_cards_and_stay_after_the_verdict_ends() 
     let kept = my_review(&h, "PRR_2", "PR_2", IngestKind::MyReviewChangesRequested);
     h.push(vec![], vec![on_dismissed, kept], vec![]);
     assert!(h.dismissed("PR_1"), "no return");
-    assert!(!h.has_row("PRR_1"));
+    assert!(
+        !h.row("PRR_1").unread,
+        "recorded read (DESIGN.md, \"Dismiss\")"
+    );
     // The review is dismissed and the account asked again: the row stays.
     let asked = h.ev("RQ_2", "PR_2", IngestKind::ReviewRequested);
     let again = IngestPr {

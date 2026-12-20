@@ -641,6 +641,9 @@ pub enum Request {
         filter: PrFilter,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         search: Option<String>,
+        /// Also the rows of the cards in the Dismissed list.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        include_dismissed: bool,
     },
     Status {
         account: String,
@@ -789,6 +792,14 @@ pub enum Request {
         launched_at: Option<i64>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         shown: Vec<String>,
+        /// DESIGN.md, "Row stream": also a `row` event for every row the
+        /// daemon records.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rows: bool,
+        /// With `rows`, first the stored rows recorded at or after this time
+        /// (epoch seconds).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows_since: Option<i64>,
     },
     Reset,
     Info,
@@ -1032,6 +1043,10 @@ pub struct Row {
     pub actor_avatar_url: Option<String>,
     pub url: String,
     pub occurred_at: i64,
+    /// When the daemon recorded the row; the row stream's replay compares
+    /// this, not `occurred_at` (DESIGN.md, "Row stream").
+    #[serde(default)]
+    pub recorded_at: i64,
     pub unread: bool,
     /// The row is muted: its unread mark is a gray ring.
     pub muted: bool,
@@ -1082,6 +1097,10 @@ pub enum SubscribeEvent {
     ConfigChanged {
         key: String,
         value: serde_json::Value,
+    },
+    /// A recorded row, on a connection that asked for `rows`.
+    Row {
+        row: Row,
     },
     /// An event this build does not know. Clients ignore it.
     #[serde(other)]
@@ -1264,11 +1283,15 @@ mod tests {
             Request::Subscribe {
                 launched_at: Some(1_800_000_000),
                 shown: vec!["1001:E_1".into()],
+                rows: false,
+                rows_since: None,
             }
         );
         let cli = Request::Subscribe {
             launched_at: None,
             shown: Vec::new(),
+            rows: false,
+            rows_since: None,
         };
         assert_eq!(
             serde_json::to_string(&cli).unwrap(),

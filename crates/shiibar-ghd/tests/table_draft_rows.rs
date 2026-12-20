@@ -159,7 +159,7 @@ fn the_rows_neither_bring_a_card_back_nor_place_it_in_review() {
     };
     h.push(vec![], vec![ready, back, ready2], vec![]);
     assert!(h.dismissed("PR_1"), "no return");
-    assert!(!h.has_row("E_R"), "no row on a dismissed card");
+    assert!(!h.row("E_R").unread, "a read row on a dismissed card");
     assert!(h.has_row("E_D") && h.has_row("E_R2"));
     assert_eq!(h.placement("PR_2"), None, "not placed in Review");
 }

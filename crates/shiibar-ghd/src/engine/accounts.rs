@@ -299,6 +299,7 @@ impl Engine {
             self.dirty.baselines.insert(key);
         }
         self.fresh.retain(|id| self.data.rows.contains_key(id));
+        self.recorded.retain(|id| self.data.rows.contains_key(id));
     }
 
     /// Remove an owner and its PRs, rows, places, Remove records and
